@@ -27,7 +27,7 @@ def install(archive,destination,config,expected_sha):
         names=[m.name for m in members]
         if len(names)!=len(set(names)): raise ValueError("duplicate package path")
         for m in members:
-            if not m.isfile() or not re.fullmatch(r"recover-release-admin/(?:systemd/)?[A-Za-z0-9_.-]+",m.name) or any(p in (".","..") for p in m.name.split("/")):
+            if not m.isfile() or not re.fullmatch(r"recover-release-admin/(?:systemd/[A-Za-z0-9_.-]+(?:@)?\.(?:service|socket)|[A-Za-z0-9_.-]+)",m.name) or any(p in (".","..") for p in m.name.split("/")):
                 raise ValueError("unsafe package member")
         manifest=json.load(tar.extractfile(PREFIX+"PACKAGE-SHA256.json"))
         if set(names)!={PREFIX+n for n in manifest}|{PREFIX+"PACKAGE-SHA256.json"}:
