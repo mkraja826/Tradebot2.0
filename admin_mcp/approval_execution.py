@@ -14,7 +14,7 @@ def initialize(db):
         event TEXT NOT NULL, at INTEGER NOT NULL)""")
     db.commit()
 
-def claim(db, policy, operator, request_id, fingerprint, commit_sha, *, activation_root=None):
+def claim(db, policy, operator, request_id, fingerprint, commit_sha, *, activation_root=None, source=None):
     """Trusted executor boundary only. Claim is not proof of execution."""
     if not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{64}",request_id):
         raise ValueError("invalid request")
@@ -24,6 +24,10 @@ def claim(db, policy, operator, request_id, fingerprint, commit_sha, *, activati
     try:
         action="deploy_version" if activation_root is None else "activate_isolated"
         parameters={"commit_sha":commit_sha} if activation_root is None else {"commit_sha":commit_sha,"root":activation_root}
+        if source is not None:
+            if activation_root is None: raise PermissionError("upgrade root required")
+            action="upgrade_isolated"
+            parameters["from_commit"]=source
         if operator not in policy["operators"] or action not in policy["allowed_actions"]:
             raise PermissionError("policy denied")
         intent, actual = approval_intent.load(db,request_id,operator)
