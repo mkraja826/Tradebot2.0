@@ -48,6 +48,7 @@ def load_config(path=CONFIG):
 def run(argv, *, cwd=None, input=None, timeout=60):
     # Do not return raw stdout/stderr, which may contain source or test secrets.
     result = subprocess.run(argv, cwd=cwd, input=input, stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL if input is None else None,
         stderr=subprocess.PIPE, timeout=timeout, env={"PATH":"/usr/bin:/bin", "LANG":"C.UTF-8",
         "HOME":"/nonexistent", "GIT_CONFIG_NOSYSTEM":"1", "GIT_CONFIG_GLOBAL":"/dev/null",
         "GIT_TERMINAL_PROMPT":"0", "GIT_OPTIONAL_LOCKS":"0", "PYTHONNOUSERSITE":"1"})
