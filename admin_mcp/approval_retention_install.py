@@ -3,7 +3,7 @@ import argparse
 import json
 import os
 import re
-from approval_activation_guard import activation_lock,sync_directory,check_pin
+from approval_activation_guard import activation_lock,sync_directory,check_pin,protected_read
 from approval_signed_release import verify
 from approval_rollback_authorization import consume
 from pathlib import Path
@@ -19,7 +19,7 @@ def activate(root,commit,manifest,*,signature,public_key,rollback_from=None,auth
         _activate_locked(root,commit,manifest,signature,public_key,rollback_from,authorization,authorization_signature)
 
 def _activate_locked(root,commit,manifest,signature,public_key,rollback_from,authorization,authorization_signature):
-    check_pin(public_key,(root/"trusted-release.sha256").read_text().strip())
+    check_pin(public_key,protected_read(root,"trusted-release.sha256").decode("ascii").strip())
     target=root/"releases"/commit
     if (root/"releases").is_symlink(): raise ValueError("symlink release parent")
     verify(target,commit,manifest,signature,public_key,root/"retention.sqlite")
@@ -28,7 +28,7 @@ def _activate_locked(root,commit,manifest,signature,public_key,rollback_from,aut
         if not active.is_symlink() or os.readlink(active)!="releases/"+rollback_from:
             raise ValueError("active release mismatch")
         rollback_plan(rollback_from,commit,schema_compatible=True)
-        rollback_key=(root/"trusted-rollback.pub").read_bytes()
+        rollback_key=protected_read(root,"trusted-rollback.pub")
         if rollback_key==public_key: raise PermissionError("separate rollback key required")
         consume(root,rollback_from,commit,authorization,authorization_signature,rollback_key)
     elif active.exists() or active.is_symlink():
