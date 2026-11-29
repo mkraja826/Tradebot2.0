@@ -57,6 +57,15 @@ def handle(sock,db,policy,key,client_uid,*,protected=False,defer=False):
             if set(obj)!={'op','operator','root','source','target'}: raise ValueError('invalid request')
             rid,fp=approval_intent.create(db,policy,obj['operator'],'rollback_version',{'root':obj['root'],'from_commit':obj['source'],'commit_sha':obj['target']})
             return respond({'request_id':rid,'fingerprint':fp})
+        if op == "review":
+            if set(obj) != {"op", "operator", "request_id"}:
+                raise ValueError("invalid review")
+            intent, fp = approval_intent.load(db, obj["request_id"], obj["operator"])
+            if intent["action"] != "rollback_version":
+                raise PermissionError("rollback required")
+            from approval_webauthn import scope
+            scope(db, policy, obj["operator"], obj["request_id"], fp)
+            return respond({"intent": intent, "fingerprint": fp})
         fields={'op','operator','request_id','fingerprint'}
         if op=='outcome': fields.add('outcome')
         if op=='complete': fields|={'challenge','response'}

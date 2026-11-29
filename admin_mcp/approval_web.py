@@ -54,6 +54,16 @@ def application(connect,policy,access,jwks,*,rollback_peer=None):
             rid=body["request_id"]
             if not isinstance(rid,str) or not re.fullmatch(r"[0-9a-f]{64}",rid): raise ValueError()
             with closing(connect()) as db:
+                local = db.execute("SELECT 1 FROM admin_intents WHERE request_id=?", (rid,)).fetchone()
+                if not local and rollback_peer is not None:
+                    from approval_rollback_ipc import protected_call, assertion_request
+                    if path == BASE+"/review":
+                        result = protected_call(*rollback_peer, {"op":"review", "operator":operator, "request_id":rid})
+                        return send("200 OK", result)
+                    args = (*rollback_peer, operator, rid, body["fingerprint"])
+                    if path == BASE+"/options":
+                        return send("200 OK", assertion_request(*args))
+                    return send("200 OK", assertion_request(*args, challenge=body["challenge"], response=body["response"]))
                 if path==BASE+"/review":
                     intent,fp=approval_intent.load(db,rid,operator)
                     approval_webauthn.scope(db,policy,operator,rid,fp)

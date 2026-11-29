@@ -8,7 +8,24 @@ import time
 TTL = 300
 TARGET = ("mkraja826/Tradebot2.0", "isolated-test", "dry-run")
 
+VM_ROOT = "/var/lib/recover-admin-v2/control"
+VM_ENV = "recover-admin-vm"
+
 def check_target(intent):
+    if intent.get("environment") == VM_ENV:
+        params = intent.get("parameters", {})
+        if (intent.get("version") != 2 or intent.get("repository") != TARGET[0]
+                or intent.get("mode") != "activation"
+                or intent.get("action") not in ("upgrade_admin", "rollback_version")
+                or set(params) != {"commit_sha", "from_commit", "root"}
+                or params["root"] != VM_ROOT
+                or not all(isinstance(params[k], str) and re.fullmatch("[0-9a-f]{40}", params[k])
+                           for k in ("from_commit", "commit_sha"))
+                or params["from_commit"] == params["commit_sha"]):
+            raise ValueError("invalid Admin VM transaction")
+        return
+    if intent.get("action") == "upgrade_admin":
+        raise ValueError("wrong VM environment")
     if intent.get("action") in ("activate_isolated","upgrade_isolated"):
         p=intent.get("parameters",{})
         if intent.get("version")!=2 or tuple(intent.get(k) for k in ("repository","environment","mode"))!=(*TARGET[:2],"activation") or set(p)!=({"commit_sha","root","from_commit"} if intent["action"]=="upgrade_isolated" else {"commit_sha","root"}) or not re.fullmatch(r"[0-9a-f]{40}",p["commit_sha"]) or not re.fullmatch(r"/tmp/[A-Za-z0-9_-]+",p["root"]):
@@ -41,7 +58,7 @@ def create(db, policy, operator, action, parameters):
     """Trusted server caller only; policy is administrator-owned."""
     if not isinstance(operator, str) or operator not in policy["operators"]:
         raise ValueError("operator denied")
-    if action not in ("deploy_version","rollback_version","activate_isolated","upgrade_isolated") or action not in policy["allowed_actions"]:
+    if action not in ("deploy_version","rollback_version","activate_isolated","upgrade_isolated","upgrade_admin") or action not in policy["allowed_actions"]:
         raise ValueError("action denied")
     expected={"commit_sha"} if action=="deploy_version" else {"commit_sha","root"} if action=="activate_isolated" else {"commit_sha","from_commit","root"}
     if type(parameters) is not dict or set(parameters) != expected:
@@ -49,10 +66,13 @@ def create(db, policy, operator, action, parameters):
     sha = parameters["commit_sha"]
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("exact commit required")
-    if action in ("rollback_version","upgrade_isolated"):
+    vm = parameters.get("root") == VM_ROOT and action in ("upgrade_admin", "rollback_version")
+    if action == "upgrade_admin" and not vm:
+        raise ValueError("VM root required")
+    if action in ("rollback_version","upgrade_isolated","upgrade_admin"):
         source=parameters["from_commit"]
         root=parameters["root"]
-        if not isinstance(source,str) or not re.fullmatch("[0-9a-f]{40}",source) or source==sha or not isinstance(root,str) or not re.fullmatch("/tmp/[A-Za-z0-9_-]+",root):
+        if not isinstance(source,str) or not re.fullmatch("[0-9a-f]{40}",source) or source==sha or not isinstance(root,str) or (not vm and not re.fullmatch("/tmp/[A-Za-z0-9_-]+",root)):
             raise ValueError("invalid isolated rollback target")
     if action=="activate_isolated" and (not isinstance(parameters["root"],str) or not re.fullmatch(r"/tmp/[A-Za-z0-9_-]+",parameters["root"])):
         raise ValueError("invalid activation root")
@@ -61,6 +81,9 @@ def create(db, policy, operator, action, parameters):
     intent = {"version": 2, "repository": TARGET[0], "environment": TARGET[1], "mode": "activation" if action in ("activate_isolated","upgrade_isolated") else TARGET[2], "request_id": request_id, "operator": operator,
               "action": action, "parameters": dict(parameters),
               "created": now, "expires": now + TTL}
+    if vm:
+        intent.update(environment=VM_ENV, mode="activation")
+        check_target(intent)
     payload = canonical(intent)
     fingerprint = digest(payload)
     with db:

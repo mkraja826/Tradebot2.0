@@ -26,7 +26,7 @@ def claim(db, policy, operator, request_id, fingerprint, commit_sha, *, activati
         parameters={"commit_sha":commit_sha} if activation_root is None else {"commit_sha":commit_sha,"root":activation_root}
         if source is not None:
             if activation_root is None: raise PermissionError("upgrade root required")
-            action="upgrade_isolated"
+            action="upgrade_admin" if activation_root == approval_intent.VM_ROOT else "upgrade_isolated"
             parameters["from_commit"]=source
         if operator not in policy["operators"] or action not in policy["allowed_actions"]:
             raise PermissionError("policy denied")
