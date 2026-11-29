@@ -5,6 +5,7 @@ import re
 import json
 import time
 import sqlite3
+from webauthn.helpers.exceptions import InvalidAuthenticationResponse
 from contextlib import closing
 from approval_evidence import peer_uid
 from approval_rollback_issue import issue
@@ -95,7 +96,7 @@ def serve(listener,db_uri,policy,key,client_uid):
             try:
                 with closing(sqlite3.connect(db_uri,uri=True,timeout=3)) as db:
                     handle(conn,db,policy,key,client_uid,protected=True)
-            except (OSError,ValueError,TypeError,sqlite3.Error,KeyError):
+            except (OSError,ValueError,TypeError,sqlite3.Error,KeyError,InvalidAuthenticationResponse):
                 continue
 
 def assertion_request(path,server_uid,operator,request_id,fingerprint,*,challenge=None,response=None):
