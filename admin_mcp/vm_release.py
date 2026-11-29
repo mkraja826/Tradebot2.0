@@ -18,7 +18,7 @@ def trusted(path):
         info = entry.lstat()
         kind = stat.S_ISREG if entry == path else stat.S_ISDIR
         if info.st_uid != 0 or info.st_mode & 0o022 or not kind(info.st_mode):
-            raise PermissionError("release input requires a protected root-owned path")
+            raise PermissionError(f"release input requires a protected root-owned path: {entry} (uid={info.st_uid}, mode={stat.S_IMODE(info.st_mode):04o})")
     return path
 
 
