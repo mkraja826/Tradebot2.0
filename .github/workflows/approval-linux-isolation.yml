@@ -116,3 +116,11 @@ jobs:
           sudo chown rt-rollback-test "$root/config"
           reject_policy
           sudo chown root:root "$root/config"
+          sudo mv "$root/config/policy.json" "$root/config/original.json"
+          sudo ln -s original.json "$root/config/policy.json"
+          reject_policy
+          sudo rm "$root/config/policy.json"
+          sudo ln "$root/config/original.json" "$root/config/policy.json"
+          reject_policy
+          sudo rm "$root/config/policy.json"
+          sudo mv "$root/config/original.json" "$root/config/policy.json"
