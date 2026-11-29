@@ -126,7 +126,7 @@ jobs:
           sudo mv "$root/config/original.json" "$root/config/policy.json"
       - name: Start and restart the installed candidate with systemd
         run: |
-          set -eu
+          set -euo pipefail
           umask 077
           work=$(mktemp -d /tmp/rt-install-ci-XXXXXXXX)
           dest=/tmp/recover-install-${work##*/}
@@ -157,7 +157,7 @@ jobs:
             for attempt in $(seq 1 50); do
               systemctl is-active --quiet "$unit" || break
               if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" 2>/dev/null |
-                jq -e --arg sha "$1" '.status == "ok" and .commit == $sha' >/dev/null; then
+                jq -se --arg sha "$1" 'length == 1 and .[0].status == "ok" and .[0].commit == $sha' >/dev/null; then
                 return 0
               fi
               sleep 0.1
