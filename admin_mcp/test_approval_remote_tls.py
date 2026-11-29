@@ -18,7 +18,7 @@ class TLSIntegration(unittest.TestCase):
         def run(*args):
             subprocess.run(["openssl",*args],cwd=cls.root,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         run("req","-x509","-newkey","rsa:2048","-nodes","-days","1","-addext","basicConstraints=critical,CA:TRUE","-addext","keyUsage=critical,keyCertSign,cRLSign","-subj","/CN=Test CA","-keyout","ca.key","-out","ca.pem")
-        for name in ("server","client"):
+        for name in ("server","client","bootstrap"):
             run("req","-newkey","rsa:2048","-nodes","-subj","/CN="+("localhost" if name=="server" else name),"-keyout",name+".key","-out",name+".csr")
             (cls.root/"ext").write_text("subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature\nbasicConstraints=critical,CA:FALSE\n" if name=="server" else "extendedKeyUsage=clientAuth\nkeyUsage=critical,digitalSignature\nbasicConstraints=critical,CA:FALSE\n")
             run("x509","-req","-in",name+".csr","-CA","ca.pem","-CAkey","ca.key","-CAcreateserial","-days","1","-extfile","ext","-out",name+".pem")
@@ -66,3 +66,40 @@ class TLSIntegration(unittest.TestCase):
         with a,b:
             b.sendall(b"{}\n")
             with self.assertRaises(TimeoutError): read(a,time.monotonic()-1)
+
+    def test_checkpoint_roundtrip(self):
+        import sqlite3
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from approval_remote_transport import handle,request
+        from approval_remote_retention import DOMAIN
+        from approval_audit_chain import canonical
+        p=self.root
+        def pin(name):
+            return hashlib.sha256(ssl.PEM_cert_to_DER_cert((p/(name+".pem")).read_text())).hexdigest()
+        signer=Ed25519PrivateKey.generate()
+        remote=Ed25519PrivateKey.generate()
+        cp={"archive_id":"isolated","count":1,"head":"a"*64}
+        obj={"op":"bootstrap","checkpoint":cp,"nonce":"b"*64,"signature":signer.sign(DOMAIN+canonical(cp)).hex(),"extension":""}
+        ctx=server_context(str(p/"ca.pem"),str(p/"server.pem"),str(p/"server.key"))
+        config=dict(writer=pin("client"),bootstrapper=pin("bootstrap"),archive_id="isolated",signer_key=signer.public_key().public_bytes_raw(),receipt_key=remote.private_bytes_raw())
+        errors=[]
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0))
+            listener.listen()
+            listener.settimeout(5)
+            def worker():
+                try:
+                    with sqlite3.connect(":memory:") as db:
+                        for _ in range(2):
+                            raw,_=listener.accept()
+                            with raw: handle(raw,ctx,db,**config)
+                except Exception as exc: errors.append(exc)
+            t=threading.Thread(target=worker)
+            t.start()
+            try:
+                boot=client_context(str(p/"ca.pem"),str(p/"bootstrap.pem"),str(p/"bootstrap.key"))
+                args=(pin("server"),obj,remote.public_key().public_bytes_raw(),"isolated")
+                self.assertEqual(request("localhost",listener.getsockname()[1],boot,*args)["checkpoint"],cp)
+                self.assertEqual(request("localhost",listener.getsockname()[1],self.client(),pin("server"),{"op":"latest","nonce":"c"*64},remote.public_key().public_bytes_raw(),"isolated")["checkpoint"],cp)
+            finally: t.join(12)
+        self.assertFalse(errors)
