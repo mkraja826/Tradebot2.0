@@ -125,7 +125,7 @@ for i in range(2):
         except PermissionError: pass
 """
                 policy={"operators":["alice"],"allowed_actions":["rollback_version"]}
-                proc=subprocess.Popen([sys.executable,"-c",code,str(listener.fileno()),str(self.h.path),json.dumps(policy),key.private_bytes_raw().hex(),str(os.geteuid())],pass_fds=(listener.fileno(),))
+                proc=subprocess.Popen([sys.executable,"-c",code,str(listener.fileno()),str(self.h.path),json.dumps(policy),key.private_bytes_raw().hex(),str(os.geteuid())],pass_fds=(listener.fileno(),),cwd=__import__("pathlib").Path(__file__).resolve().parent)
                 try:
                     args=(path,os.geteuid(),"alice",self.binding["request_id"],self.binding["fingerprint"],key.public_key().public_bytes_raw(),"/tmp/isolated","a"*40,"b"*40)
                     auth,_=submit(*args)
