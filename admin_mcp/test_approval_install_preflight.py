@@ -108,3 +108,44 @@ class SignerPathTests(unittest.TestCase):
                 p.rename(self.root/"old")
                 p.write_bytes(b"replacement")
                 p.chmod(0o600)
+
+    def test_state_directory_substitution(self):
+        import sqlite3
+        from contextlib import closing
+        from approval_rollback_service import protected_database
+        state=self.root/"state"
+        state.mkdir(mode=0o700)
+        p=state/"approvals.sqlite"
+        with closing(sqlite3.connect(p)) as db:
+            db.execute("CREATE TABLE probe(value INTEGER)")
+            db.commit()
+        p.chmod(0o600)
+        moved=self.root/"moved"
+        with self.assertRaisesRegex(PermissionError,"state directory substitution"):
+            with protected_database(state,self.uid):
+                state.rename(moved)
+                state.mkdir(mode=0o700)
+        self.assertFalse(p.exists())
+        with protected_database(moved,self.uid) as db:
+            self.assertEqual(db.execute("SELECT * FROM probe").fetchall(),[])
+
+    def test_pinned_database_rejects_sidecar_links(self):
+        import sqlite3
+        from contextlib import closing
+        from approval_rollback_service import protected_database
+        p=self.root/"approvals.sqlite"
+        with closing(sqlite3.connect(p)) as db:
+            db.execute("CREATE TABLE probe(value INTEGER)")
+            db.commit()
+        p.chmod(0o600)
+        for suffix in ("-wal","-shm","-journal"):
+            sidecar=self.root/("approvals.sqlite"+suffix)
+            for link in (lambda: sidecar.symlink_to(self.key),lambda: os.link(self.key,sidecar)):
+                link()
+                try:
+                    with self.assertRaises(PermissionError):
+                        with protected_database(self.root,self.uid):
+                            self.fail("unsafe sidecar accepted")
+                finally: sidecar.unlink()
+        with protected_database(self.root,self.uid) as db:
+            self.assertEqual(db.execute("SELECT * FROM probe").fetchall(),[])
