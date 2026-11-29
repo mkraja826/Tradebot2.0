@@ -124,3 +124,55 @@ jobs:
           reject_policy
           sudo rm "$root/config/policy.json"
           sudo mv "$root/config/original.json" "$root/config/policy.json"
+      - name: Start and restart the installed candidate with systemd
+        run: |
+          set -eu
+          umask 077
+          work=$(mktemp -d)
+          dest=/tmp/recover-install-${work##*/}
+          state=/tmp/recover-state-${work##*/}
+          unit=recover-installed-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.service
+          unitfile=/run/systemd/system/$unit
+          test ! -e "$unitfile"
+          cleanup() {
+            sudo systemctl stop "$unit" || true
+            sudo rm -f "$unitfile"
+            sudo systemctl daemon-reload
+            rm -rf "$work" "$dest" "$state"
+          }
+          trap cleanup EXIT
+          python3 -m venv "$work/venv"
+          py="$work/venv/bin/python"
+          "$py" -m pip install --require-hashes --only-binary=:all: -r admin_mcp/approval-requirements.lock
+          port=$(PYTHONPATH="$PWD/admin_mcp" "$py" admin_mcp/ci/installed_unit_fixture.py "$work" "$dest" "$state")
+          sudo install -o root -g "$(id -gn)" -m 0640 "$dest/isolated-config.json" "$work/trusted.json"
+          sed -e "s|/usr/bin/python3 |$py |" \
+              -e "s|/opt/recover-release-admin/|$dest/|" \
+              -e "s|/etc/recover-release-isolated.json|$work/trusted.json|" \
+              -e "/^\[Service\]$/a User=$(id -un)" \
+              "$dest/recover-release-isolated.service" > "$work/fixture.service"
+          sudo install -m 0644 "$work/fixture.service" "$unitfile"
+          sudo systemctl daemon-reload
+          health() {
+            for attempt in $(seq 1 50); do
+              systemctl is-active --quiet "$unit" || break
+              if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" 2>/dev/null |
+                jq -e --arg sha "$1" '.status == "ok" and .commit == $sha' >/dev/null; then
+                return 0
+              fi
+              sleep 0.1
+            done
+            sudo journalctl -u "$unit" --no-pager
+            return 1
+          }
+          first=$(printf 'a%.0s' {1..40})
+          second=$(printf 'b%.0s' {1..40})
+          sudo systemctl start "$unit"
+          health "$first"
+          ln -s "releases/$second" "$state/next"
+          mv -Tf "$state/next" "$state/active"
+          health "$first"
+          sudo systemctl restart "$unit"
+          health "$second"
+          sudo systemctl stop "$unit"
+          test "$(systemctl show -p ActiveState --value "$unit")" = inactive
