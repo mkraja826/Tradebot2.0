@@ -15,12 +15,16 @@ def verify(stream,key):
     previous="0"*64
     count=0
     for line in stream:
+        if not line.endswith(b"\n"):
+            raise ValueError("incomplete audit record")
         record=json.loads(line)
+        if canonical(record)+b"\n" != line:
+            raise ValueError("noncanonical audit record")
         if set(record)!={"sequence","previous","snapshot","mac"}:
             raise ValueError("invalid record")
         mac=record.pop("mac")
         expected=hmac.new(key,canonical(record),hashlib.sha256).hexdigest()
-        if record["sequence"]!=count+1 or record["previous"]!=previous or not hmac.compare_digest(mac,expected):
+        if type(record["sequence"]) is not int or record["sequence"]!=count+1 or record["previous"]!=previous or not hmac.compare_digest(mac,expected):
             raise ValueError("audit chain invalid")
         previous=mac
         count+=1
