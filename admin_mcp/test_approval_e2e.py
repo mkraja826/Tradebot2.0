@@ -101,3 +101,36 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(self.h.call("complete",self.assertion())[0],200)
         self.f.policy["allowed_actions"]=list(self.f.policy["allowed_actions"])+["rollback_version"]
         with self.assertRaises(PermissionError): self.issue_rollback(Ed25519PrivateKey.generate())
+
+    def test_rollback_ipc_cross_process(self):
+        import os,sys,socket,subprocess,json
+        from approval_rollback_ipc import submit
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.rollback_binding()
+        self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+        key=Ed25519PrivateKey.generate()
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path=d+"/sock"
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as listener:
+                listener.bind(path)
+                listener.listen()
+                code="""import socket,sys,sqlite3,json
+from approval_rollback_ipc import handle
+s=socket.socket(fileno=int(sys.argv[1]))
+for i in range(2):
+    c,_=s.accept()
+    with c,sqlite3.connect(sys.argv[2]) as db:
+        try: handle(c,db,json.loads(sys.argv[3]),bytes.fromhex(sys.argv[4]),int(sys.argv[5]))
+        except PermissionError: pass
+"""
+                policy={"operators":["alice"],"allowed_actions":["rollback_version"]}
+                proc=subprocess.Popen([sys.executable,"-c",code,str(listener.fileno()),str(self.h.path),json.dumps(policy),key.private_bytes_raw().hex(),str(os.geteuid())],pass_fds=(listener.fileno(),))
+                try:
+                    args=(path,os.geteuid(),"alice",self.binding["request_id"],self.binding["fingerprint"],key.public_key().public_bytes_raw(),"/tmp/isolated","a"*40,"b"*40)
+                    auth,_=submit(*args)
+                    self.assertEqual(auth["nonce"],self.binding["request_id"])
+                    with self.assertRaises(ValueError): submit(*args)
+                    self.assertEqual(proc.wait(timeout=5),0)
+                finally:
+                    if proc.poll() is None: proc.kill(); proc.wait()
