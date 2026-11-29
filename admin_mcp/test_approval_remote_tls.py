@@ -17,10 +17,10 @@ class TLSIntegration(unittest.TestCase):
         cls.root=Path(cls.tmp.name)
         def run(*args):
             subprocess.run(["openssl",*args],cwd=cls.root,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        run("req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=Test CA","-keyout","ca.key","-out","ca.pem")
+        run("req","-x509","-newkey","rsa:2048","-nodes","-days","1","-addext","basicConstraints=critical,CA:TRUE","-addext","keyUsage=critical,keyCertSign,cRLSign","-subj","/CN=Test CA","-keyout","ca.key","-out","ca.pem")
         for name in ("server","client"):
             run("req","-newkey","rsa:2048","-nodes","-subj","/CN="+("localhost" if name=="server" else name),"-keyout",name+".key","-out",name+".csr")
-            (cls.root/"ext").write_text("subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n" if name=="server" else "extendedKeyUsage=clientAuth\n")
+            (cls.root/"ext").write_text("subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature\nbasicConstraints=critical,CA:FALSE\n" if name=="server" else "extendedKeyUsage=clientAuth\nkeyUsage=critical,digitalSignature\nbasicConstraints=critical,CA:FALSE\n")
             run("x509","-req","-in",name+".csr","-CA","ca.pem","-CAkey","ca.key","-CAcreateserial","-days","1","-extfile","ext","-out",name+".pem")
     def exchange(self,client,hostname):
         p=self.root
