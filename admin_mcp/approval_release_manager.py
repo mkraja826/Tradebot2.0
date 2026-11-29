@@ -3,6 +3,7 @@ import json
 import os
 import re
 import http.client
+import time
 from pathlib import Path
 import approval_intent
 import approval_execution
@@ -78,8 +79,14 @@ class ReleaseManager:
                 if reconcile(self.root,commit,manifest,sig,key)!="verified_active":
                     raise RuntimeError("active release unconfirmed")
                 if self.restart is not None: self.restart(commit)
-                if not self.health(commit):
-                    raise RuntimeError("release health unconfirmed")
+                deadline=time.monotonic()+8
+                while True:
+                    try:
+                        if self.health(commit): break
+                    except (OSError,ValueError,http.client.HTTPException): pass
+                    if self.restart is None or time.monotonic()>=deadline:
+                        raise RuntimeError("release health unconfirmed")
+                    time.sleep(0.2)
             except Exception:
                 if claimed: approval_execution.record_outcome(db,request_id,"unknown")
                 raise
