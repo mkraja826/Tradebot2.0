@@ -3,6 +3,7 @@ import asyncio
 import json
 import time
 from collections import deque
+from btc_v2_research.liquidation_clusters import analyze
 from btc_v2_research.liquidations import normalize, TOPIC, WS_URL
 
 class RollingLiquidations:
@@ -25,7 +26,7 @@ class RollingLiquidations:
             result[str(seconds)]={"count":len(rows),"reported_side_notional_usdt":{
                 side:sum(e["estimated_notional_usdt"] for e in rows if e["reported_side"]==side)
                 for side in ("Buy","Sell")}}
-        return {"windows":result,"capacity_evictions":self.evicted,"coverage":"observed_events_only"}
+        return {"windows":result,"capacity_evictions":self.evicted,"coverage":"observed_events_only","cluster_metrics":analyze(self.events,now)}
 
 async def run(emit):
     from websockets.asyncio.client import connect
