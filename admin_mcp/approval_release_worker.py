@@ -1,4 +1,4 @@
-"""Isolated release health worker; does not run trading code."""
+"""Verify and execute an isolated signed application entrypoint."""
 import json
 import os
 import re
@@ -9,7 +9,7 @@ from approval_release_startup import read_config
 from approval_activation_guard import protected_read
 from approval_activation_reconcile import reconcile
 
-def serve(root,port):
+def serve(root,port,*,execute=False):
     root=Path(root)
     if not re.fullmatch(r"/tmp/[A-Za-z0-9_-]+",str(root)) or root.resolve()!=root or not (root/"ISOLATED_TEST_ONLY").is_file():
         raise ValueError("isolated root required")
@@ -23,6 +23,12 @@ def serve(root,port):
     sig=protected_read(metadata,"manifest.sig")
     key=protected_read(root,"release.pub")
     if reconcile(root,commit,manifest,sig,key)!="verified_active": raise RuntimeError("unverified release")
+    if execute:
+        if "service.py" not in manifest["files"]:
+            raise ValueError("signed application entrypoint required")
+        release=root/"releases"/commit
+        os.chdir(release)
+        os.execve(sys.executable,[sys.executable,"-I",str(release/"service.py")],{"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","RECOVER_ISOLATED":"1","RECOVER_COMMIT":commit,"RECOVER_HEALTH_PORT":str(port)})
     class Health(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path!="/health":
@@ -39,4 +45,4 @@ def serve(root,port):
 
 if __name__=="__main__":
     config=read_config(sys.argv[1])
-    serve(config["root"],config["health_port"])
+    serve(config["root"],config["health_port"],execute=True)
