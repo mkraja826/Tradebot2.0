@@ -91,12 +91,15 @@ jobs:
               assert hashes and all(len(h)==64 and all(c in "0123456789abcdef" for c in h) for h in hashes)
               verify_hashes(locked,name,hashes)
               print(f"Verified {name}=={version}: {len(hashes)} wheel hashes")
-          # Candidate auditor hashes for review; never install from generated output.
+          # Independently compare the static auditor lock against PyPI metadata.
           auditor_versions = {"CacheControl":"0.15.0","boolean.py":"5.0","certifi":"2026.11.20","charset_normalizer":"3.5.3","cyclonedx-python-lib":"9.1.0","defusedxml":"0.7.1","filelock":"4.3.2","idna":"3.20","license-expression":"30.4.4","markdown-it-py":"4.3.0","mdurl":"0.1.2","msgpack":"1.2.4","packageurl-python":"0.17.6","packaging":"26.4","pip-api":"0.0.35","pip-audit":"2.9.0","pip-requirements-parser":"32.0.1","platformdirs":"4.14.9","py-serializable":"2.2.0","pygments":"2.21.0","pyparsing":"3.3.3","requests":"2.34.2","rich":"15.0.0","sortedcontainers":"2.4.0","toml":"0.10.2","urllib3":"2.8.0"}
+          auditor_locked=parse_lock(Path("admin_mcp/auditor-requirements.lock").read_text())
+          assert {name:v for name,(v,h) in auditor_locked.items()}==auditor_versions
           for name,version in sorted(auditor_versions.items()):
               release=retrieve(f"https://pypi.org/pypi/{name}/{version}/json")
               assert release["info"]["version"]==version
               hashes=sorted({x["digests"]["sha256"] for x in release["urls"] if x["filename"].endswith(".whl") and not x["yanked"]})
               assert hashes and all(re.fullmatch(r"[0-9a-f]{64}",h) for h in hashes)
-              print("AUDITOR_LOCK "+name+"=="+version+" "+" ".join("--hash=sha256:"+h for h in hashes))
+              verify_hashes(auditor_locked,name,hashes)
+              print(f"Verified auditor {name}=={version}: {len(hashes)} wheel hashes")
           PY
