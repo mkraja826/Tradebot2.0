@@ -14,7 +14,7 @@ def initialize(db):
         event TEXT NOT NULL, at INTEGER NOT NULL)""")
     db.commit()
 
-def claim(db, policy, operator, request_id, fingerprint, commit_sha):
+def claim(db, policy, operator, request_id, fingerprint, commit_sha, *, activation_root=None):
     """Trusted executor boundary only. Claim is not proof of execution."""
     if not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{64}",request_id):
         raise ValueError("invalid request")
@@ -22,12 +22,14 @@ def claim(db, policy, operator, request_id, fingerprint, commit_sha):
         raise RuntimeError("dedicated connection required")
     db.execute("BEGIN IMMEDIATE")
     try:
-        if operator not in policy["operators"] or "deploy_version" not in policy["allowed_actions"]:
+        action="deploy_version" if activation_root is None else "activate_isolated"
+        parameters={"commit_sha":commit_sha} if activation_root is None else {"commit_sha":commit_sha,"root":activation_root}
+        if operator not in policy["operators"] or action not in policy["allowed_actions"]:
             raise PermissionError("policy denied")
         intent, actual = approval_intent.load(db,request_id,operator)
         if not isinstance(fingerprint,str) or not secrets.compare_digest(actual,fingerprint):
             raise PermissionError("fingerprint mismatch")
-        if intent["action"] != "deploy_version" or intent["parameters"] != {"commit_sha":commit_sha} or not isinstance(commit_sha,str) or not re.fullmatch(r"[0-9a-f]{40}",commit_sha):
+        if intent["action"] != action or intent["parameters"] != parameters or not isinstance(commit_sha,str) or not re.fullmatch(r"[0-9a-f]{40}",commit_sha):
             raise PermissionError("target mismatch")
         row = db.execute("""SELECT a.approved_at FROM recorded_approvals a
             JOIN credentials c ON c.id=a.credential_id AND c.operator=a.operator
