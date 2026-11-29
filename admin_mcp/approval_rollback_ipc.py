@@ -12,7 +12,7 @@ from approval_rollback_authorization import DOMAIN
 from approval_audit_chain import canonical
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-def read(sock):
+def read(sock,limit=2048):
     deadline=time.monotonic()+3
     data=bytearray()
     def unique(pairs):
@@ -21,7 +21,7 @@ def read(sock):
             if k in result: raise ValueError("duplicate field")
             result[k]=v
         return result
-    while len(data)<=2048:
+    while len(data)<=limit:
         remaining=deadline-time.monotonic()
         if remaining<=0: raise TimeoutError("deadline")
         sock.settimeout(remaining)
@@ -31,9 +31,9 @@ def read(sock):
         data.extend(b)
     raise ValueError("invalid frame")
 
-def send(sock,obj):
+def send(sock,obj,limit=2048):
     data=canonical(obj)
-    if len(data)>2048: raise ValueError("oversized frame")
+    if len(data)>limit: raise ValueError("oversized frame")
     sock.settimeout(3)
     sock.sendall(data+b"\n")
 
@@ -41,9 +41,28 @@ def authenticate(sock,uid):
     if type(uid) is not int or uid<=0 or peer_uid(sock)!=uid:
         raise PermissionError("peer denied")
 
-def handle(sock,db,policy,key,client_uid):
+def handle(sock,db,policy,key,client_uid,*,protected=False):
     authenticate(sock,client_uid)
-    obj=read(sock)
+    obj=read(sock,131072 if protected else 2048)
+    if protected:
+        from approval_webauthn import options,complete
+        import approval_intent
+        if type(obj) is not dict: raise ValueError('invalid request')
+        op=obj.get('op')
+        fields={'op','operator','request_id','fingerprint'}
+        if op=='complete': fields|={'challenge','response'}
+        if op not in ('options','complete','issue') or set(obj)!=fields: raise ValueError('invalid operation')
+        operator,rid,fp=(obj[k] for k in ('operator','request_id','fingerprint'))
+        if not isinstance(operator,str) or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}',v) for v in (rid,fp)): raise ValueError('invalid binding')
+        intent,actual=approval_intent.load(db,rid,operator)
+        if intent['action']!='rollback_version' or actual!=fp: raise PermissionError('rollback scope denied')
+        if op=='options':
+            send(sock,options(db,policy,operator,rid,fp),131072)
+            return
+        if op=='complete':
+            send(sock,complete(db,policy,operator,rid,fp,obj['challenge'],obj['response']))
+            return
+        obj={k:obj[k] for k in ('operator','request_id','fingerprint')}
     if type(obj) is not dict or set(obj)!={"operator","request_id","fingerprint"}:
         raise ValueError("invalid request")
     if not isinstance(obj["operator"],str) or any(not isinstance(obj[k],str) or not re.fullmatch("[0-9a-f]{64}",obj[k]) for k in ("request_id","fingerprint")):
@@ -73,6 +92,6 @@ def serve(listener,db_uri,policy,key,client_uid):
         with conn:
             try:
                 with closing(sqlite3.connect(db_uri,uri=True,timeout=3)) as db:
-                    handle(conn,db,policy,key,client_uid)
-            except (OSError,ValueError,TypeError,sqlite3.Error):
+                    handle(conn,db,policy,key,client_uid,protected=True)
+            except (OSError,ValueError,TypeError,sqlite3.Error,KeyError):
                 continue
