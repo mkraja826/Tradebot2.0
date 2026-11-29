@@ -62,8 +62,11 @@ def send(sock,obj,deadline):
     remaining(sock,deadline)
     sock.sendall(data+b"\n")
 
-def dispatch(db,peer,writer,bootstrapper,archive_id,signer_key,receipt_key,obj):
+def dispatch(db,peer,writer,bootstrapper,archive_id,signer_key,receipt_key,obj,revoked=()):
     writer,bootstrapper=pins(writer),pins(bootstrapper)
+    if not isinstance(revoked,(list,tuple)) or not all(isinstance(x,str) and re.fullmatch("[0-9a-f]{64}",x) for x in revoked):
+        raise ValueError("invalid revocation list")
+    if peer in revoked: raise PermissionError("revoked certificate")
     if writer & bootstrapper: raise ValueError("overlapping roles")
     if type(obj) is not dict: raise ValueError("invalid request")
     op=obj.get("op")
@@ -85,12 +88,12 @@ def handle(raw,ctx,db,**config):
     with ctx.wrap_socket(raw,server_side=True) as sock:
         send(sock,dispatch(db,identity(sock),**config,obj=read(sock,deadline)),deadline)
 
-def request(host,port,ctx,server_pin,obj,receipt_public_key,archive_id):
+def request(host,port,ctx,server_pin,obj,receipt_public_key,archive_id,*,revoked=()):
     deadline=time.monotonic()+5
     with socket.create_connection((host,port),timeout=5) as raw:
         remaining(raw,deadline)
         with ctx.wrap_socket(raw,server_hostname=host) as sock:
-            if identity(sock) not in pins(server_pin): raise PermissionError("server pin mismatch")
+            if identity(sock) in revoked or identity(sock) not in pins(server_pin): raise PermissionError("server pin mismatch")
             send(sock,obj,deadline)
             response=read(sock,deadline)
     receipt=response["receipt"]
