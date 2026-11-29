@@ -7,12 +7,24 @@ permissions:
 jobs:
   candidate:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - name: Retrieve release hashes for previously tested versions
         run: |
           python3 - <<'PY'
-          import json, urllib.request
+          import json, urllib.request, urllib.error, time, ssl
+          def retrieve(url):
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(url, timeout=20) as response:
+                          return json.load(response)
+                  except urllib.error.HTTPError as exc:
+                      if exc.code not in (429,500,502,503,504) or attempt==2: raise
+                  except urllib.error.URLError as exc:
+                      if isinstance(exc.reason,ssl.SSLCertVerificationError) or attempt==2: raise
+                  except (TimeoutError,ConnectionError):
+                      if attempt==2: raise
+                  time.sleep(2**attempt)
           versions = {
               "webauthn":"3.0.1", "PyJWT":"2.15.0", "cbor2":"6.3.0",
               "cffi":"2.1.1", "cryptography":"50.0.2", "pyOpenSSL":"26.4.0",
@@ -20,8 +32,7 @@ jobs:
               "typing-extensions":"4.16.0",
           }
           for name, version in sorted(versions.items()):
-              with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=20) as response:
-                  release = json.load(response)
+              release = retrieve(f"https://pypi.org/pypi/{name}/{version}/json")
               assert release["info"]["version"] == version
               hashes = sorted({x["digests"]["sha256"] for x in release["urls"] if x["filename"].endswith(".whl") and not x["yanked"]})
               assert hashes and all(len(h)==64 and all(c in "0123456789abcdef" for c in h) for h in hashes)
