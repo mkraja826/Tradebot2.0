@@ -1,0 +1,21 @@
+[Unit]
+Description=Isolated durable execution evidence receiver
+[Service]
+User=recover-evidence
+Group=recover-evidence
+ExecStart=/opt/recover-evidence/venv/bin/python /opt/recover-evidence/approval_evidence_service.py
+StateDirectory=recover-evidence
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
