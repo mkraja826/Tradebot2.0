@@ -16,6 +16,7 @@ def issue(db,policy,operator,request_id,fingerprint,private_key):
         row=db.execute("""SELECT a.approved_at FROM recorded_approvals a JOIN credentials c ON c.id=a.credential_id AND c.operator=a.operator WHERE a.request_id=? AND a.operator=? AND a.fingerprint=?""",(request_id,operator,fingerprint)).fetchone()
         now=int(time.time())
         if not row or not intent["created"]<=row[0]<=now<intent["expires"]: raise PermissionError("approval unavailable")
+        if db.execute("SELECT 1 FROM execution_claims WHERE request_id=?",(request_id,)).fetchone(): raise PermissionError("already claimed")
         p=intent["parameters"]
         auth={"root":p["root"],"from":p["from_commit"],"to":p["commit_sha"],"nonce":request_id,"expires":intent["expires"]}
         sig=Ed25519PrivateKey.from_private_bytes(private_key).sign(DOMAIN+canonical(auth))
