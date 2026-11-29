@@ -65,3 +65,39 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual(sorted(pool.map(attempt,range(4))),["denied"]*3+["dry_run_completed"])
         with closing(sqlite3.connect(self.h.path)) as db:
             self.assertEqual(db.execute("SELECT event FROM execution_audit ORDER BY event_id").fetchall(),[("claimed",),("dry_run_completed",)])
+
+    def rollback_binding(self):
+        import approval_intent
+        self.f.policy["allowed_actions"]=list(self.f.policy["allowed_actions"])+["rollback_version"]
+        with closing(sqlite3.connect(self.h.path)) as db:
+            rid,fp=approval_intent.create(db,self.f.policy,"alice","rollback_version",{"commit_sha":"b"*40,"from_commit":"a"*40,"root":"/tmp/isolated"})
+        self.binding={"request_id":rid,"fingerprint":fp}
+    def issue_rollback(self,key):
+        from approval_rollback_issue import issue
+        with closing(sqlite3.connect(self.h.path)) as db:
+            return issue(db,self.f.policy,"alice",self.binding["request_id"],self.binding["fingerprint"],key.private_bytes_raw())
+    def test_rollback_passkey_and_replay(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from approval_rollback_authorization import DOMAIN
+        from approval_audit_chain import canonical
+        self.rollback_binding()
+        key=Ed25519PrivateKey.generate()
+        with self.assertRaises(PermissionError): self.issue_rollback(key)
+        self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+        auth,sig=self.issue_rollback(key)
+        key.public_key().verify(sig,DOMAIN+canonical(auth))
+        self.assertEqual((auth["from"],auth["to"],auth["root"]),("a"*40,"b"*40,"/tmp/isolated"))
+        with self.assertRaises(PermissionError): self.issue_rollback(key)
+    def test_rollback_revoked_credential(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.rollback_binding()
+        self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+        with closing(sqlite3.connect(self.h.path)) as db:
+            db.execute("DELETE FROM credentials WHERE operator='alice'")
+            db.commit()
+        with self.assertRaises(PermissionError): self.issue_rollback(Ed25519PrivateKey.generate())
+    def test_deploy_approval_not_rollback(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+        self.f.policy["allowed_actions"]=list(self.f.policy["allowed_actions"])+["rollback_version"]
+        with self.assertRaises(PermissionError): self.issue_rollback(Ed25519PrivateKey.generate())
