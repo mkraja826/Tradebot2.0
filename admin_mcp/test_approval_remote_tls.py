@@ -103,3 +103,42 @@ class TLSIntegration(unittest.TestCase):
                 self.assertEqual(request("localhost",listener.getsockname()[1],self.client(),pin("server"),{"op":"latest","nonce":"c"*64},remote.public_key().public_bytes_raw(),"isolated")["checkpoint"],cp)
             finally: t.join(12)
         self.assertFalse(errors)
+
+    def test_checkpoint_roundtrip(self):
+        import sqlite3
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from approval_remote_transport import handle,request
+        from approval_remote_retention import DOMAIN
+        from approval_audit_chain import canonical
+        p=self.root
+        signer=Ed25519PrivateKey.generate()
+        receipt=Ed25519PrivateKey.generate()
+        def pin(name):
+            return hashlib.sha256(ssl.PEM_cert_to_DER_cert((p/(name+".pem")).read_text())).hexdigest()
+        config=dict(writer="a"*64,bootstrapper=pin("client"),archive_id="isolated",signer_key=signer.public_key().public_bytes_raw(),receipt_key=receipt.private_bytes_raw())
+        cp={"archive_id":"isolated","count":1,"head":"b"*64}
+        obj=dict(op="bootstrap",nonce="c"*64,checkpoint=cp,signature=signer.sign(DOMAIN+canonical(cp)).hex(),extension="")
+        ctx=server_context(str(p/"ca.pem"),str(p/"server.pem"),str(p/"server.key"))
+        errors=[]
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0))
+            listener.listen()
+            listener.settimeout(5)
+            def worker():
+                try:
+                    raw,_=listener.accept()
+                    with raw,sqlite3.connect(":memory:") as db:
+                        handle(raw,ctx,db,**config)
+                        assert db.execute("SELECT count FROM remote_checkpoints").fetchone()==(1,)
+                except Exception as exc: errors.append(exc)
+            t=threading.Thread(target=worker)
+            t.start()
+            try:
+                result=request("localhost",listener.getsockname()[1],self.client(),pin("server"),obj,receipt.public_key().public_bytes_raw(),"isolated")
+                self.assertEqual(result["checkpoint"],cp)
+            finally: t.join(6)
+        self.assertFalse(errors)
+    def test_revoked_writer(self):
+        from approval_remote_transport import dispatch
+        with self.assertRaises(PermissionError):
+            dispatch(None,"a"*64,"a"*64,"b"*64,"isolated",b"",b"",{"op":"latest","nonce":"c"*64},revoked=["a"*64])
