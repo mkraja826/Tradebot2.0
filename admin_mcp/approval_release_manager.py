@@ -1,0 +1,79 @@
+"""Trusted local handlers; no live service or arbitrary command access."""
+import json
+import os
+import re
+import http.client
+from pathlib import Path
+import approval_intent
+import approval_execution
+from approval_retention_install import activate
+from approval_activation_reconcile import reconcile
+from approval_rollback_ipc import submit
+from approval_activation_guard import protected_read
+
+class ReleaseManager:
+    def __init__(self,root,policy,operator,connect,release_provider,health_port,rollback_peer=None,rollback_connect=None):
+        self.root=Path(root)
+        if not re.fullmatch(r"/tmp/[A-Za-z0-9_-]+",str(self.root)) or self.root.resolve()!=self.root or not (self.root/"ISOLATED_TEST_ONLY").is_file():
+            raise ValueError("isolated target required")
+        if type(health_port) is not int or not 1<=health_port<=65535: raise ValueError("invalid health port")
+        self.policy,self.operator,self.connect=policy,operator,connect
+        self.release_provider,self.health_port=release_provider,health_port
+        self.rollback_peer,self.rollback_connect=rollback_peer,rollback_connect
+
+    def request(self,action,commit,source=None):
+        if action not in ("activate_isolated","upgrade_isolated","rollback_version"): raise ValueError("action denied")
+        p={"commit_sha":commit,"root":str(self.root)}
+        if action!="activate_isolated": p["from_commit"]=source
+        elif source is not None: raise ValueError("unexpected source")
+        from contextlib import closing
+        with closing(self.connect() if action!="rollback_version" else self.rollback_connect()) as db:
+            rid,fp=approval_intent.create(db,self.policy,self.operator,action,p)
+        return {"request_id":rid,"fingerprint":fp,"approval_url":"https://tradingbot.micirql.com/admin/approve?request="+rid}
+
+    def health(self,commit):
+        conn=http.client.HTTPConnection("127.0.0.1",self.health_port,timeout=2)
+        try:
+            conn.request("GET","/health")
+            response=conn.getresponse()
+            data=response.read(4097)
+            return response.status==200 and len(data)<=4096 and json.loads(data)=={"status":"ok","commit":commit}
+        finally: conn.close()
+
+    def execute(self,request_id,fingerprint,action):
+        from contextlib import closing
+        if action not in ("activate_isolated","upgrade_isolated","rollback_version"): raise ValueError("action denied")
+        rollback=action=="rollback_version"
+        with closing(self.rollback_connect() if rollback else self.connect()) as db:
+            intent,fp=approval_intent.load(db,request_id,self.operator)
+            if fp!=fingerprint or intent["action"]!=action or intent["parameters"]["root"]!=str(self.root): raise PermissionError("scope denied")
+            p=intent["parameters"]
+            commit=p["commit_sha"]
+            manifest,sig,key=self.release_provider(commit)
+            claimed=False
+            def claim():
+                nonlocal claimed
+                approval_execution.claim(db,self.policy,self.operator,request_id,fp,commit,activation_root=str(self.root),source=p.get("from_commit"))
+                claimed=True
+            try:
+                if rollback:
+                    if self.rollback_peer is None: raise PermissionError("signer unavailable")
+                    auth,token=submit(*self.rollback_peer,self.operator,request_id,fp,protected_read(self.root,"trusted-rollback.pub"),str(self.root),p["from_commit"],commit,protected=True)
+                    claimed=True
+                    activate(self.root,commit,manifest,signature=sig,public_key=key,rollback_from=p["from_commit"],authorization=auth,authorization_signature=token)
+                elif action=="upgrade_isolated":
+                    activate(self.root,commit,manifest,signature=sig,public_key=key,upgrade_claim=(p["from_commit"],claim))
+                else:
+                    claim()
+                    activate(self.root,commit,manifest,signature=sig,public_key=key)
+                if reconcile(self.root,commit,manifest,sig,key)!="verified_active" or not self.health(commit):
+                    raise RuntimeError("release health unconfirmed")
+            except Exception:
+                if claimed: approval_execution.record_outcome(db,request_id,"unknown")
+                raise
+            approval_execution.record_outcome(db,request_id,"succeeded")
+            return {"request_id":request_id,"commit_sha":commit,"status":"succeeded","environment":"isolated-test"}
+
+def handlers(manager):
+    """Bind to authenticated Admin transport; operator and target are server configured."""
+    return {"request_release":manager.request,"execute_release":manager.execute}
