@@ -16,7 +16,7 @@ AUDIT=logging.getLogger("recover.approval.http")
 ASSETS={BASE:("approval.html","text/html; charset=utf-8"),BASE+"/page.js":("approval_page.js","text/javascript; charset=utf-8")}
 ROUTES={BASE+"/review":{"request_id"},BASE+"/options":{"request_id","fingerprint"},BASE+"/complete":{"request_id","fingerprint","challenge","response"}}
 
-def application(connect,policy,access,jwks):
+def application(connect,policy,access,jwks,*,rollback_peer=None):
     if policy.get("rp_id")!=HOST or policy.get("origin")!=ORIGIN:
         raise ValueError("invalid policy")
     limiter=EnrollmentLimiter()
@@ -60,6 +60,13 @@ def application(connect,policy,access,jwks):
                     return send("200 OK",{"intent":intent,"fingerprint":fp})
                 fp=body["fingerprint"]
                 if not isinstance(fp,str) or not re.fullmatch(r"[0-9a-f]{64}",fp): raise ValueError()
+                intent,_=approval_intent.load(db,rid,operator)
+                if intent["action"]=="rollback_version":
+                    if rollback_peer is None: raise PermissionError("protected signer unavailable")
+                    from approval_rollback_ipc import assertion_request
+                    args=(*rollback_peer,operator,rid,fp)
+                    if path==BASE+"/options": return send("200 OK",assertion_request(*args))
+                    return send("200 OK",assertion_request(*args,challenge=body["challenge"],response=body["response"]))
                 if path==BASE+"/options":
                     return send("200 OK",approval_webauthn.options(db,policy,operator,rid,fp))
                 return send("200 OK",approval_webauthn.complete(db,policy,operator,rid,fp,body["challenge"],body["response"]))
