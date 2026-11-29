@@ -33,6 +33,24 @@ jobs:
               try: verify_lock_inventory(root)
               except AssertionError: pass
               else: raise AssertionError("Duplicate lock accepted")
+              (root/"approval-auditor-requirements.lock").unlink()
+              for name in ("approval-requirements.lock","auditor-requirements.lock"):
+                  leaf=root/name
+                  leaf.unlink()
+                  try: verify_lock_inventory(root)
+                  except AssertionError: pass
+                  else: raise AssertionError("Missing lock accepted")
+                  target=root/"fixture.txt"
+                  target.touch()
+                  for destination in (target,root/"absent.txt"):
+                      leaf.symlink_to(destination)
+                      try: verify_lock_inventory(root)
+                      except AssertionError: pass
+                      else: raise AssertionError("Symlink lock accepted")
+                      leaf.unlink()
+                  leaf.touch()
+              verify_lock_inventory(root)
+              print("Two missing-lock and four symlink rejection tests passed")
           verify_lock_inventory(Path("admin_mcp"))
           print("Authoritative lock inventory and duplicate rejection passed")
           def retrieve(url):
