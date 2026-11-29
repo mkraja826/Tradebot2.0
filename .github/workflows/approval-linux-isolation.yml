@@ -1,0 +1,27 @@
+name: Approval Linux isolation
+on:
+  pull_request:
+    branches: [admin-v2-secure-enrollment]
+permissions:
+  contents: read
+jobs:
+  isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify kernel-enforced fixture permissions
+        run: |
+          set -eu
+          sudo useradd --system --user-group --shell /usr/sbin/nologin rt-approval-test
+          sudo useradd --system --user-group --shell /usr/sbin/nologin rt-evidence-test
+          root=$(mktemp -d)
+          trap 'sudo rm -rf "$root"' EXIT
+          chmod 755 "$root"
+          sudo install -d -m 700 -o rt-evidence-test -g rt-evidence-test "$root/evidence"
+          sudo -u rt-evidence-test touch "$root/evidence/ledger"
+          sudo -u rt-evidence-test test -w "$root/evidence/ledger"
+          sudo -u rt-approval-test sh -c 'test ! -r "$1" && test ! -w "$1" && test ! -w "$2"' sh "$root/evidence/ledger" "$root/evidence"
+          sudo -u rt-approval-test sh -c 'if touch "$1"; then exit 1; fi' sh "$root/evidence/forged"
