@@ -16,15 +16,17 @@ def check_target(intent):
         params = intent.get("parameters", {})
         if (intent.get("version") != 2 or intent.get("repository") != TARGET[0]
                 or intent.get("mode") != "activation"
-                or intent.get("action") not in ("upgrade_admin", "rollback_version")
-                or set(params) != {"commit_sha", "from_commit", "root"}
+                or intent.get("action") not in ("initialize_admin", "upgrade_admin", "rollback_version")
+                or set(params) != ({"commit_sha", "root"} if intent.get("action") == "initialize_admin"
+                                   else {"commit_sha", "from_commit", "root"})
                 or params["root"] != VM_ROOT
                 or not all(isinstance(params[k], str) and re.fullmatch("[0-9a-f]{40}", params[k])
-                           for k in ("from_commit", "commit_sha"))
-                or params["from_commit"] == params["commit_sha"]):
+                           for k in (("commit_sha",) if intent.get("action") == "initialize_admin"
+                                     else ("from_commit", "commit_sha")))
+                or ("from_commit" in params and params["from_commit"] == params["commit_sha"])):
             raise ValueError("invalid Admin VM transaction")
         return
-    if intent.get("action") == "upgrade_admin":
+    if intent.get("action") in ("initialize_admin", "upgrade_admin"):
         raise ValueError("wrong VM environment")
     if intent.get("action") in ("activate_isolated","upgrade_isolated"):
         p=intent.get("parameters",{})
@@ -58,16 +60,16 @@ def create(db, policy, operator, action, parameters):
     """Trusted server caller only; policy is administrator-owned."""
     if not isinstance(operator, str) or operator not in policy["operators"]:
         raise ValueError("operator denied")
-    if action not in ("deploy_version","rollback_version","activate_isolated","upgrade_isolated","upgrade_admin") or action not in policy["allowed_actions"]:
+    if action not in ("deploy_version","rollback_version","activate_isolated","upgrade_isolated","upgrade_admin","initialize_admin") or action not in policy["allowed_actions"]:
         raise ValueError("action denied")
-    expected={"commit_sha"} if action=="deploy_version" else {"commit_sha","root"} if action=="activate_isolated" else {"commit_sha","from_commit","root"}
+    expected={"commit_sha"} if action=="deploy_version" else {"commit_sha","root"} if action in ("activate_isolated","initialize_admin") else {"commit_sha","from_commit","root"}
     if type(parameters) is not dict or set(parameters) != expected:
         raise ValueError("invalid parameters")
     sha = parameters["commit_sha"]
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("exact commit required")
-    vm = parameters.get("root") == VM_ROOT and action in ("upgrade_admin", "rollback_version")
-    if action == "upgrade_admin" and not vm:
+    vm = parameters.get("root") == VM_ROOT and action in ("initialize_admin", "upgrade_admin", "rollback_version")
+    if action in ("initialize_admin", "upgrade_admin") and not vm:
         raise ValueError("VM root required")
     if action in ("rollback_version","upgrade_isolated","upgrade_admin"):
         source=parameters["from_commit"]
@@ -108,3 +110,4 @@ def load(db, request_id, operator):
     if (intent["operator"], intent["request_id"], intent["expires"], intent["created"]) != (owner, request_id, expires, created):
         raise ValueError("intent mismatch")
     return intent, fingerprint
+

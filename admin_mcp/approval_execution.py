@@ -24,6 +24,8 @@ def claim(db, policy, operator, request_id, fingerprint, commit_sha, *, activati
     try:
         action="deploy_version" if activation_root is None else "activate_isolated"
         parameters={"commit_sha":commit_sha} if activation_root is None else {"commit_sha":commit_sha,"root":activation_root}
+        if activation_root == approval_intent.VM_ROOT and source is None:
+            action="initialize_admin"
         if source is not None:
             if activation_root is None: raise PermissionError("upgrade root required")
             action="upgrade_admin" if activation_root == approval_intent.VM_ROOT else "upgrade_isolated"
@@ -72,3 +74,4 @@ def record_outcome(db, request_id, outcome):
     except BaseException:
         db.rollback()
         raise
+
