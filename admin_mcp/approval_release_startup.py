@@ -44,4 +44,4 @@ def load(path):
     def restart(commit):
         # Fixed isolated unit; no service name or command from tool arguments.
         subprocess.run(["/usr/bin/systemctl","--user","restart","recover-release-isolated.service"],check=True,timeout=20,env={"PATH":"/usr/bin:/bin","XDG_RUNTIME_DIR":"/run/user/"+str(os.geteuid())},capture_output=True)
-    return ReleaseManager(root,cfg["policy"],cfg["operator"],lambda:connect("approvals.sqlite"),release,cfg["health_port"],(str(root/"rollback.sock"),uid),lambda:connect("rollback.sqlite"),restart=restart)
+    return ReleaseManager(root,cfg["policy"],cfg["operator"],lambda:connect("approvals.sqlite"),release,cfg["health_port"],("/run/recover-rollback/signer.sock",uid),restart=restart)
