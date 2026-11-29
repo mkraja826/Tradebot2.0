@@ -10,16 +10,50 @@ from pathlib import Path
 from contextlib import closing
 from approval_rollback_ipc import serve
 
-def protected(path,owner,mode,directory=False):
+from contextlib import contextmanager
+
+@contextmanager
+def protected_fd(path,owner,mode,directory=False):
     path=Path(path)
-    if not path.is_absolute() or ".." in path.parts: raise PermissionError("unsafe absolute path")
-    for parent in reversed(path.parents):
-        ancestor=parent.lstat()
-        if not stat.S_ISDIR(ancestor.st_mode) or ancestor.st_uid not in (0,owner) or ancestor.st_mode & 0o022:
+    if not path.is_absolute() or ".." in path.parts or path==Path("/"):
+        raise PermissionError("unsafe absolute path")
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+    fd=os.open("/",flags)
+    try:
+        for part in path.parts[1:-1]:
+            st=os.fstat(fd)
+            if st.st_uid not in (0,owner) or st.st_mode & 0o022:
+                raise PermissionError("unsafe signer ancestor")
+            child=os.open(part,flags,dir_fd=fd)
+            os.close(fd)
+            fd=child
+        st=os.fstat(fd)
+        if st.st_uid not in (0,owner) or st.st_mode & 0o022:
             raise PermissionError("unsafe signer ancestor")
-    st=path.lstat()
-    if st.st_uid!=owner or stat.S_IMODE(st.st_mode)!=mode or not (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)) or (not directory and st.st_nlink!=1):
-        raise PermissionError("unsafe signer path")
+        leaf=os.open(path.name,flags if directory else os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=fd)
+        try:
+            st=os.fstat(leaf)
+            if st.st_uid!=owner or stat.S_IMODE(st.st_mode)!=mode or not (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)) or (not directory and st.st_nlink!=1):
+                raise PermissionError("unsafe signer path")
+            yield leaf
+        finally: os.close(leaf)
+    finally: os.close(fd)
+
+def protected(path,owner,mode,directory=False):
+    with protected_fd(path,owner,mode,directory): pass
+
+def protected_read(path,owner,mode,limit):
+    with protected_fd(path,owner,mode) as fd:
+        with os.fdopen(os.dup(fd),"rb") as stream:
+            data=stream.read(limit+1)
+        if len(data)>limit: raise ValueError("oversized protected file")
+        return data
+
+def check_sidecars(state,uid):
+    for suffix in ("-wal","-shm","-journal"):
+        sidecar=state/("approvals.sqlite"+suffix)
+        try: protected(sidecar,uid,0o600)
+        except FileNotFoundError: pass
 
 def main():
     uid=pwd.getpwnam("recover-rollback").pw_uid
@@ -36,11 +70,9 @@ def main():
     protected(runtime,uid,0o750,True)
     group=grp.getgrnam("recover-rollback-ipc").gr_gid
     if runtime.stat().st_gid!=group: raise PermissionError("wrong socket group")
-    for suffix in ("-wal","-shm","-journal"):
-        sidecar=state/("approvals.sqlite"+suffix)
-        if sidecar.exists() or sidecar.is_symlink(): protected(sidecar,uid,0o600)
-    policy=json.loads((config/"policy.json").read_text())
-    key=(state/"signing.key").read_bytes()
+    check_sidecars(state,uid)
+    policy=json.loads(protected_read(config/"policy.json",0,0o644,65536))
+    key=protected_read(state/"signing.key",uid,0o600,32)
     if len(key)!=32: raise ValueError("invalid signing key")
     uri=(state/"approvals.sqlite").as_uri()+"?mode=rw"
     with closing(sqlite3.connect(uri,uri=True)) as db:
