@@ -1,6 +1,5 @@
 """Independent retention host primitive; transport and provisioning are separate."""
 import sqlite3
-import secrets
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey,Ed25519PrivateKey
 from approval_audit_chain import canonical
 import re
@@ -15,7 +14,7 @@ def validate(checkpoint,archive_id,signature,public_key):
         raise ValueError("invalid binding")
     Ed25519PublicKey.from_public_bytes(public_key).verify(signature,DOMAIN+canonical(checkpoint))
 
-def retain(db,archive_id,checkpoint,signature,public_key,receipt_key,nonce):
+def retain(db,archive_id,checkpoint,signature,public_key,receipt_key,nonce,extension_signature=None):
     validate(checkpoint,archive_id,signature,public_key)
     if not isinstance(nonce,str) or not re.fullmatch("[0-9a-f]{64}",nonce) or db.in_transaction:
         raise ValueError("invalid request")
@@ -27,6 +26,11 @@ def retain(db,archive_id,checkpoint,signature,public_key,receipt_key,nonce):
         count,head=checkpoint["count"],checkpoint["head"]
         if old and (count<old[0] or (count==old[0] and head!=old[1])):
             raise ValueError("rollback or fork")
+        if old and count>old[0]:
+            # The signer must attest the exact old and new heads after checking
+            # the old prefix against its authenticated local archive.
+            statement={"archive_id":archive_id,"previous_count":old[0],"previous_head":old[1],"checkpoint":checkpoint}
+            Ed25519PublicKey.from_public_bytes(public_key).verify(extension_signature or b"",b"recover-extension-v1\x00"+canonical(statement))
         db.execute("INSERT INTO remote_checkpoints VALUES (?,?,?) ON CONFLICT(archive) DO UPDATE SET count=excluded.count,head=excluded.head",(archive_id,count,head))
         db.commit()
     except BaseException:
