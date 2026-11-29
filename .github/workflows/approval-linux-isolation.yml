@@ -101,3 +101,18 @@ jobs:
           sudo -u rt-approval-test "$root/build/venv/bin/python" "$root/build/code/rollback_uid_fixture.py" denied "$root" "$client" "$signer"
           sudo touch "$root/run/finished"
           wait "$pid"
+          reject_policy() {
+            sudo -u rt-rollback-test "$root/build/venv/bin/python" "$root/build/code/rollback_uid_fixture.py" unsafe-policy "$root" "$client" "$signer"
+          }
+          sudo chmod 666 "$root/config/policy.json"
+          reject_policy
+          sudo chmod 644 "$root/config/policy.json"
+          sudo chown rt-rollback-test "$root/config/policy.json"
+          reject_policy
+          sudo chown root:root "$root/config/policy.json"
+          sudo chmod 775 "$root/config"
+          reject_policy
+          sudo chmod 755 "$root/config"
+          sudo chown rt-rollback-test "$root/config"
+          reject_policy
+          sudo chown root:root "$root/config"
