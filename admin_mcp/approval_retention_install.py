@@ -10,16 +10,16 @@ from approval_rollback_authorization import consume
 from pathlib import Path
 from approval_retention_release import verify_release,rollback_plan
 
-def activate(root,commit,manifest,*,signature,public_key,rollback_from=None,authorization=None,authorization_signature=None):
+def activate(root,commit,manifest,*,signature,public_key,rollback_from=None,authorization=None,authorization_signature=None,upgrade_claim=None):
     root=Path(root).resolve()
     if not (root/"ISOLATED_TEST_ONLY").is_file() or not root.is_relative_to(Path("/tmp")):
         raise ValueError("isolated temporary root required")
     if not re.fullmatch("[0-9a-f]{40}",commit):
         raise ValueError("invalid commit")
     with activation_lock(root):
-        _activate_locked(root,commit,manifest,signature,public_key,rollback_from,authorization,authorization_signature)
+        _activate_locked(root,commit,manifest,signature,public_key,rollback_from,authorization,authorization_signature,upgrade_claim)
 
-def _activate_locked(root,commit,manifest,signature,public_key,rollback_from,authorization,authorization_signature):
+def _activate_locked(root,commit,manifest,signature,public_key,rollback_from,authorization,authorization_signature,upgrade_claim=None):
     check_pin(public_key,protected_read(root,"trusted-release.sha256").decode("ascii").strip())
     target=root/"releases"/commit
     if (root/"releases").is_symlink(): raise ValueError("symlink release parent")
@@ -33,6 +33,11 @@ def _activate_locked(root,commit,manifest,signature,public_key,rollback_from,aut
         rollback_key=protected_read(root,"trusted-rollback.pub")
         if rollback_key==public_key: raise PermissionError("separate rollback key required")
         consume(root,rollback_from,commit,authorization,authorization_signature,rollback_key)
+    elif upgrade_claim is not None:
+        source,claim=upgrade_claim
+        if not re.fullmatch("[0-9a-f]{40}",source) or source==commit or not active.is_symlink() or os.readlink(active)!="releases/"+source:
+            raise ValueError("upgrade source mismatch")
+        claim()
     elif active.exists() or active.is_symlink():
         raise ValueError("initial install only")
     temporary=root/".active-next"
