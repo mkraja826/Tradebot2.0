@@ -94,7 +94,7 @@ def main():
     key=protected_read(state/"signing.key",uid,0o600,32)
     if len(key)!=32: raise ValueError("invalid signing key")
     uri=(state/"approvals.sqlite").as_uri()+"?mode=rw"
-    with closing(sqlite3.connect(uri,uri=True)) as db:
+    with protected_database(state,uid) as db:
         if db.execute("PRAGMA quick_check").fetchone()!=("ok",): raise ValueError("ledger integrity")
         for table in ("admin_intents","recorded_approvals","credentials","execution_claims","execution_audit"):
             db.execute("SELECT 1 FROM "+table+" LIMIT 1")
@@ -105,7 +105,7 @@ def main():
         os.chown(path,-1,group)
         path.chmod(0o660)
         listener.listen(8)
-        try: serve(listener,uri,policy,key,client)
+        try: serve(listener,uri,policy,key,client,connection_factory=lambda: protected_database(state,uid))
         finally: path.unlink()
 
 if __name__=="__main__": main()
