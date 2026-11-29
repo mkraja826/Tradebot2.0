@@ -4,7 +4,7 @@ import pwd
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from approval_rollback_service import protected,protected_read,check_sidecars
+from approval_rollback_service import protected,protected_read,check_sidecars,protected_database
 from enrollment_controller import begin,finish
 from enrollment_store import initialize_enrollment
 import json
@@ -20,7 +20,7 @@ def provision(operator,challenge=None,response=None):
     protected(config/"policy.json",0,0o644)
     policy=json.loads(protected_read(config/"policy.json",0,0o644,65536))
     check_sidecars(state,uid)
-    with closing(sqlite3.connect((state/"approvals.sqlite").as_uri()+"?mode=rw",uri=True)) as db:
+    with protected_database(state,uid) as db:
         initialize_enrollment(db)
         if challenge is None and response is None:
             return begin(db,operator,policy)
@@ -39,7 +39,7 @@ def provision_intent(operator,source,target,root):
     protected(config/"policy.json",0,0o644)
     policy=json.loads(protected_read(config/"policy.json",0,0o644,65536))
     check_sidecars(state,uid)
-    with closing(sqlite3.connect((state/"approvals.sqlite").as_uri()+"?mode=rw",uri=True)) as db:
+    with protected_database(state,uid) as db:
         rid,fp=approval_intent.create(db,policy,operator,"rollback_version",{"from_commit":source,"commit_sha":target,"root":root})
         intent,actual=approval_intent.load(db,rid,operator)
         return {"intent":intent,"fingerprint":actual}
