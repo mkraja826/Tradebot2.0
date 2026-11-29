@@ -14,4 +14,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest -v btc_v2_research.test_public_probe btc_v2_research.test_collector btc_v2_research.test_storage btc_v2_research.test_runner btc_v2_research.test_derivatives btc_v2_research.test_binance_derivatives btc_v2_research.test_liquidations btc_v2_research.test_orderbook
+      - run: python -m unittest -v btc_v2_research.test_public_probe btc_v2_research.test_collector btc_v2_research.test_storage btc_v2_research.test_runner btc_v2_research.test_derivatives btc_v2_research.test_binance_derivatives btc_v2_research.test_liquidations btc_v2_research.test_orderbook btc_v2_research.test_book_state
