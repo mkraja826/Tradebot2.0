@@ -7,12 +7,15 @@ from approval_rollback_ipc import handle,submit,assertion_request,serve
 from approval_rollback_service import protected_database
 from webauthn.helpers.exceptions import InvalidAuthenticationResponse
 from test_approval_e2e import EndToEndTests
-from approval_rollback_service import protected_database
 
 mode,root,client,signer=sys.argv[1:]
 root=Path(root)
 client,signer=int(client),int(signer)
 policy={"operators":["alice"],"allowed_actions":["rollback_version"]}
+import approval_rollback_provision as provisioning
+provisioning.STATE=root/"private"
+provisioning.CONFIG=root/"config"
+provisioning.SIGNER_ACCOUNT="rt-rollback-test"
 if mode=="server":
     assert os.geteuid()==signer!=client
     os.umask(0o077)
@@ -36,18 +39,21 @@ if mode=="server":
             db.execute("DELETE FROM credentials")
             db.commit()
             initialize_enrollment(db)
-            challenge=begin(db,"alice",policy)
-            cid=f.f.cid
-            pub=f.f.key.public_key().public_numbers()
-            cose=cbor2.dumps({1:2,3:-7,-1:1,-2:pub.x.to_bytes(32,"big"),-3:pub.y.to_bytes(32,"big")})
-            auth=hashlib.sha256(policy["rp_id"].encode()).digest()+bytes([0x45])+struct.pack(">I",0)+bytes(16)+struct.pack(">H",len(cid))+cid+cose
-            data=json.dumps({"type":"webauthn.create","challenge":encode(challenge),"origin":policy["origin"],"crossOrigin":False}).encode()
-            response=json.dumps({"id":encode(cid),"rawId":encode(cid),"type":"public-key","response":{"clientDataJSON":encode(data),"attestationObject":encode(cbor2.dumps({"fmt":"none","attStmt":{},"authData":auth}))}})
-            assert finish(db,"alice",policy,challenge,response)==cid
-            try: finish(db,"alice",policy,challenge,response)
-            except ValueError: pass
-            else: raise AssertionError("registration replay accepted")
+        challenge=provisioning.provision("alice")
+        cid=f.f.cid
+        pub=f.f.key.public_key().public_numbers()
+        cose=cbor2.dumps({1:2,3:-7,-1:1,-2:pub.x.to_bytes(32,"big"),-3:pub.y.to_bytes(32,"big")})
+        auth=hashlib.sha256(policy["rp_id"].encode()).digest()+bytes([0x45])+struct.pack(">I",0)+bytes(16)+struct.pack(">H",len(cid))+cid+cose
+        data=json.dumps({"type":"webauthn.create","challenge":encode(challenge),"origin":policy["origin"],"crossOrigin":False}).encode()
+        response=json.dumps({"id":encode(cid),"rawId":encode(cid),"type":"public-key","response":{"clientDataJSON":encode(data),"attestationObject":encode(cbor2.dumps({"fmt":"none","attStmt":{},"authData":auth}))}})
+        assert provisioning.provision("alice",challenge,response)==cid
+        try: finish(db,"alice",policy,challenge,response)
+        except ValueError: pass
+        else: raise AssertionError("registration replay accepted")
+        with protected_database(root/"private",signer) as db:
             assert db.execute("SELECT count(*) FROM credentials").fetchone()==(1,)
+        review=provisioning.provision_intent("alice","a"*40,"b"*40,"/tmp/isolated")
+        f.binding={"request_id":review["intent"]["request_id"],"fingerprint":review["fingerprint"]}
         key=Ed25519PrivateKey.generate()
         (root/"private/key").write_bytes(key.private_bytes_raw())
         with socket.socket(socket.AF_UNIX) as s:
@@ -79,6 +85,10 @@ if mode=="server":
                 assert db.execute("SELECT count(*) FROM execution_claims").fetchone()==(1,)
     finally: f.doCleanups()
 else:
+    for operation in (lambda: provisioning.provision("alice"),lambda: provisioning.provision_intent("alice","a"*40,"b"*40,"/tmp/isolated")):
+        try: operation()
+        except PermissionError: pass
+        else: raise AssertionError("unauthorized provisioning")
     binding,pub=json.loads((root/"run/binding").read_text())
     assert not os.access(root/"private/approvals.sqlite",os.R_OK) and not os.access(root/"private/approvals.sqlite",os.W_OK)
     assert not os.access(root/"private/key",os.R_OK) and not os.access(root/"private/key",os.W_OK)
