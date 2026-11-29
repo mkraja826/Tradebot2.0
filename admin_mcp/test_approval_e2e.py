@@ -134,3 +134,39 @@ for i in range(2):
                     self.assertEqual(proc.wait(timeout=5),0)
                 finally:
                     if proc.poll() is None: proc.kill(); proc.wait()
+
+    def test_protected_assertion_ipc(self):
+        import os,socket,tempfile
+        from threading import Thread
+        from approval_rollback_ipc import handle,assertion_request,submit
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.rollback_binding()
+        key=Ed25519PrivateKey.generate()
+        errors=[]
+        with tempfile.TemporaryDirectory() as d,socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as listener:
+            path=d+"/sock"
+            listener.bind(path)
+            listener.listen()
+            listener.settimeout(5)
+            def worker():
+                for _ in range(3):
+                    try:
+                        conn,_=listener.accept()
+                        with conn,closing(sqlite3.connect(self.h.path)) as db:
+                            handle(conn,db,self.f.policy,key.private_bytes_raw(),os.geteuid(),protected=True)
+                    except Exception as e: errors.append(e)
+            thread=Thread(target=worker,daemon=True)
+            thread.start()
+            args=(path,os.geteuid(),"alice",self.binding["request_id"],self.binding["fingerprint"])
+            self.f.opts=assertion_request(*args)
+            self.assertEqual(assertion_request(*args,challenge=self.f.opts["challenge"],response=self.f.assertion())["status"],"approved")
+            auth,_=submit(*args,key.public_key().public_bytes_raw(),"/tmp/isolated","a"*40,"b"*40,protected=True)
+            self.assertEqual(auth["nonce"],self.binding["request_id"])
+            thread.join(6)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors,[])
+    def test_rollback_wrong_peer(self):
+        import os,socket
+        from approval_rollback_ipc import authenticate
+        with socket.socketpair()[0] as a:
+            with self.assertRaises(PermissionError): authenticate(a,os.geteuid()+1)
