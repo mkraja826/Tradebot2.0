@@ -183,3 +183,49 @@ for i in range(2):
         self.assertEqual(self.h.call("complete",dict(self.binding,challenge="x"*43,response={}))[0],403)
         with closing(sqlite3.connect(self.h.path)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM recorded_approvals").fetchone(),(0,))
+
+    def test_transaction_substitution_no_delivery(self):
+        import os,socket,tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from contextlib import contextmanager
+        from approval_rollback_service import protected_database,ProtectedConnection
+        from approval_rollback_ipc import serve,send
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.rollback_binding()
+        self.protected_fixture_approve()
+        for phase in ("before","after","delivery"):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory(dir=Path.cwd()) as d:
+                state=Path(d)
+                ledger=state/"approvals.sqlite"
+                with closing(sqlite3.connect(self.h.path)) as source,closing(sqlite3.connect(ledger)) as target:
+                    source.backup(target)
+                ledger.chmod(0o600)
+                def substitute():
+                    os.link(ledger,state/"alias")
+                original=ProtectedConnection.commit
+                def commit(db):
+                    if phase=="before": substitute()
+                    original(db)
+                    if phase=="after": substitute()
+                @contextmanager
+                def factory():
+                    with protected_database(state,os.geteuid()) as db:
+                        yield db
+                        if phase=="delivery": substitute()
+                key=Ed25519PrivateKey.generate()
+                a,b=socket.socketpair()
+                with a,b:
+                    send(a,dict(self.binding,operator="alice",op="issue"))
+                    from unittest.mock import Mock
+                    listener=Mock()
+                    listener.accept.side_effect=[(b,None),StopIteration()]
+                    with patch("approval_rollback_ipc.os.geteuid",return_value=os.geteuid()+1),patch("approval_rollback_ipc.authenticate"),patch.object(ProtectedConnection,"commit",commit):
+                        # Keep filesystem checks tied to the actual fixture owner.
+                        with self.assertRaises(StopIteration):
+                            serve(listener,None,self.f.policy,key.private_bytes_raw(),os.getuid(),connection_factory=factory)
+                    a.settimeout(2)
+                    self.assertEqual(a.recv(4096),b"")
+                (state/"alias").unlink()
+                with closing(sqlite3.connect(ledger)) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM execution_claims").fetchone(),(0 if phase=="before" else 1,))
