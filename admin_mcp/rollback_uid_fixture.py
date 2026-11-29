@@ -4,6 +4,7 @@ from pathlib import Path
 from contextlib import closing
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from approval_rollback_ipc import handle,submit,assertion_request
+from webauthn.helpers.exceptions import InvalidAuthenticationResponse
 from test_approval_e2e import EndToEndTests
 
 mode,root,client,signer=sys.argv[1:]
@@ -33,13 +34,15 @@ if mode=="server":
             s.settimeout(15)
             (root/"run/binding").write_text(json.dumps([f.binding,key.public_key().public_bytes_raw().hex()]))
             os.chmod(root/"run/binding",0o644)
-            for expected in (False,True,True,True,False):
+            for expected in (False,True,False,True,False,True,False):
                 conn,_=s.accept()
                 with conn,closing(sqlite3.connect(root/"private/db")) as db:
                     try:
                         handle(conn,db,policy,key.private_bytes_raw(),client,protected=True)
-                    except PermissionError:
+                    except (PermissionError,InvalidAuthenticationResponse):
                         assert not expected
+                        if isinstance(sys.exc_info()[1],InvalidAuthenticationResponse):
+                            assert db.execute('SELECT count(*) FROM recorded_approvals').fetchone()==(0,)
                     else:
                         assert expected
             with closing(sqlite3.connect(root/"private/db")) as db:
@@ -61,7 +64,14 @@ else:
         import base64
         cid=f.opts["allowCredentials"][0]["id"]
         f.cid=base64.urlsafe_b64decode(cid+"="*(-len(cid)%4))
-        assert assertion_request(*args[:5],challenge=f.opts["challenge"],response=f.assertion())["status"]=="approved"
+        def denied_assertion(response):
+            try: assertion_request(*args[:5],challenge=f.opts["challenge"],response=response)
+            except (OSError,ValueError): pass
+            else: raise AssertionError("invalid or replayed assertion accepted")
+        denied_assertion(f.assertion(bad=True))
+        response=f.assertion()
+        assert assertion_request(*args[:5],challenge=f.opts["challenge"],response=response)["status"]=="approved"
+        denied_assertion(response)
         auth,_=submit(*args,protected=True)
         assert auth["nonce"]==binding["request_id"]
     else:
