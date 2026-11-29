@@ -63,6 +63,7 @@ def send(sock,obj,deadline):
     sock.sendall(data+b"\n")
 
 def dispatch(db,peer,writer,bootstrapper,archive_id,signer_key,receipt_key,obj,revoked=()):
+    if peer in revoked: raise PermissionError("revoked certificate")
     writer,bootstrapper=pins(writer),pins(bootstrapper)
     if not isinstance(revoked,(list,tuple)) or not all(isinstance(x,str) and re.fullmatch("[0-9a-f]{64}",x) for x in revoked):
         raise ValueError("invalid revocation list")
