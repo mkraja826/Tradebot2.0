@@ -338,3 +338,40 @@ for i in range(2):
                     (moved/"approvals.sqlite").rename(ledger)
                 with closing(sqlite3.connect(ledger)) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM execution_claims").fetchone(),(0 if phase=="before" else 1,))
+
+    def test_protected_rollback_request_outcome_ipc(self):
+        import os,socket,tempfile
+        from threading import Thread
+        from approval_rollback_ipc import handle,protected_call,assertion_request,submit
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.f.policy["allowed_actions"].append("rollback_version")
+        key=Ed25519PrivateKey.generate()
+        errors=[]
+        with tempfile.TemporaryDirectory() as d,socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as listener:
+            path=d+"/sock"
+            listener.bind(path)
+            listener.listen()
+            listener.settimeout(5)
+            def worker():
+                for _ in range(6):
+                    try:
+                        conn,_=listener.accept()
+                        with conn,closing(sqlite3.connect(self.h.path)) as db:
+                            handle(conn,db,self.f.policy,key.private_bytes_raw(),os.geteuid(),protected=True)
+                    except Exception as e: errors.append(e)
+            thread=Thread(target=worker,daemon=True)
+            thread.start()
+            peer=(path,os.geteuid())
+            binding=protected_call(*peer,dict(op="request",operator="alice",root="/tmp/isolated",source="a"*40,target="b"*40))
+            base=dict(operator="alice",**binding)
+            self.assertEqual(protected_call(*peer,dict(op="inspect",**base))["parameters"]["commit_sha"],"b"*40)
+            args=(*peer,"alice",binding["request_id"],binding["fingerprint"])
+            self.f.opts=assertion_request(*args)
+            assertion_request(*args,challenge=self.f.opts["challenge"],response=self.f.assertion())
+            submit(*args,key.public_key().public_bytes_raw(),"/tmp/isolated","a"*40,"b"*40,protected=True)
+            self.assertEqual(protected_call(*peer,dict(op="outcome",outcome="succeeded",**base)),{"status":"recorded"})
+            thread.join(6)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors,[])
+            with closing(sqlite3.connect(self.h.path)) as db:
+                self.assertEqual(db.execute("SELECT event FROM execution_audit WHERE request_id=? ORDER BY event_id",(binding["request_id"],)).fetchall(),[("claimed",),("succeeded",)])
