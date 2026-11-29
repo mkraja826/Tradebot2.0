@@ -24,6 +24,46 @@ class EndToEndTests(unittest.TestCase):
     def dry(self):
         with closing(sqlite3.connect(self.h.path,timeout=10)) as db:
             return approval_executor.dry_run(db,self.f.policy,"alice",self.f.rid,self.f.fp,"a"*40)
+    def test_passkey_isolated_activation(self):
+        import tempfile,hashlib
+        from pathlib import Path
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        import approval_intent
+        from approval_activation_executor import execute
+        from approval_signed_release import DOMAIN
+        from approval_audit_chain import canonical
+        with tempfile.TemporaryDirectory(dir="/tmp") as d, closing(sqlite3.connect(self.h.path)) as db:
+            root=Path(d)
+            (root/"ISOLATED_TEST_ONLY").touch()
+            with closing(sqlite3.connect(root/"retention.sqlite")) as state:
+                state.execute("CREATE TABLE remote_checkpoints (archive TEXT PRIMARY KEY,count INTEGER NOT NULL,head TEXT NOT NULL)")
+                state.execute("PRAGMA user_version=1")
+                state.commit()
+            commit="a"*40
+            release=root/"releases"/commit
+            release.mkdir(parents=True)
+            (release/"service.py").write_bytes(b"fixture")
+            key=Ed25519PrivateKey.generate()
+            pub=key.public_key().public_bytes_raw()
+            pin=root/"trusted-release.sha256"
+            pin.write_text(hashlib.sha256(pub).hexdigest())
+            pin.chmod(0o600)
+            manifest={"commit":commit,"schema":1,"files":{"service.py":hashlib.sha256(b"fixture").hexdigest()}}
+            sig=key.sign(DOMAIN+canonical(manifest))
+            self.f.policy["allowed_actions"]=list(self.f.policy["allowed_actions"])+["activate_isolated"]
+            rid,fp=approval_intent.create(db,self.f.policy,"alice","activate_isolated",{"commit_sha":commit,"root":d})
+            self.binding={"request_id":rid,"fingerprint":fp}
+            args=(db,self.f.policy,"alice",rid,fp,commit,d,manifest,sig,pub)
+            with self.assertRaises(PermissionError): execute(*args)
+            self.assertFalse((root/"active").exists())
+            self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+            with self.assertRaises(PermissionError): approval_executor.dry_run(db,self.f.policy,"alice",rid,fp,commit)
+            with self.assertRaises(PermissionError): execute(*args[:5],"b"*40,*args[6:])
+            self.assertTrue(execute(*args)["executed"])
+            self.assertEqual((root/"active").resolve(),release)
+            with self.assertRaises(PermissionError): execute(*args)
+            self.assertEqual(db.execute("SELECT event FROM execution_audit WHERE request_id=? ORDER BY event_id",(rid,)).fetchall(),[("claimed",),("succeeded",)])
+
     def test_full_chain(self):
         self.assertEqual(self.h.call()[0],200)
         with self.assertRaises(PermissionError): self.dry()
