@@ -16,11 +16,11 @@ class EndToEndTests(unittest.TestCase):
         with closing(sqlite3.connect(self.h.path)) as db:
             approval_execution.initialize(db)
         self.binding={"request_id":self.f.rid,"fingerprint":self.f.fp}
-    def assertion(self):
+    def assertion(self,count=1):
         s,opts,_=self.h.call("options",self.binding)
         self.assertEqual(s,200)
         self.f.opts=opts
-        return dict(self.binding,challenge=opts["challenge"],response=self.f.assertion())
+        return dict(self.binding,challenge=opts["challenge"],response=self.f.assertion(count=count))
     def dry(self):
         with closing(sqlite3.connect(self.h.path,timeout=10)) as db:
             return approval_executor.dry_run(db,self.f.policy,"alice",self.f.rid,self.f.fp,"a"*40)
@@ -88,7 +88,7 @@ class EndToEndTests(unittest.TestCase):
                     req=tools["request_release"]("upgrade_isolated",target,commit)
                     self.binding={k:req[k] for k in ("request_id","fingerprint")}
                     with self.assertRaises(PermissionError): tools["execute_release"](**self.binding,action="upgrade_isolated")
-                    self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+                    self.assertEqual(self.h.call("complete",self.assertion(count=2))[0],200)
                     self.assertEqual(tools["execute_release"](**self.binding,action="upgrade_isolated")["status"],"succeeded")
                     self.assertEqual((root/"active").resolve(),next_release)
                     self.assertFalse(manager.health(commit))
