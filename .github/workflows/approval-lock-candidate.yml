@@ -61,13 +61,34 @@ jobs:
                   assert len(hashes)==len(tokens)-1
                   result[name]=(version,hashes)
               return result
-          locked=parse_lock(Path("admin_mcp/approval-requirements.lock").read_text())
-          assert {name:v for name,(v,h) in locked.items()}==versions
+          def verify_versions(locked):
+              assert {name:v for name,(v,h) in locked.items()}==versions
+          def verify_hashes(locked,name,hashes):
+              assert locked[name][1]==set(hashes), f"Wheel hash mismatch: {name}"
+          raw=Path("admin_mcp/approval-requirements.lock").read_text()
+          locked=parse_lock(raw)
+          verify_versions(locked)
+          def reject(operation):
+              try: operation()
+              except (AssertionError,ValueError): return
+              raise AssertionError("tampered lock accepted")
+          name="PyJWT"
+          original=next(iter(locked[name][1]))
+          changed=("0" if original[0]!="0" else "1")+original[1:]
+          reject(lambda: verify_hashes(parse_lock(raw.replace(original,changed)),name,{original}))
+          reject(lambda: verify_hashes(parse_lock(raw.replace(original,original+" --hash=sha256:"+changed)),name,{original}))
+          reject(lambda: verify_versions(parse_lock(raw+"\nunexpected==1.0 --hash=sha256:"+original)))
+          reject(lambda: verify_versions(parse_lock(raw.replace("PyJWT==2.15.0","PyJWT==2.15.1"))))
+          reject(lambda: verify_versions({k:v for k,v in locked.items() if k!=name}))
+          reject(lambda: parse_lock(raw+"\nPyJWT==2.15.0 --hash=sha256:"+original))
+          reject(lambda: parse_lock(raw.replace(original,original+" --hash=sha256:"+original)))
+          reject(lambda: parse_lock(raw.replace(original,"g"*64)))
+          print("Eight negative lock integrity tests passed")
           for name, version in sorted(versions.items()):
               release = retrieve(f"https://pypi.org/pypi/{name}/{version}/json")
               assert release["info"]["version"] == version
               hashes = sorted({x["digests"]["sha256"] for x in release["urls"] if x["filename"].endswith(".whl") and not x["yanked"]})
               assert hashes and all(len(h)==64 and all(c in "0123456789abcdef" for c in h) for h in hashes)
-              assert locked[name][1]==set(hashes), f"Wheel hash mismatch: {name}"
+              verify_hashes(locked,name,hashes)
               print(f"Verified {name}=={version}: {len(hashes)} wheel hashes")
           PY
