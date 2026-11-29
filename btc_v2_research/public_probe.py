@@ -37,6 +37,30 @@ def validate(provider, data):
         raise ValueError("invalid price")
     return price
 
+def freshness(provider, data, now=None):
+    """Classify source timestamp; Bybit response time is not trade time."""
+    now = time.time() if now is None else now
+    try:
+        if provider == "coinbase":
+            stamp = datetime.fromisoformat(data["time"].replace("Z","+00:00"))
+            if stamp.tzinfo is None:
+                raise ValueError("timezone missing")
+            epoch = stamp.timestamp()
+        elif provider == "deribit":
+            epoch = float(data["result"]["timestamp"]) / 1000
+        elif provider == "binance":
+            epoch = float(data["time"]) / 1000
+        else:
+            return {"freshness":"unverified","timestamp_kind":"unknown"}
+        age = now - epoch
+        if not math.isfinite(age) or epoch <= 0:
+            raise ValueError("invalid timestamp")
+        return {"freshness":"future" if age < -5 else "stale" if age > 30 else "recent",
+                "source_age_seconds":round(age,3),
+                "timestamp_kind":"provider_reported"}
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
+        return {"freshness":"unverified","timestamp_kind":"unknown"}
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -53,11 +77,13 @@ def probe(provider, opener=None):
             raw = response.read(262145)
             if len(raw) > 262144:
                 raise ValueError("response exceeds limit")
-            report["price"] = validate(provider, json.loads(raw))
+            data = json.loads(raw)
+            report["price"] = validate(provider, data)
+            report.update(freshness(provider, data))
             report["status"] = "schema_valid"
     except HTTPError as exc:
         report["error"] = "rate_limited" if exc.code == 429 else "http_" + str(exc.code)
-    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, AttributeError) as exc:
         report["error"] = type(exc).__name__
     report["latency_ms"] = round((time.monotonic()-start)*1000, 2)
     return report
