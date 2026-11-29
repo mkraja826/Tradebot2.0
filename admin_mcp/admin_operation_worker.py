@@ -219,16 +219,29 @@ class Worker:
 
 
 def worker_call(method, **fields):
-    from approval_rollback_ipc import read, send, authenticate
+    from approval_rollback_ipc import send
     import pwd
     with socket.socket(socket.AF_UNIX) as channel:
         channel.settimeout(240)
+        channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         channel.connect("/run/recover-admin-operations.sock")
-        authenticate(channel, pwd.getpwnam("recover-operations").pw_uid)
         send(channel, dict(method=method, **fields), 131072)
         channel.settimeout(240)
-        # Execution may take longer than signing transport's three-second read.
-        with channel.makefile("rb") as stream: result = json.loads(stream.readline(8193))
+        # A systemd-accepted socket's SO_PEERCRED names the listener, not the
+        # worker. Verify kernel-supplied credentials on every response chunk.
+        expected = pwd.getpwnam("recover-operations").pw_uid
+        raw = bytearray()
+        while b"\n" not in raw:
+            data, ancillary, flags, _ = channel.recvmsg(8193-len(raw), socket.CMSG_SPACE(struct.calcsize("3i")))
+            if not data or flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+                raise PermissionError("incomplete executor response")
+            credentials = [struct.unpack("3i", value) for level, kind, value in ancillary
+                           if level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS]
+            if len(credentials) != 1 or credentials[0][1] != expected:
+                raise PermissionError("wrong executor response identity")
+            raw.extend(data)
+            if len(raw) > 8192: raise ValueError("oversized executor response")
+        result = json.loads(raw)
     if "result" not in result: raise RuntimeError("administrative worker unavailable or denied")
     return result["result"]
 
