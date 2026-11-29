@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 from urllib.error import HTTPError
-from btc_v2_research.public_probe import validate, probe
+from btc_v2_research.public_probe import validate, probe, freshness
 
 FIXTURES = {
     "bybit": {"retCode":0,"result":{"list":[{"symbol":"BTCUSDT","lastPrice":"100"}]}},
@@ -45,6 +45,16 @@ class PublicProbeTests(unittest.TestCase):
         result=probe("coinbase",opener)
         self.assertEqual(result["status"],"schema_valid")
         self.assertEqual(result["freshness"],"unverified")
+    def test_timestamp_classification(self):
+        for age, expected in ((0,"recent"),(30,"recent"),(31,"stale"),(-6,"future")):
+            with self.subTest(age=age):
+                self.assertEqual(freshness("binance",{"time":(1700000000-age)*1000},1700000000)["freshness"],expected)
+    def test_missing_timestamp(self):
+        self.assertEqual(freshness("deribit",{},1700000000)["freshness"],"unverified")
+    def test_coinbase_timestamp(self):
+        self.assertEqual(freshness("coinbase",{"time":"2023-11-14T22:13:20Z"},1700000000)["freshness"],"recent")
+    def test_response_time_not_trade_time(self):
+        self.assertEqual(freshness("bybit",{"time":1700000000000},1700000000)["freshness"],"unverified")
     def test_timeout(self):
         opener=Mock()
         opener.open.side_effect=TimeoutError()
