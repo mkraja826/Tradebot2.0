@@ -3,7 +3,7 @@ import os,sys,json,socket,sqlite3
 from pathlib import Path
 from contextlib import closing
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from approval_rollback_ipc import handle,submit
+from approval_rollback_ipc import handle,submit,assertion_request
 from test_approval_e2e import EndToEndTests
 
 mode,root,client,signer=sys.argv[1:]
@@ -17,7 +17,11 @@ if mode=="server":
     f.setUp()
     try:
         f.rollback_binding()
-        f.protected_fixture_approve()
+        # Export only the ephemeral authenticator key to the CI client.
+        from cryptography.hazmat.primitives import serialization
+        (root/"run/authenticator").write_bytes(f.f.key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+        os.chmod(root/"run/authenticator",0o640)
+        policy.update(f.f.policy)
         with closing(sqlite3.connect(f.h.path)) as source,closing(sqlite3.connect(root/"private/db")) as db:
             source.backup(db)
         key=Ed25519PrivateKey.generate()
@@ -29,7 +33,7 @@ if mode=="server":
             s.settimeout(15)
             (root/"run/binding").write_text(json.dumps([f.binding,key.public_key().public_bytes_raw().hex()]))
             os.chmod(root/"run/binding",0o644)
-            for expected in (False,True,False):
+            for expected in (False,True,True,True,False):
                 conn,_=s.accept()
                 with conn,closing(sqlite3.connect(root/"private/db")) as db:
                     try:
@@ -48,6 +52,16 @@ else:
     args=(str(root/"run/sock"),signer,"alice",binding["request_id"],binding["fingerprint"],bytes.fromhex(pub),"/tmp/isolated","a"*40,"b"*40)
     if mode=="client":
         assert os.geteuid()==client
+        from test_approval_crypto import CryptoTests
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+        f=CryptoTests()
+        f.key=load_pem_private_key((root/"run/authenticator").read_bytes(),password=None)
+        f.policy={"rp_id":"tradingbot.micirql.com","origin":"https://tradingbot.micirql.com"}
+        f.opts=assertion_request(*args[:5])
+        import base64
+        cid=f.opts["allowCredentials"][0]["id"]
+        f.cid=base64.urlsafe_b64decode(cid+"="*(-len(cid)%4))
+        assert assertion_request(*args[:5],challenge=f.opts["challenge"],response=f.assertion())["status"]=="approved"
         auth,_=submit(*args,protected=True)
         assert auth["nonce"]==binding["request_id"]
     else:
