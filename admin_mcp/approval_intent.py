@@ -6,7 +6,12 @@ import secrets
 import time
 
 TTL = 300
-DOMAIN = b"recover-admin-intent-v1\x00"
+TARGET = ("mkraja826/Tradebot2.0", "isolated-test", "dry-run")
+
+def check_target(intent):
+    if intent.get('version') != 2 or tuple(intent.get(k) for k in ('repository','environment','mode')) != TARGET:
+        raise ValueError('target denied')
+DOMAIN = b"recover-admin-intent-v2\x00"
 
 def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS admin_intents (
@@ -39,7 +44,7 @@ def create(db, policy, operator, action, parameters):
         raise ValueError("exact commit required")
     now = int(time.time())
     request_id = secrets.token_hex(32)
-    intent = {"version": 1, "request_id": request_id, "operator": operator,
+    intent = {"version": 2, "repository": TARGET[0], "environment": TARGET[1], "mode": TARGET[2], "request_id": request_id, "operator": operator,
               "action": action, "parameters": {"commit_sha": sha},
               "created": now, "expires": now + TTL}
     payload = canonical(intent)
@@ -62,6 +67,7 @@ def load(db, request_id, operator):
     if not secrets.compare_digest(digest(payload), fingerprint):
         raise ValueError("intent corrupted")
     intent = json.loads(payload)
+    check_target(intent)
     if (intent["operator"], intent["request_id"], intent["expires"], intent["created"]) != (owner, request_id, expires, created):
         raise ValueError("intent mismatch")
     return intent, fingerprint
