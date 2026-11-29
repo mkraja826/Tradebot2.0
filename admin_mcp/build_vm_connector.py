@@ -15,14 +15,17 @@ def build(repo, revision, sequence, dest):
     for member, filename in (("__main__.py", "vm_connector.py"), ("tb2_admin.py", "tb2_admin.py")):
         sources[member] = subprocess.check_output(
             ["git", "-C", str(repo), "show", f"{revision}:admin_mcp/{filename}"])
-    dest.mkdir(exist_ok=False)
+    dest.mkdir(mode=0o755, exist_ok=False)
     archive = dest / "connector.pyz"
     with zipfile.ZipFile(archive, "x") as output:
         for name, data in sources.items():
             output.writestr(zipfile.ZipInfo(name), data)
+    archive.chmod(0o644)
     manifest = {"commit": revision, "sequence": sequence,
                 "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
-    (dest / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")))
+    manifest_path = dest / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")))
+    manifest_path.chmod(0o644)
 
 
 if __name__ == "__main__":
