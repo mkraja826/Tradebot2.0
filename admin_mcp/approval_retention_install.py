@@ -5,6 +5,7 @@ import os
 import re
 from approval_activation_guard import activation_lock,sync_directory,check_pin,protected_read
 from approval_signed_release import verify
+from approval_activation_reconcile import durable_release
 from approval_rollback_authorization import consume
 from pathlib import Path
 from approval_retention_release import verify_release,rollback_plan
@@ -23,6 +24,7 @@ def _activate_locked(root,commit,manifest,signature,public_key,rollback_from,aut
     target=root/"releases"/commit
     if (root/"releases").is_symlink(): raise ValueError("symlink release parent")
     verify(target,commit,manifest,signature,public_key,root/"retention.sqlite")
+    durable_release(target)
     active=root/"active"
     if rollback_from is not None:
         if not active.is_symlink() or os.readlink(active)!="releases/"+rollback_from:
