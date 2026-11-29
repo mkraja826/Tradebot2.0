@@ -9,10 +9,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: Retrieve release hashes for previously tested versions
         run: |
           python3 - <<'PY'
-          import json, urllib.request, urllib.error, time, ssl
+          import json, urllib.request, urllib.error, time, ssl, re, io
+          from pathlib import Path
+          from unittest.mock import patch
           def retrieve(url):
               for attempt in range(3):
                   try:
@@ -25,16 +30,44 @@ jobs:
                   except (TimeoutError,ConnectionError):
                       if attempt==2: raise
                   time.sleep(2**attempt)
+          # Exercise the exact retrieval function without network access.
+          for error in (TimeoutError(), urllib.error.HTTPError("https://pypi.org",503,"temporary",{},None)):
+              with patch("urllib.request.urlopen",side_effect=[error,error,io.BytesIO(b'{"ok":true}')]) as fetch, patch("time.sleep") as sleep:
+                  assert retrieve("https://pypi.org")=={"ok":True}
+                  assert fetch.call_count==3 and [x.args for x in sleep.call_args_list]==[(1,),(2,)]
+          for error,attempts in ((TimeoutError(),3),(urllib.error.URLError(ssl.SSLCertVerificationError()),1),(urllib.error.HTTPError("https://pypi.org",404,"missing",{},None),1)):
+              with patch("urllib.request.urlopen",side_effect=error) as fetch, patch("time.sleep"):
+                  try: retrieve("https://pypi.org")
+                  except (TimeoutError,urllib.error.URLError): pass
+                  else: raise AssertionError("network failure accepted")
+                  assert fetch.call_count==attempts
+          print("Bounded retry tests passed")
           versions = {
               "webauthn":"3.0.1", "PyJWT":"2.15.0", "cbor2":"6.3.0",
               "cffi":"2.1.1", "cryptography":"50.0.2", "pyOpenSSL":"26.4.0",
               "pyasn1":"0.6.5", "pyasn1-modules":"0.4.2", "pycparser":"3.12",
               "typing-extensions":"4.16.0",
           }
+          def parse_lock(raw):
+              result={}
+              for line in raw.replace(chr(92)+chr(10)," ").splitlines():
+                  line=line.strip()
+                  if not line or line.startswith("#"): continue
+                  tokens=line.split()
+                  name,version=tokens[0].split("==")
+                  assert name not in result and len(tokens)>1
+                  assert all(re.fullmatch(r"--hash=sha256:[0-9a-f]{64}",x) for x in tokens[1:])
+                  hashes={x.split(":")[1] for x in tokens[1:]}
+                  assert len(hashes)==len(tokens)-1
+                  result[name]=(version,hashes)
+              return result
+          locked=parse_lock(Path("admin_mcp/approval-requirements.lock").read_text())
+          assert {name:v for name,(v,h) in locked.items()}==versions
           for name, version in sorted(versions.items()):
               release = retrieve(f"https://pypi.org/pypi/{name}/{version}/json")
               assert release["info"]["version"] == version
               hashes = sorted({x["digests"]["sha256"] for x in release["urls"] if x["filename"].endswith(".whl") and not x["yanked"]})
               assert hashes and all(len(h)==64 and all(c in "0123456789abcdef" for c in h) for h in hashes)
-              print(f"{name}=={version} " + " ".join("--hash=sha256:"+h for h in hashes))
+              assert locked[name][1]==set(hashes), f"Wheel hash mismatch: {name}"
+              print(f"Verified {name}=={version}: {len(hashes)} wheel hashes")
           PY
