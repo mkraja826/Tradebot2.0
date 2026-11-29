@@ -42,7 +42,10 @@ def authenticate(sock,uid):
     if type(uid) is not int or uid<=0 or peer_uid(sock)!=uid:
         raise PermissionError("peer denied")
 
-def handle(sock,db,policy,key,client_uid,*,protected=False):
+def handle(sock,db,policy,key,client_uid,*,protected=False,defer=False):
+    def respond(obj,limit=2048):
+        if defer: return obj,limit
+        send(sock,obj,limit)
     authenticate(sock,client_uid)
     obj=read(sock,131072 if protected else 2048)
     if protected:
@@ -58,18 +61,16 @@ def handle(sock,db,policy,key,client_uid,*,protected=False):
         intent,actual=approval_intent.load(db,rid,operator)
         if intent['action']!='rollback_version' or actual!=fp: raise PermissionError('rollback scope denied')
         if op=='options':
-            send(sock,options(db,policy,operator,rid,fp),131072)
-            return
+            return respond(options(db,policy,operator,rid,fp),131072)
         if op=='complete':
-            send(sock,complete(db,policy,operator,rid,fp,obj['challenge'],obj['response']))
-            return
+            return respond(complete(db,policy,operator,rid,fp,obj['challenge'],obj['response']))
         obj={k:obj[k] for k in ('operator','request_id','fingerprint')}
     if type(obj) is not dict or set(obj)!={"operator","request_id","fingerprint"}:
         raise ValueError("invalid request")
     if not isinstance(obj["operator"],str) or any(not isinstance(obj[k],str) or not re.fullmatch("[0-9a-f]{64}",obj[k]) for k in ("request_id","fingerprint")):
         raise ValueError("invalid binding")
     auth,sig=issue(db,policy,obj["operator"],obj["request_id"],obj["fingerprint"],key)
-    send(sock,{"authorization":auth,"signature":sig.hex()})
+    return respond({"authorization":auth,"signature":sig.hex()})
 
 def submit(path,server_uid,operator,request_id,fingerprint,public_key,root,source,target,*,protected=False):
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
@@ -95,7 +96,8 @@ def serve(listener,db_uri,policy,key,client_uid,*,connection_factory=None):
         with conn:
             try:
                 with (connection_factory() if connection_factory is not None else closing(sqlite3.connect(db_uri,uri=True,timeout=3))) as db:
-                    handle(conn,db,policy,key,client_uid,protected=True)
+                    response,limit=handle(conn,db,policy,key,client_uid,protected=True,defer=True)
+                send(conn,response,limit)
             except (OSError,ValueError,TypeError,sqlite3.Error,KeyError,InvalidAuthenticationResponse):
                 continue
 
