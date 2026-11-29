@@ -57,3 +57,18 @@ jobs:
             sudo -u "$identity" test ! -r "$root/trust/rollback.pub"
             sudo -u "$identity" test ! -w "$root/trust"
           done
+      - name: Verify independent rollback signer key isolation
+        run: |
+          set -eu
+          sudo useradd --system --user-group --shell /usr/sbin/nologin rt-rollback-test
+          root=$(mktemp -d)
+          trap 'sudo rm -rf "$root"' EXIT
+          chmod 755 "$root"
+          sudo install -d -m 700 -o rt-rollback-test -g rt-rollback-test "$root/signer"
+          sudo install -m 600 -o rt-rollback-test -g rt-rollback-test /dev/null "$root/signer/key"
+          sudo -u rt-rollback-test test -r "$root/signer/key"
+          for identity in rt-approval-test rt-evidence-test; do
+            sudo -u "$identity" test ! -r "$root/signer/key"
+            sudo -u "$identity" test ! -w "$root/signer/key"
+            sudo -u "$identity" test ! -w "$root/signer"
+          done
