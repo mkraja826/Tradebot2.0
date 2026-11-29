@@ -15,7 +15,7 @@ class ApprovalTests(unittest.TestCase):
         i.initialize(self.db)
         w.initialize(self.db)
         e.initialize(self.db)
-        self.policy={"operators":["alice"],"allowed_actions":["deploy_version"],"rp_id":"example.com","origin":"https://example.com"}
+        self.policy={"operators":["alice"],"allowed_actions":["deploy_version"],"rp_id":"tradingbot.micirql.com","origin":"https://tradingbot.micirql.com"}
         self.sha="a"*40
         self.db.execute("INSERT INTO credentials VALUES (?,?,?,?)",(b"id","alice",b"key",0))
         self.db.commit()
