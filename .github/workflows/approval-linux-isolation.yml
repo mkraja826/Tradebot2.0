@@ -40,3 +40,20 @@ jobs:
           sudo -u rt-approval-test python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); from approval_evidence_ipc import submit; assert submit(sys.argv[1]+"/run/sock",int(sys.argv[2]),"a"*64,"b"*64,"c"*40)=="a"*64' "$root" "$(id -u rt-evidence-test)"
           wait "$pid"
           sudo -u rt-evidence-test python3 -c 'import sqlite3,sys; assert sqlite3.connect(sys.argv[1]).execute("SELECT count(*) FROM evidence").fetchone()==(1,)' "$root/private/db"
+      - name: Verify root-owned release and trust isolation
+        run: |
+          set -eu
+          root=$(mktemp -d)
+          trap 'sudo rm -rf "$root"' EXIT
+          chmod 755 "$root"
+          sudo install -d -m 755 -o root -g root "$root/releases"
+          sudo install -d -m 700 -o root -g root "$root/trust"
+          sudo install -m 644 -o root -g root /dev/null "$root/releases/service.py"
+          sudo install -m 600 -o root -g root /dev/null "$root/trust/rollback.pub"
+          for identity in rt-approval-test rt-evidence-test; do
+            sudo -u "$identity" test -r "$root/releases/service.py"
+            sudo -u "$identity" test ! -w "$root/releases/service.py"
+            sudo -u "$identity" test ! -w "$root/releases"
+            sudo -u "$identity" test ! -r "$root/trust/rollback.pub"
+            sudo -u "$identity" test ! -w "$root/trust"
+          done
