@@ -4,6 +4,7 @@ from pathlib import Path
 from contextlib import closing
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from approval_rollback_ipc import handle,submit,assertion_request,serve
+from approval_rollback_service import protected_database
 from webauthn.helpers.exceptions import InvalidAuthenticationResponse
 from test_approval_e2e import EndToEndTests
 
@@ -23,7 +24,7 @@ if mode=="server":
         (root/"run/authenticator").write_bytes(f.f.key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
         os.chmod(root/"run/authenticator",0o640)
         policy.update(f.f.policy)
-        with closing(sqlite3.connect(f.h.path)) as source,closing(sqlite3.connect(root/"private/db")) as db:
+        with closing(sqlite3.connect(f.h.path)) as source,closing(sqlite3.connect(root/"private/approvals.sqlite")) as db:
             source.backup(db)
         key=Ed25519PrivateKey.generate()
         (root/"private/key").write_bytes(key.private_bytes_raw())
@@ -37,7 +38,7 @@ if mode=="server":
             # Exercise the actual production accept loop in a child with the same signer UID.
             pid=os.fork()
             if pid==0:
-                try: serve(s,(root/"private/db").as_uri()+"?mode=rw",policy,key.private_bytes_raw(),client)
+                try: serve(s,(root/"private/approvals.sqlite").as_uri()+"?mode=rw",policy,key.private_bytes_raw(),client,connection_factory=lambda: protected_database(root/"private",signer))
                 finally: os._exit(1)
             try:
                 import time
@@ -52,12 +53,12 @@ if mode=="server":
                 except ProcessLookupError: pass
                 try: os.waitpid(pid,0)
                 except ChildProcessError: pass
-            with closing(sqlite3.connect(root/"private/db")) as db:
+            with closing(sqlite3.connect(root/"private/approvals.sqlite")) as db:
                 assert db.execute("SELECT count(*) FROM execution_claims").fetchone()==(1,)
     finally: f.doCleanups()
 else:
     binding,pub=json.loads((root/"run/binding").read_text())
-    assert not os.access(root/"private/db",os.R_OK) and not os.access(root/"private/db",os.W_OK)
+    assert not os.access(root/"private/approvals.sqlite",os.R_OK) and not os.access(root/"private/approvals.sqlite",os.W_OK)
     assert not os.access(root/"private/key",os.R_OK) and not os.access(root/"private/key",os.W_OK)
     args=(str(root/"run/sock"),signer,"alice",binding["request_id"],binding["fingerprint"],bytes.fromhex(pub),"/tmp/isolated","a"*40,"b"*40)
     if mode=="client":
