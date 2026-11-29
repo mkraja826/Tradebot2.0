@@ -17,7 +17,7 @@ import approval_web
 from approval_intent import VM_ROOT
 from build_vm_connector import build
 from test_approval_http import HttpTests
-from vm_release import DOMAIN
+from vm_release import DOMAIN, verify
 
 BASE = Path("/opt/recover-admin-v2")
 STATE = Path("/var/lib/recover-admin-v2")
@@ -35,6 +35,7 @@ def fixture():
 
 
 def setup(repo, baseline, target, work):
+    os.umask(0o022)
     http = fixture()
     try:
         # Hosted runner /opt can be writable by the runner group. Protect the
@@ -55,6 +56,8 @@ def setup(repo, baseline, target, work):
             out = BASE/"releases"/sha
             build(repo, sha, seq, out)
             (out/"manifest.sig").write_bytes(releasekey.sign(DOMAIN+(out/"manifest.json").read_bytes()))
+            (out/"manifest.sig").chmod(0o644)
+            assert verify(sha)[1] == seq
         policy = http.f.policy
         (KEYS/"control.json").write_text(json.dumps({"operator":"alice","policy":policy,
                                                      "approval_database":str(APPROVAL)}))
