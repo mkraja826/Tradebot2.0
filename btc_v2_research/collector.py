@@ -31,9 +31,17 @@ def collect_one(provider, fetch=probe, sleep=time.sleep):
             "attempts":attempts,
             "usable_recent":result["status"]=="schema_valid" and result.get("freshness")=="recent"}
 
-def collect_all(fetch=probe):
+def collect_all(fetch=probe, derivatives_fetch=None):
     with ThreadPoolExecutor(max_workers=5) as pool:
         rows = list(pool.map(lambda p: collect_one(p,fetch), ENDPOINTS))
+    if derivatives_fetch is not None or fetch is probe:
+        from btc_v2_research.binance_derivatives import collect
+        extra=(derivatives_fetch or collect)()
+        row=next(r for r in rows if r["provider"]=="binance")
+        row["derivatives_endpoints"]=extra
+        oi=extra.get("oi",{})
+        if oi.get("status")=="schema_valid":
+            row["derivatives"]=oi["data"]
     return {"mode":"public_research_only","providers":rows,
             "schema_valid_count":sum(r["status"]=="schema_valid" for r in rows),
             "recent_count":sum(r["usable_recent"] for r in rows),
