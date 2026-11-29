@@ -17,8 +17,8 @@ async function main() {
     const rid = new URLSearchParams(location.search).get("request");
     if (!hex(rid,64)) throw Error("request id");
     const {intent,fingerprint} = await post("review",{request_id:rid});
-    if (intent.request_id !== rid || intent.action !== "deploy_version" || !hex(intent.parameters.commit_sha,40) || !hex(fingerprint,64) || typeof intent.operator !== "string" || !Number.isSafeInteger(intent.expires) || intent.expires <= Date.now()/1000) throw Error("intent");
-    for (const [id,value] of Object.entries({request:rid,operator:intent.operator,action:intent.action,commit:intent.parameters.commit_sha,fingerprint,expiry:new Date(intent.expires*1000).toISOString()})) $(id).textContent=value;
+    if (intent.version !== 2 || intent.repository !== "mkraja826/Tradebot2.0" || intent.environment !== "isolated-test" || intent.mode !== "dry-run" || intent.request_id !== rid || intent.action !== "deploy_version" || !hex(intent.parameters.commit_sha,40) || !hex(fingerprint,64) || typeof intent.operator !== "string" || !Number.isSafeInteger(intent.expires) || intent.expires <= Date.now()/1000) throw Error("intent");
+    for (const [id,value] of Object.entries({request:rid,operator:intent.operator,action:intent.action,repository:intent.repository,environment:intent.environment,mode:intent.mode,commit:intent.parameters.commit_sha,fingerprint,expiry:new Date(intent.expires*1000).toISOString()})) $(id).textContent=value;
     $("status").textContent="Review the request before approving.";
     $("approve").disabled=false;
     $("approve").addEventListener("click",async()=>{
