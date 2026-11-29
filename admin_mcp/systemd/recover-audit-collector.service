@@ -1,0 +1,24 @@
+[Unit]
+Description=Recover isolated approval audit collector
+[Service]
+Type=oneshot
+User=recover-audit
+Group=recover-audit
+ExecStart=/opt/recover-audit/venv/bin/python /opt/recover-audit/approval_audit_collector.py
+StateDirectory=recover-audit
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/var/lib/recover-approval /etc/recover-audit
+ReadWritePaths=/var/lib/recover-audit
