@@ -40,6 +40,14 @@ class ReleaseManager:
             return response.status==200 and len(data)<=4096 and json.loads(data)=={"status":"ok","commit":commit}
         finally: conn.close()
 
+    def status(self,commit):
+        if not re.fullmatch(r"[0-9a-f]{40}",commit): raise ValueError("invalid commit")
+        manifest,sig,key=self.release_provider(commit)
+        active=reconcile(self.root,commit,manifest,sig,key)=="verified_active"
+        try: healthy=active and self.health(commit)
+        except (OSError,ValueError,http.client.HTTPException): healthy=False
+        return {"commit_sha":commit,"active_verified":active,"healthy":healthy,"environment":"isolated-test"}
+
     def execute(self,request_id,fingerprint,action):
         from contextlib import closing
         if action not in ("activate_isolated","upgrade_isolated","rollback_version"): raise ValueError("action denied")
