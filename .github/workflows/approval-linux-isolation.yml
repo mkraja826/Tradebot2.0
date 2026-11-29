@@ -25,3 +25,18 @@ jobs:
           sudo -u rt-evidence-test test -w "$root/evidence/ledger"
           sudo -u rt-approval-test sh -c 'test ! -r "$1" && test ! -w "$1" && test ! -w "$2"' sh "$root/evidence/ledger" "$root/evidence"
           sudo -u rt-approval-test sh -c 'if touch "$1"; then exit 1; fi' sh "$root/evidence/forged"
+      - name: Verify distinct process IPC identities
+        run: |
+          set -eu
+          root=$(mktemp -d)
+          trap 'sudo rm -rf "$root"' EXIT
+          chmod 755 "$root"
+          cp admin_mcp/approval_evidence{,_ipc}.py "$root/"
+          sudo install -d -m 700 -o rt-evidence-test -g rt-evidence-test "$root/private"
+          sudo install -d -m 755 -o rt-evidence-test -g rt-evidence-test "$root/run"
+          sudo -u rt-evidence-test python3 -c 'import sys,socket,sqlite3,os; sys.path.insert(0,sys.argv[1]); from approval_evidence_ipc import handle; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]+"/run/sock"); os.chmod(sys.argv[1]+"/run/sock",0o666); s.listen(); s.settimeout(10); c,_=s.accept(); handle(c,sqlite3.connect(sys.argv[1]+"/private/db"),int(sys.argv[2]))' "$root" "$(id -u rt-approval-test)" &
+          pid=$!
+          for i in $(seq 1 50); do test ! -S "$root/run/sock" || break; sleep 0.1; done
+          sudo -u rt-approval-test python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); from approval_evidence_ipc import submit; assert submit(sys.argv[1]+"/run/sock",int(sys.argv[2]),"a"*64,"b"*64,"c"*40)=="a"*64' "$root" "$(id -u rt-evidence-test)"
+          wait "$pid"
+          sudo -u rt-evidence-test python3 -c 'import sqlite3,sys; assert sqlite3.connect(sys.argv[1]).execute("SELECT count(*) FROM evidence").fetchone()==(1,)' "$root/private/db"
