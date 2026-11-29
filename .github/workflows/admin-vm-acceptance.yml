@@ -44,8 +44,13 @@ jobs:
           sed "s|/opt/recover-admin/.venv/bin/python /opt/recover-admin/admin_mcp/|$py $base/bootstrap/|" admin_mcp/systemd/recover-rollback.service | sudo tee /run/systemd/system/recover-rollback.service >/dev/null
           sudo systemctl daemon-reload
           sudo systemctl start recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket
-          for attempt in $(seq 1 50); do test ! -S /run/recover-rollback/signer.sock || break; sleep .2; done
-          test -S /run/recover-rollback/signer.sock
+          for attempt in $(seq 1 50); do
+            if sudo -u recover-approval test -S /run/recover-rollback/signer.sock; then break; fi
+            sudo systemctl is-active --quiet recover-rollback.service || break
+            sleep .2
+          done
+          sudo systemctl is-active recover-rollback.service
+          sudo -u recover-approval test -S /run/recover-rollback/signer.sock
       - name: Exercise WebAuthn-approved upgrade and rollback over installed MCP sockets
         run: |
           set -eu
@@ -53,4 +58,7 @@ jobs:
           sudo -u recover-approval env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" "$base/bootstrap/ci/vm_acceptance.py" check "$BASELINE" "$TARGET" /run/ci-admin-authenticator
       - name: Report disposable unit diagnostics
         if: failure()
-        run: sudo journalctl -b -u 'recover-admin-v2*' -u recover-rollback.service --no-pager -n 100
+        run: |
+          sudo systemctl status recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket --no-pager || true
+          sudo namei -l /run/recover-rollback/signer.sock || true
+          sudo journalctl -b -u 'recover-admin-v2*' -u recover-rollback.service --no-pager -n 100
