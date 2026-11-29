@@ -3,7 +3,7 @@ import os,sys,json,socket,sqlite3
 from pathlib import Path
 from contextlib import closing
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from approval_rollback_ipc import handle,submit,assertion_request
+from approval_rollback_ipc import handle,submit,assertion_request,serve
 from webauthn.helpers.exceptions import InvalidAuthenticationResponse
 from test_approval_e2e import EndToEndTests
 
@@ -34,17 +34,24 @@ if mode=="server":
             s.settimeout(15)
             (root/"run/binding").write_text(json.dumps([f.binding,key.public_key().public_bytes_raw().hex()]))
             os.chmod(root/"run/binding",0o644)
-            for expected in (False,True,False,True,False,True,False):
-                conn,_=s.accept()
-                with conn,closing(sqlite3.connect(root/"private/db")) as db:
-                    try:
-                        handle(conn,db,policy,key.private_bytes_raw(),client,protected=True)
-                    except (PermissionError,InvalidAuthenticationResponse):
-                        assert not expected
-                        if isinstance(sys.exc_info()[1],InvalidAuthenticationResponse):
-                            assert db.execute('SELECT count(*) FROM recorded_approvals').fetchone()==(0,)
-                    else:
-                        assert expected
+            # Exercise the actual production accept loop in a child with the same signer UID.
+            pid=os.fork()
+            if pid==0:
+                try: serve(s,(root/"private/db").as_uri()+"?mode=rw",policy,key.private_bytes_raw(),client)
+                finally: os._exit(1)
+            try:
+                import time
+                deadline=time.monotonic()+45
+                while not (root/"run/finished").exists():
+                    if os.waitpid(pid,os.WNOHANG)[0]: raise RuntimeError("signer exited")
+                    if time.monotonic()>deadline: raise TimeoutError("fixture deadline")
+                    time.sleep(.1)
+            finally:
+                import signal
+                try: os.kill(pid,signal.SIGTERM)
+                except ProcessLookupError: pass
+                try: os.waitpid(pid,0)
+                except ChildProcessError: pass
             with closing(sqlite3.connect(root/"private/db")) as db:
                 assert db.execute("SELECT count(*) FROM execution_claims").fetchone()==(1,)
     finally: f.doCleanups()
@@ -60,6 +67,13 @@ else:
         f=CryptoTests()
         f.key=load_pem_private_key((root/"run/authenticator").read_bytes(),password=None)
         f.policy={"rp_id":"tradingbot.micirql.com","origin":"https://tradingbot.micirql.com"}
+        for raw in (b"{\n",b\'{"op":"options","op":"issue"}\n\',b"[]\n",b"{}\n"):
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(5)
+                sock.connect(args[0])
+                sock.sendall(raw)
+                try: assert sock.recv(1)==b""
+                except ConnectionResetError: pass
         f.opts=assertion_request(*args[:5])
         import base64
         cid=f.opts["allowCredentials"][0]["id"]
