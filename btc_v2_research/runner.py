@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from btc_v2_research.collector import collect_all
 from btc_v2_research.storage import ResearchStore
+from btc_v2_research.oi_history import compare
 
 INTERVAL = 15
 MIN_FREE = 512 * 1024 * 1024
@@ -18,6 +19,9 @@ def cycle(store, directory, collect=collect_all, disk=shutil.disk_usage):
         return {**qa,"status":"disk_pressure","collection_attempted":False}
     try:
         report = collect()
+        captured = time.time()
+        if "providers" in report:
+            report["oi_history"] = compare(store, report, captured)
         store.append(report)
         return {**qa,"status":"complete" if report["recent_count"]==report["expected_count"] else "degraded",
                 "collection_attempted":True,"snapshot":report,"provider_health":store.health()}
