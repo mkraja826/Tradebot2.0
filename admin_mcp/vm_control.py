@@ -149,12 +149,20 @@ def main():
             raise PermissionError("wrong connector identity")
         channel.settimeout(8)
         with channel.makefile("rb") as reader:
-            method, args = json.loads(reader.readline(8193))
+            raw = reader.readline(131073)
+            if len(raw) > 131072: raise ValueError("oversized control request")
+            method, args = json.loads(raw)
         try:
             manager = Controller(cfg["policy"], cfg["operator"],
                 lambda: sqlite3.connect(Path(cfg["approval_database"]).as_uri()+"?mode=rw", uri=True),
                 peer)
             operations = {"request":manager.request, "execute":manager.execute, "status":manager.status}
+            from admin_operation_approval import OperationManager
+            from admin_operation_worker import worker_call
+            administrative = OperationManager(cfg["policy"], cfg["operator"], manager.connect, worker_call)
+            operations.update(operation_request=administrative.request,
+                              operation_execute=administrative.execute,
+                              operation_status=administrative.status)
             response = {"result":operations[method](*args)}
         except Exception as error:
             print("release control:", type(error).__name__, file=sys.stderr)
@@ -164,4 +172,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
