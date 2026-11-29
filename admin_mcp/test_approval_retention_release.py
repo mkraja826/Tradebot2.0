@@ -18,7 +18,8 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError): rollback_plan("a"*40,"b"*40,schema_compatible=False)
 
     def test_executable_install_and_rollback(self):
-        import subprocess,sys,json,sqlite3
+        import subprocess,sys,json,sqlite3,time
+        from approval_rollback_authorization import DOMAIN as ROLLBACK_DOMAIN
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from approval_signed_release import DOMAIN
         from approval_audit_chain import canonical
@@ -33,6 +34,12 @@ class ReleaseTests(unittest.TestCase):
             before=state.read_bytes()
             key=Ed25519PrivateKey.generate()
             (root/"pub").write_bytes(key.public_key().public_bytes_raw())
+            (root/"trusted-release.sha256").write_text(hashlib.sha256((root/"pub").read_bytes()).hexdigest())
+            rollback=Ed25519PrivateKey.generate()
+            (root/"trusted-rollback.pub").write_bytes(rollback.public_key().public_bytes_raw())
+            auth={"root":str(root),"from":"a"*40,"to":"b"*40,"nonce":"c"*64,"expires":int(time.time())+120}
+            (root/"auth").write_text(json.dumps(auth))
+            (root/"auth.sig").write_bytes(rollback.sign(ROLLBACK_DOMAIN+canonical(auth)))
             cli=[sys.executable,str(Path(__file__).with_name("approval_retention_install.py")),d]
             for commit in ("a"*40,"b"*40):
                 release=root/"releases"/commit
@@ -42,7 +49,7 @@ class ReleaseTests(unittest.TestCase):
                 (root/"manifest").write_text(json.dumps(manifest))
                 (root/"sig").write_bytes(key.sign(DOMAIN+canonical(manifest)))
                 args=cli+[commit,str(root/"manifest"),"--signature",str(root/"sig"),"--public-key",str(root/"pub")]
-                if commit=="b"*40: args+=["--rollback-from","a"*40]
+                if commit=="b"*40: args+=["--rollback-from","a"*40,"--authorization",str(root/"auth"),"--authorization-signature",str(root/"auth.sig")]
                 subprocess.run(args,check=True)
             self.assertEqual((root/"active").resolve(),root/"releases"/("b"*40))
             self.assertEqual(state.read_bytes(),before)
@@ -62,3 +69,20 @@ class ReleaseTests(unittest.TestCase):
         finally:
             if proc.poll() is None: proc.kill(); proc.wait()
             proc.stdout.close()
+
+    def test_wrong_release_pin(self):
+        from approval_activation_guard import check_pin
+        with self.assertRaises(PermissionError): check_pin(b"wrong","a"*64)
+    def test_rollback_replay(self):
+        import time
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from approval_rollback_authorization import consume,DOMAIN
+        from approval_audit_chain import canonical
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            key=Ed25519PrivateKey.generate()
+            auth={"root":d,"from":"a"*40,"to":"b"*40,"nonce":"c"*64,"expires":int(time.time())+120}
+            sig=key.sign(DOMAIN+canonical(auth))
+            args=(root,"a"*40,"b"*40,auth,sig,key.public_key().public_bytes_raw())
+            consume(*args)
+            with self.assertRaises(FileExistsError): consume(*args)
