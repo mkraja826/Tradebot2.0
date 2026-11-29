@@ -18,6 +18,23 @@ jobs:
           import json, urllib.request, urllib.error, time, ssl, re, io
           from pathlib import Path
           from unittest.mock import patch
+          def verify_lock_inventory(root):
+              expected={"approval-requirements.lock","auditor-requirements.lock"}
+              actual={p.name for p in root.glob("*.lock")}
+              assert actual==expected, f"Unexpected lock inventory: {actual ^ expected}"
+              assert all((root/name).is_file() and not (root/name).is_symlink() for name in expected)
+          from tempfile import TemporaryDirectory
+          with TemporaryDirectory() as directory:
+              root=Path(directory)
+              for name in ("approval-requirements.lock","auditor-requirements.lock"):
+                  (root/name).touch()
+              verify_lock_inventory(root)
+              (root/"approval-auditor-requirements.lock").touch()
+              try: verify_lock_inventory(root)
+              except AssertionError: pass
+              else: raise AssertionError("Duplicate lock accepted")
+          verify_lock_inventory(Path("admin_mcp"))
+          print("Authoritative lock inventory and duplicate rejection passed")
           def retrieve(url):
               for attempt in range(3):
                   try:
