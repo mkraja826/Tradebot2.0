@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 from admin_operation_worker import Worker
+import subprocess
 
 
 class WorkerTests(unittest.TestCase):
@@ -45,6 +46,40 @@ class WorkerTests(unittest.TestCase):
     def test_cache_symlink_rejected(self):
         (self.root / "cache" / "bad").symlink_to(self.root / "preserve")
         with self.assertRaises(PermissionError): self.worker.plan("disk_cleanup", {"profile":"operations_cache"})
+
+    @unittest.skipUnless(os.name == "posix", "Linux Git executor required")
+    def test_actual_patch_commit_and_filtered_source_archive(self):
+        source = self.root / "source"
+        source.mkdir()
+        subprocess.run(["/usr/bin/git", "init", "--quiet", str(source)], check=True)
+        (source / "example.py").write_text("value = 1\n")
+        for argv in (("add", "."), ("-c", "user.name=Test", "-c", "user.email=test@invalid.example", "commit", "-qm", "baseline")):
+            subprocess.run(["/usr/bin/git", "-C", str(source), *argv], check=True)
+        patch = "diff --git a/example.py b/example.py\n--- a/example.py\n+++ b/example.py\n@@ -1 +1 @@\n-value = 1\n+value = 2\n"
+        for operation, args in (("apply_patch", {"patch":patch}), ("git_commit", {"message":"approved edit"}),
+                                ("create_snapshot", {"label":"review"})):
+            plan = self.worker.plan(operation, args)
+            result = self.worker.execute(operation, args, plan["plan_digest"])
+            self.assertEqual(result["status"], "succeeded")
+        self.assertEqual((source / "example.py").read_text(), "value = 2\n")
+        import tarfile
+        with tarfile.open(self.root / "artifacts" / result["artifact"]) as archive:
+            self.assertEqual(archive.getnames(), ["example.py"])
+
+    @unittest.skipUnless(os.name == "posix", "Linux Git executor required")
+    def test_hidden_patch_and_changed_source_cannot_execute(self):
+        source = self.root / "source"
+        source.mkdir()
+        subprocess.run(["/usr/bin/git", "init", "--quiet", str(source)], check=True)
+        (source / "example.py").write_text("value = 1\n")
+        for argv in (("add", "."), ("-c", "user.name=Test", "-c", "user.email=test@invalid.example", "commit", "-qm", "baseline")):
+            subprocess.run(["/usr/bin/git", "-C", str(source), *argv], check=True)
+        before = self.worker.plan("git_commit", {"message":"approved"})
+        (source / "example.py").write_text("value = 2\n")
+        with self.assertRaises(PermissionError):
+            self.worker.execute("git_commit", {"message":"approved"}, before["plan_digest"])
+        patch = "diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+invalid=fixture\n"
+        with self.assertRaises(PermissionError): self.worker.plan("apply_patch", {"patch":patch})
 
 
 if __name__ == "__main__": unittest.main()
