@@ -26,8 +26,11 @@ def main():
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
         listener.bind((cfg["bind"],cfg["port"]))
         listener.listen(16)
+        serve(listener,ctx,database,config,lambda: stopping)
+
+def serve(listener,ctx,database,config,stopping):
         listener.settimeout(1)
-        while not stopping:
+        while not stopping():
             try: raw,_=listener.accept()
             except TimeoutError: continue
             with raw:
