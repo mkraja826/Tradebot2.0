@@ -1,0 +1,26 @@
+[Unit]
+Description=Recover isolated rollback authorization signer
+
+[Service]
+Type=simple
+User=recover-rollback
+Group=recover-rollback
+ExecStart=/opt/recover-admin/.venv/bin/python /opt/recover-admin/admin_mcp/approval_rollback_service.py
+StateDirectory=recover-rollback
+StateDirectoryMode=0700
+RuntimeDirectory=recover-rollback
+RuntimeDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
