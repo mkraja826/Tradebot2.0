@@ -27,6 +27,27 @@ if mode=="server":
         policy.update(f.f.policy)
         with closing(sqlite3.connect(f.h.path)) as source,closing(sqlite3.connect(root/"private/approvals.sqlite")) as db:
             source.backup(db)
+        # Replace the seeded credential with a real verified registration.
+        import hashlib,struct,cbor2
+        from enrollment_controller import begin,finish
+        from enrollment_store import initialize_enrollment
+        from approval_webauthn import encode
+        with protected_database(root/"private",signer) as db:
+            db.execute("DELETE FROM credentials")
+            db.commit()
+            initialize_enrollment(db)
+            challenge=begin(db,"alice",policy)
+            cid=f.f.cid
+            pub=f.f.key.public_key().public_numbers()
+            cose=cbor2.dumps({1:2,3:-7,-1:1,-2:pub.x.to_bytes(32,"big"),-3:pub.y.to_bytes(32,"big")})
+            auth=hashlib.sha256(policy["rp_id"].encode()).digest()+bytes([0x45])+struct.pack(">I",0)+bytes(16)+struct.pack(">H",len(cid))+cid+cose
+            data=json.dumps({"type":"webauthn.create","challenge":encode(challenge),"origin":policy["origin"],"crossOrigin":False}).encode()
+            response=json.dumps({"id":encode(cid),"rawId":encode(cid),"type":"public-key","response":{"clientDataJSON":encode(data),"attestationObject":encode(cbor2.dumps({"fmt":"none","attStmt":{},"authData":auth}))}})
+            assert finish(db,"alice",policy,challenge,response)==cid
+            try: finish(db,"alice",policy,challenge,response)
+            except ValueError: pass
+            else: raise AssertionError("registration replay accepted")
+            assert db.execute("SELECT count(*) FROM credentials").fetchone()==(1,)
         key=Ed25519PrivateKey.generate()
         (root/"private/key").write_bytes(key.private_bytes_raw())
         with socket.socket(socket.AF_UNIX) as s:
