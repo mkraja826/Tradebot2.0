@@ -1,0 +1,8 @@
+[Unit]
+Description=Isolated evidence IPC socket
+[Socket]
+ListenStream=/run/recover-evidence.sock
+SocketUser=recover-evidence
+SocketGroup=recover-approval
+SocketMode=0660
+RemoveOnStop=yes
