@@ -12,6 +12,10 @@ VM_ROOT = "/var/lib/recover-admin-v2/control"
 VM_ENV = "recover-admin-vm"
 
 def check_target(intent):
+    if intent.get("environment") == "recover-admin-operations" or intent.get("action") == "admin_operation":
+        from admin_operation_spec import check_intent
+        check_intent(intent)
+        return
     if intent.get("environment") == VM_ENV:
         params = intent.get("parameters", {})
         if (intent.get("version") != 2 or intent.get("repository") != TARGET[0]
@@ -60,8 +64,21 @@ def create(db, policy, operator, action, parameters):
     """Trusted server caller only; policy is administrator-owned."""
     if not isinstance(operator, str) or operator not in policy["operators"]:
         raise ValueError("operator denied")
-    if action not in ("deploy_version","rollback_version","activate_isolated","upgrade_isolated","upgrade_admin","initialize_admin") or action not in policy["allowed_actions"]:
+    if action not in ("deploy_version","rollback_version","activate_isolated","upgrade_isolated","upgrade_admin","initialize_admin","admin_operation") or action not in policy["allowed_actions"]:
         raise ValueError("action denied")
+    if action == "admin_operation":
+        from admin_operation_spec import check_parameters, ENV
+        check_parameters(parameters)
+        now = int(time.time())
+        rid = secrets.token_hex(32)
+        value = {"version":2,"repository":TARGET[0],"environment":ENV,"mode":"execute",
+                 "request_id":rid,"operator":operator,"action":action,"parameters":parameters,
+                 "created":now,"expires":now+TTL}
+        payload = canonical(value)
+        fp = digest(payload)
+        with db:
+            db.execute("INSERT INTO admin_intents VALUES (?,?,?,?,?,?)", (rid,operator,payload,fp,now+TTL,now))
+        return rid, fp
     expected={"commit_sha"} if action=="deploy_version" else {"commit_sha","root"} if action in ("activate_isolated","initialize_admin") else {"commit_sha","from_commit","root"}
     if type(parameters) is not dict or set(parameters) != expected:
         raise ValueError("invalid parameters")
@@ -110,4 +127,5 @@ def load(db, request_id, operator):
     if (intent["operator"], intent["request_id"], intent["expires"], intent["created"]) != (owner, request_id, expires, created):
         raise ValueError("intent mismatch")
     return intent, fingerprint
+
 
