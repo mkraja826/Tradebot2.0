@@ -176,3 +176,48 @@ class TLSIntegration(unittest.TestCase):
                         stop.set()
                         t.join(7)
                     self.assertFalse(t.is_alive())
+
+    def test_checkpoint_across_independent_processes(self):
+        import sqlite3,sys,select,json
+        from approval_remote_transport import request
+        from approval_remote_retention import DOMAIN
+        from approval_audit_chain import canonical
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        p=self.root
+        def pin(name):
+            return hashlib.sha256(ssl.PEM_cert_to_DER_cert((p/(name+".pem")).read_text())).hexdigest()
+        signer=Ed25519PrivateKey.generate()
+        remote=Ed25519PrivateKey.generate()
+        cp={"archive_id":"isolated","count":1,"head":"a"*64}
+        boot=client_context(str(p/"ca.pem"),str(p/"bootstrap.pem"),str(p/"bootstrap.key"))
+        with tempfile.TemporaryDirectory() as d:
+            db=Path(d)/"retention.sqlite"
+            sqlite3.connect(db).close()
+            config=dict(writer=pin("client"),bootstrapper=pin("bootstrap"),archive_id="isolated",signer_key=signer.public_key().public_bytes_raw().hex(),receipt_key=remote.private_bytes_raw().hex())
+            cfg=Path(d)/"config.json"
+            cfg.write_text(json.dumps(config))
+            cfg.chmod(0o600)
+            code="""import sys,json,socket
+from pathlib import Path
+from approval_remote_service import serve
+from approval_remote_transport import server_context
+p=Path(sys.argv[1])
+cfg=json.loads(Path(sys.argv[2]).read_text())
+for k in ('signer_key','receipt_key'): cfg[k]=bytes.fromhex(cfg[k])
+ctx=server_context(str(p/'ca.pem'),str(p/'server.pem'),str(p/'server.key'))
+with socket.socket() as s:
+    s.bind(('127.0.0.1',0))
+    s.listen()
+    print(s.getsockname()[1],flush=True)
+    serve(s,ctx,sys.argv[3],cfg,lambda:False)
+"""
+            for client,obj in [(boot,dict(op="bootstrap",checkpoint=cp,nonce="b"*64,signature=signer.sign(DOMAIN+canonical(cp)).hex(),extension="")),(self.client(),dict(op="latest",nonce="c"*64))]:
+                proc=subprocess.Popen([sys.executable,"-c",code,str(p),str(cfg),db.as_uri()+"?mode=rw"],cwd=Path(__file__).parent,stdout=subprocess.PIPE,text=True)
+                try:
+                    self.assertTrue(select.select([proc.stdout],[],[],5)[0])
+                    port=int(proc.stdout.readline())
+                    self.assertEqual(request("localhost",port,client,pin("server"),obj,remote.public_key().public_bytes_raw(),"isolated")["checkpoint"],cp)
+                finally:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                    proc.stdout.close()
