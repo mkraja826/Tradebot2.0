@@ -37,6 +37,7 @@ class ReleaseTests(unittest.TestCase):
             (root/"trusted-release.sha256").write_text(hashlib.sha256((root/"pub").read_bytes()).hexdigest())
             rollback=Ed25519PrivateKey.generate()
             (root/"trusted-rollback.pub").write_bytes(rollback.public_key().public_bytes_raw())
+            for name in ("trusted-release.sha256","trusted-rollback.pub"): (root/name).chmod(0o600)
             auth={"root":str(root),"from":"a"*40,"to":"b"*40,"nonce":"c"*64,"expires":int(time.time())+120}
             (root/"auth").write_text(json.dumps(auth))
             (root/"auth.sig").write_bytes(rollback.sign(ROLLBACK_DOMAIN+canonical(auth)))
@@ -50,7 +51,15 @@ class ReleaseTests(unittest.TestCase):
                 (root/"sig").write_bytes(key.sign(DOMAIN+canonical(manifest)))
                 args=cli+[commit,str(root/"manifest"),"--signature",str(root/"sig"),"--public-key",str(root/"pub")]
                 if commit=="b"*40: args+=["--rollback-from","a"*40,"--authorization",str(root/"auth"),"--authorization-signature",str(root/"auth.sig")]
-                subprocess.run(args,check=True)
+                if commit=="a"*40:
+                    (root/".active-next").symlink_to("releases/"+"f"*40)
+                    procs=[subprocess.Popen(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) for _ in range(2)]
+                    try:
+                        self.assertEqual(sorted(p.wait(timeout=10) for p in procs),[0,1])
+                    finally:
+                        for p in procs:
+                            if p.poll() is None: p.kill(); p.wait()
+                else: subprocess.run(args,check=True)
             self.assertEqual((root/"active").resolve(),root/"releases"/("b"*40))
             self.assertEqual(state.read_bytes(),before)
             with sqlite3.connect(state) as db: db.execute("PRAGMA user_version=2")
@@ -86,3 +95,28 @@ class ReleaseTests(unittest.TestCase):
             args=(root,"a"*40,"b"*40,auth,sig,key.public_key().public_bytes_raw())
             consume(*args)
             with self.assertRaises(FileExistsError): consume(*args)
+
+    def test_protected_trust_permissions(self):
+        from approval_activation_guard import protected_read
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            p=root/"pin"
+            p.write_bytes(b"test")
+            p.chmod(0o644)
+            with self.assertRaises(PermissionError): protected_read(root,"pin")
+            p.chmod(0o600)
+            self.assertEqual(protected_read(root,"pin"),b"test")
+            (root/"link").symlink_to(p)
+            with self.assertRaises(OSError): protected_read(root,"link")
+    def test_crashed_lock_owner(self):
+        import subprocess,sys,select
+        from approval_activation_guard import activation_lock
+        with tempfile.TemporaryDirectory() as d:
+            code="import sys,time; from approval_activation_guard import activation_lock; lock=activation_lock(sys.argv[1]); lock.__enter__(); print('locked',flush=True); time.sleep(60)"
+            p=subprocess.Popen([sys.executable,"-c",code,d],cwd=Path(__file__).parent,stdout=subprocess.PIPE,text=True)
+            try:
+                self.assertTrue(select.select([p.stdout],[],[],5)[0])
+                self.assertEqual(p.stdout.readline().strip(),"locked")
+            finally:
+                p.kill(); p.wait(timeout=5); p.stdout.close()
+            with activation_lock(d): pass
