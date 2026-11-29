@@ -1,0 +1,121 @@
+"""Portable operation validation, claims, routing and unknown-outcome tests."""
+import sqlite3
+import tempfile
+from pathlib import Path
+import time
+import unittest
+from unittest import mock
+import approval_intent
+from admin_operation_approval import OperationManager, initialize
+from admin_operation_spec import validate
+
+
+class OperationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "approval.sqlite"
+        self.policy = {"operators":["alice"], "allowed_actions":["admin_operation"]}
+        def connect():
+            db = sqlite3.connect(self.path)
+            self.addCleanup(db.close)
+            return db
+        self.connect = connect
+        with self.connect() as db:
+            approval_intent.initialize(db)
+            initialize(db)
+            db.executescript("""CREATE TABLE credentials(id BLOB PRIMARY KEY, operator TEXT);
+                CREATE TABLE recorded_approvals(request_id TEXT,operator TEXT,fingerprint TEXT,credential_id BLOB,approved_at INTEGER);""")
+        self.worker = mock.Mock(side_effect=lambda method, **fields: {"plan_digest":"a"*64} if method == "plan" else {"status":"succeeded","execution_effect":"tests_executed"})
+        self.manager = OperationManager(self.policy, "alice", self.connect, self.worker)
+
+    def approve_fixture(self, request):
+        # Ledger fixture only; hosted installed acceptance uses real WebAuthn.
+        with self.connect() as db:
+            db.execute("INSERT INTO credentials VALUES (?,?)", (b"fixture", "alice"))
+            db.execute("INSERT INTO recorded_approvals VALUES (?,?,?,?,?)", (request["request_id"],"alice",request["fingerprint"],b"fixture",int(time.time())))
+
+    def execute(self, request):
+        return self.manager.execute(request["request_id"], request["fingerprint"])
+
+    def test_request_binds_parameters_and_plan(self):
+        request = self.manager.request("run_tests", {})
+        with self.connect() as db:
+            value, _ = approval_intent.load(db, request["request_id"], "alice")
+        self.assertEqual(value["environment"], "recover-admin-operations")
+        self.assertEqual(value["parameters"], {"operation":"run_tests","arguments":{},"plan_digest":"a"*64})
+        self.assertIn("/admin/approve?request=", request["approval_url"])
+        self.assertEqual(request["status"], "pending_passkey_approval")
+
+    def test_unapproved_cannot_reach_executor(self):
+        request = self.manager.request("run_tests", {})
+        with self.assertRaises(PermissionError): self.execute(request)
+        self.worker.assert_called_once()
+
+    def test_approved_executes_once_and_has_durable_receipt(self):
+        request = self.manager.request("run_tests", {})
+        self.approve_fixture(request)
+        self.assertEqual(self.execute(request)["status"], "succeeded")
+        with self.assertRaises(PermissionError): self.execute(request)
+        self.assertEqual(self.manager.status(request["request_id"])["status"], "succeeded")
+        self.assertEqual(self.worker.call_count, 2)
+
+    def test_crash_is_unknown_and_not_retried(self):
+        request = self.manager.request("run_tests", {})
+        self.approve_fixture(request)
+        self.worker.side_effect = TimeoutError("worker disconnected")
+        with self.assertRaises(TimeoutError): self.execute(request)
+        self.assertEqual(self.manager.status(request["request_id"])["status"], "unknown")
+        with self.assertRaises(PermissionError): self.execute(request)
+
+    def test_wrong_fingerprint_and_policy_fail_closed(self):
+        request = self.manager.request("run_tests", {})
+        self.approve_fixture(request)
+        with self.assertRaises(PermissionError): self.manager.execute(request["request_id"], "0"*64)
+        self.policy["allowed_actions"] = []
+        with self.assertRaises(PermissionError): self.execute(request)
+
+    def test_expired_approval_cannot_execute(self):
+        request = self.manager.request("run_tests", {})
+        self.approve_fixture(request)
+        with mock.patch.object(approval_intent.time, "time", return_value=int(time.time())+301):
+            with self.assertRaises(ValueError): self.execute(request)
+
+    def test_parameters_and_environment_not_interchangeable(self):
+        request = self.manager.request("run_tests", {})
+        with self.connect() as db:
+            value, _ = approval_intent.load(db, request["request_id"], "alice")
+        for override in ({"environment":"recover-admin-vm"}, {"mode":"dry-run"}, {"action":"deploy_version"}):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                approval_intent.check_target(dict(value, **override))
+
+    def test_invalid_arguments(self):
+        for operation, arguments in (("shell", {"command":"id"}), ("run_tests", {"command":"id"}),
+            ("sync_source", {"commit_sha":"main"}), ("restart_service", {"service":"--help"}),
+            ("database_backup", {"relative":"../orders.sqlite"}),
+            ("disk_cleanup", {"profile":"package_cache_and_old_journal"}),
+            ("git_commit", {"message":"hello\nworld"}), ("install_dependency", {"package":"--help","version":"1"})):
+            with self.subTest(operation=operation), self.assertRaises(ValueError): validate(operation, arguments)
+
+
+class RegistrationTests(unittest.TestCase):
+    def test_mutations_route_to_approval_and_registration_is_not_global(self):
+        import tb2_admin
+        class Server:
+            def __init__(self): self.tools = {}
+            def tool(self):
+                def register(function): self.tools[function.__name__] = function; return function
+                return register
+        manager = mock.Mock()
+        server = Server()
+        tb2_admin.register(server, operation_manager=manager)
+        server.tools["run_tests"]()
+        manager.request.assert_called_once_with("run_tests", {})
+        self.assertTrue(server.tools["admin_capabilities"]()["administrative_execution_connected"])
+        legacy = Server()
+        tb2_admin.register(legacy)
+        self.assertNotIn("execute_operation", legacy.tools)
+        self.assertFalse(legacy.tools["admin_capabilities"]()["administrative_execution_connected"])
+
+
+if __name__ == "__main__": unittest.main()
