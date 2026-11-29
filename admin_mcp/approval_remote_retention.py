@@ -14,7 +14,7 @@ def validate(checkpoint,archive_id,signature,public_key):
         raise ValueError("invalid binding")
     Ed25519PublicKey.from_public_bytes(public_key).verify(signature,DOMAIN+canonical(checkpoint))
 
-def retain(db,archive_id,checkpoint,signature,public_key,receipt_key,nonce,extension_signature=None):
+def retain(db,archive_id,checkpoint,signature,public_key,receipt_key,nonce,extension_signature=None,*,bootstrap=False):
     validate(checkpoint,archive_id,signature,public_key)
     if not isinstance(nonce,str) or not re.fullmatch("[0-9a-f]{64}",nonce) or db.in_transaction:
         raise ValueError("invalid request")
@@ -24,6 +24,10 @@ def retain(db,archive_id,checkpoint,signature,public_key,receipt_key,nonce,exten
     try:
         old=db.execute("SELECT count,head FROM remote_checkpoints WHERE archive=?",(archive_id,)).fetchone()
         count,head=checkpoint["count"],checkpoint["head"]
+        if old is None and not bootstrap:
+            raise ValueError("explicit bootstrap required")
+        if old is not None and bootstrap:
+            raise ValueError("already initialized")
         if old and (count<old[0] or (count==old[0] and head!=old[1])):
             raise ValueError("rollback or fork")
         if old and count>old[0]:
@@ -43,3 +47,13 @@ def verify_receipt(receipt,signature,checkpoint,nonce,public_key):
     if receipt!={"checkpoint":checkpoint,"nonce":nonce}:
         raise ValueError("receipt mismatch")
     Ed25519PublicKey.from_public_bytes(public_key).verify(signature,RECEIPT+canonical(receipt))
+
+def latest(db,archive_id,nonce,receipt_key):
+    """Fresh challenge-bound read; never silently initializes missing state."""
+    if not isinstance(nonce,str) or not re.fullmatch("[0-9a-f]{64}",nonce):
+        raise ValueError("invalid nonce")
+    row=db.execute("SELECT count,head FROM remote_checkpoints WHERE archive=?",(archive_id,)).fetchone()
+    if row is None:
+        raise ValueError("missing retained checkpoint")
+    receipt={"checkpoint":{"archive_id":archive_id,"count":row[0],"head":row[1]},"nonce":nonce}
+    return receipt,Ed25519PrivateKey.from_private_bytes(receipt_key).sign(RECEIPT+canonical(receipt))
