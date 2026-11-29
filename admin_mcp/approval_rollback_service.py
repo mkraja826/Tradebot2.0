@@ -11,7 +11,13 @@ from contextlib import closing
 from approval_rollback_ipc import serve
 
 def protected(path,owner,mode,directory=False):
-    st=Path(path).lstat()
+    path=Path(path)
+    if not path.is_absolute() or ".." in path.parts: raise PermissionError("unsafe absolute path")
+    for parent in reversed(path.parents):
+        ancestor=parent.lstat()
+        if not stat.S_ISDIR(ancestor.st_mode) or ancestor.st_uid not in (0,owner) or ancestor.st_mode & 0o022:
+            raise PermissionError("unsafe signer ancestor")
+    st=path.lstat()
     if st.st_uid!=owner or stat.S_IMODE(st.st_mode)!=mode or not (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)) or (not directory and st.st_nlink!=1):
         raise PermissionError("unsafe signer path")
 
@@ -30,6 +36,9 @@ def main():
     protected(runtime,uid,0o750,True)
     group=grp.getgrnam("recover-rollback-ipc").gr_gid
     if runtime.stat().st_gid!=group: raise PermissionError("wrong socket group")
+    for suffix in ("-wal","-shm","-journal"):
+        sidecar=state/("approvals.sqlite"+suffix)
+        if sidecar.exists() or sidecar.is_symlink(): protected(sidecar,uid,0o600)
     policy=json.loads((config/"policy.json").read_text())
     key=(state/"signing.key").read_bytes()
     if len(key)!=32: raise ValueError("invalid signing key")
