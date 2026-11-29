@@ -2,6 +2,8 @@ name: Isolated approval regression
 on:
   push:
     branches: [admin-v2-transaction-approval]
+  pull_request:
+    branches: [admin-v2-secure-enrollment]
 permissions:
   contents: read
 jobs:
