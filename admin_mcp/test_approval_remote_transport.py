@@ -33,3 +33,7 @@ class TransportTests(unittest.TestCase):
         ctx=server_context("ca","cert","key")
         self.assertEqual(ctx.minimum_version,ssl.TLSVersion.TLSv1_3)
         self.assertEqual(ctx.verify_mode,ssl.CERT_REQUIRED)
+
+    def test_revoked_writer(self):
+        with self.assertRaises(PermissionError):
+            dispatch(self.db,self.writer,self.writer,self.admin,"isolated",b"",b"",{"op":"latest","nonce":"c"*64},revoked=[self.writer])
