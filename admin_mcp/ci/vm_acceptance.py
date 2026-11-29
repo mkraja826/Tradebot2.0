@@ -37,6 +37,10 @@ def fixture():
 def setup(repo, baseline, target, work):
     http = fixture()
     try:
+        # Hosted runner /opt can be writable by the runner group. Protect the
+        # ancestor explicitly on this disposable host, not in the verifier.
+        Path("/opt").chmod(0o755)
+        BASE.chmod(0o755)
         for directory in (BASE/"releases", KEYS, ROLL, SIGNER, STATE):
             directory.mkdir(mode=0o755)
         for name, user, mode in (("control","recover-approval",0o755),
