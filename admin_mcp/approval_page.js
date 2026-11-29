@@ -19,13 +19,15 @@ async function main() {
     const {intent,fingerprint} = await post("review",{request_id:rid});
     if (intent.environment === "recover-admin-vm") {
         const p = intent.parameters;
+        const initial = intent.action === "initialize_admin";
         if (intent.version !== 2 || intent.repository !== "mkraja826/Tradebot2.0" ||
-            intent.mode !== "activation" || !["upgrade_admin","rollback_version"].includes(intent.action) ||
+            intent.mode !== "activation" || !["initialize_admin","upgrade_admin","rollback_version"].includes(intent.action) ||
             intent.request_id !== rid || !hex(fingerprint,64) || typeof intent.operator !== "string" ||
             !Number.isSafeInteger(intent.expires) || intent.expires <= Date.now()/1000 ||
-            Object.keys(p).sort().join(",") !== "commit_sha,from_commit,root" ||
-            p.root !== "/var/lib/recover-admin-v2/control" || !hex(p.from_commit,40) ||
-            !hex(p.commit_sha,40) || p.from_commit === p.commit_sha) throw Error("VM transaction");
+            Object.keys(p).sort().join(",") !== (initial ? "commit_sha,root" : "commit_sha,from_commit,root") ||
+            p.root !== "/var/lib/recover-admin-v2/control" ||
+            (!initial && (!hex(p.from_commit,40) || p.from_commit === p.commit_sha)) ||
+            !hex(p.commit_sha,40)) throw Error("VM transaction");
     } else {
     if (intent.version !== 2 || intent.repository !== "mkraja826/Tradebot2.0" || intent.environment !== "isolated-test" || intent.mode !== (["activate_isolated","upgrade_isolated"].includes(intent.action)?"activation":"dry-run") || intent.request_id !== rid || !["deploy_version","rollback_version","activate_isolated","upgrade_isolated"].includes(intent.action) || !hex(intent.parameters.commit_sha,40) || !hex(fingerprint,64) || typeof intent.operator !== "string" || !Number.isSafeInteger(intent.expires) || intent.expires <= Date.now()/1000) throw Error("intent");
     if (["rollback_version","upgrade_isolated"].includes(intent.action) && (!hex(intent.parameters.from_commit,40) || intent.parameters.from_commit===intent.parameters.commit_sha || typeof intent.parameters.root!=="string" || !/^\/tmp\/[A-Za-z0-9_-]+$/.test(intent.parameters.root))) throw Error("rollback target");
@@ -53,3 +55,4 @@ async function main() {
     },{once:true});
 }
 main().catch(()=>{$("status").textContent="Request unavailable or expired.";});
+
