@@ -48,3 +48,17 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(state.read_bytes(),before)
             with sqlite3.connect(state) as db: db.execute("PRAGMA user_version=2")
             self.assertNotEqual(subprocess.run(args,capture_output=True).returncode,0)
+
+    def test_actual_process_lifecycle(self):
+        import subprocess,sys
+        code="import socket,signal; from approval_remote_service import serve; stop=[False]; signal.signal(signal.SIGTERM,lambda *a: stop.__setitem__(0,True)); s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(); print('ready',flush=True); serve(s,None,None,{},lambda:stop[0]); s.close()"
+        proc=subprocess.Popen([sys.executable,"-c",code],cwd=Path(__file__).parent,stdout=subprocess.PIPE,text=True)
+        try:
+            import select
+            self.assertTrue(select.select([proc.stdout],[],[],5)[0])
+            self.assertEqual(proc.stdout.readline().strip(),"ready")
+            proc.terminate()
+            self.assertEqual(proc.wait(timeout=5),0)
+        finally:
+            if proc.poll() is None: proc.kill(); proc.wait()
+            proc.stdout.close()
