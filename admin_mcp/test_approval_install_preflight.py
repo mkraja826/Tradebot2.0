@@ -78,3 +78,33 @@ class SignerPathTests(unittest.TestCase):
             p.chmod(0o600)
             self.sidecars(self.root,self.uid)
             p.unlink()
+
+    def test_protected_database_roundtrip(self):
+        import sqlite3
+        from contextlib import closing
+        from approval_rollback_service import protected_database
+        p=self.root/"approvals.sqlite"
+        with closing(sqlite3.connect(p)) as db:
+            db.execute("CREATE TABLE probe(value INTEGER)")
+            db.commit()
+        p.chmod(0o600)
+        with protected_database(self.root,self.uid) as db:
+            db.execute("INSERT INTO probe VALUES (1)")
+            db.commit()
+        with protected_database(self.root,self.uid) as db:
+            self.assertEqual(db.execute("SELECT value FROM probe").fetchall(),[(1,)])
+
+    def test_protected_database_substitution(self):
+        import sqlite3
+        from contextlib import closing
+        from approval_rollback_service import protected_database
+        p=self.root/"approvals.sqlite"
+        with closing(sqlite3.connect(p)) as db:
+            db.execute("CREATE TABLE probe(value INTEGER)")
+            db.commit()
+        p.chmod(0o600)
+        with self.assertRaises(PermissionError):
+            with protected_database(self.root,self.uid):
+                p.rename(self.root/"old")
+                p.write_bytes(b"replacement")
+                p.chmod(0o600)
