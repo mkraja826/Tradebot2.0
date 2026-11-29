@@ -83,7 +83,7 @@ class EndToEndTests(unittest.TestCase):
         self.rollback_binding()
         key=Ed25519PrivateKey.generate()
         with self.assertRaises(PermissionError): self.issue_rollback(key)
-        self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+        self.protected_fixture_approve()
         auth,sig=self.issue_rollback(key)
         key.public_key().verify(sig,DOMAIN+canonical(auth))
         self.assertEqual((auth["from"],auth["to"],auth["root"]),("a"*40,"b"*40,"/tmp/isolated"))
@@ -91,7 +91,7 @@ class EndToEndTests(unittest.TestCase):
     def test_rollback_revoked_credential(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         self.rollback_binding()
-        self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+        self.protected_fixture_approve()
         with closing(sqlite3.connect(self.h.path)) as db:
             db.execute("DELETE FROM credentials WHERE operator='alice'")
             db.commit()
@@ -107,7 +107,7 @@ class EndToEndTests(unittest.TestCase):
         from approval_rollback_ipc import submit
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         self.rollback_binding()
-        self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+        self.protected_fixture_approve()
         key=Ed25519PrivateKey.generate()
         import tempfile
         with tempfile.TemporaryDirectory() as d:
@@ -170,3 +170,16 @@ for i in range(2):
         from approval_rollback_ipc import authenticate
         with socket.socketpair()[0] as a:
             with self.assertRaises(PermissionError): authenticate(a,os.geteuid()+1)
+
+    def protected_fixture_approve(self):
+        import approval_webauthn
+        with closing(sqlite3.connect(self.h.path)) as db:
+            args=(db,self.f.policy,"alice",self.binding["request_id"],self.binding["fingerprint"])
+            self.f.opts=approval_webauthn.options(*args)
+            self.assertEqual(approval_webauthn.complete(*args,self.f.opts["challenge"],self.f.assertion())["status"],"approved")
+    def test_rollback_gateway_fails_closed(self):
+        self.rollback_binding()
+        self.assertEqual(self.h.call("options",self.binding)[0],403)
+        self.assertEqual(self.h.call("complete",dict(self.binding,challenge="x"*43,response={}))[0],403)
+        with closing(sqlite3.connect(self.h.path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM recorded_approvals").fetchone(),(0,))
