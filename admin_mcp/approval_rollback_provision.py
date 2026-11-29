@@ -9,11 +9,15 @@ from enrollment_controller import begin,finish
 from enrollment_store import initialize_enrollment
 import json
 
+STATE=Path("/var/lib/recover-rollback")
+CONFIG=Path("/etc/recover-rollback")
+SIGNER_ACCOUNT="recover-rollback"
+
 def provision(operator,challenge=None,response=None):
-    uid=pwd.getpwnam("recover-rollback").pw_uid
+    uid=pwd.getpwnam(SIGNER_ACCOUNT).pw_uid
     if uid<=0 or os.geteuid()!=uid: raise PermissionError("signer identity required")
-    state=Path("/var/lib/recover-rollback")
-    config=Path("/etc/recover-rollback")
+    state=STATE
+    config=CONFIG
     protected(state,uid,0o700,True)
     protected(state/"approvals.sqlite",uid,0o600)
     protected(config,0,0o755,True)
@@ -29,10 +33,10 @@ def provision(operator,challenge=None,response=None):
 def provision_intent(operator,source,target,root):
     """Offline trusted signer operator only; return immutable review data."""
     import approval_intent
-    uid=pwd.getpwnam("recover-rollback").pw_uid
+    uid=pwd.getpwnam(SIGNER_ACCOUNT).pw_uid
     if uid<=0 or os.geteuid()!=uid: raise PermissionError("signer identity required")
-    state=Path("/var/lib/recover-rollback")
-    config=Path("/etc/recover-rollback")
+    state=STATE
+    config=CONFIG
     protected(state,uid,0o700,True)
     protected(state/"approvals.sqlite",uid,0o600)
     protected(config,0,0o755,True)
