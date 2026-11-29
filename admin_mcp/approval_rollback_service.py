@@ -2,6 +2,7 @@
 import os
 import stat
 import pwd
+import grp
 import json
 import socket
 import sqlite3
@@ -26,7 +27,9 @@ def main():
     protected(state,uid,0o700,True)
     protected(state/"signing.key",uid,0o600)
     protected(state/"approvals.sqlite",uid,0o600)
-    protected(runtime,uid,0o755,True)
+    protected(runtime,uid,0o750,True)
+    group=grp.getgrnam("recover-rollback-ipc").gr_gid
+    if runtime.stat().st_gid!=group: raise PermissionError("wrong socket group")
     policy=json.loads((config/"policy.json").read_text())
     key=(state/"signing.key").read_bytes()
     if len(key)!=32: raise ValueError("invalid signing key")
@@ -39,7 +42,8 @@ def main():
     if path.exists() or path.is_symlink(): raise FileExistsError("stale socket requires operator review")
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as listener:
         listener.bind(str(path))
-        path.chmod(0o666) # kernel peer UID is the authorization boundary
+        os.chown(path,-1,group)
+        path.chmod(0o660)
         listener.listen(8)
         try: serve(listener,uri,policy,key,client)
         finally: path.unlink()
