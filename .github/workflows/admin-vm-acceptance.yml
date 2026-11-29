@@ -19,7 +19,7 @@ jobs:
           set -euo pipefail
           node admin_mcp/test_vm_approval_page.cjs
           sudo groupadd --system recover-rollback-ipc
-          for account in tb2-admin recover-approval recover-rollback; do
+          for account in tb2-admin recover-approval recover-rollback recover-operations; do
             sudo useradd --system --user-group --no-create-home "$account"
           done
           sudo usermod -aG recover-rollback-ipc recover-approval
@@ -30,6 +30,7 @@ jobs:
           sudo "$base/venv/bin/pip" install --only-binary=:all: --require-hashes -r admin_mcp/approval-requirements.lock
           sudo "$base/venv/bin/pip" install --only-binary=:all: mcp==1.29.0
           sudo "$base/venv/bin/pip" check
+          sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_admin_operation*.py' -v
           sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_vm_first*.py' -v
           head=$(git rev-parse HEAD)
           old=$(git -c user.name=CI -c user.email=ci@invalid.example commit-tree 'HEAD^{tree}' -m 'Disposable baseline')
@@ -43,9 +44,18 @@ jobs:
           echo "BASELINE=$old" >> "$GITHUB_ENV"
           echo "TARGET=$head" >> "$GITHUB_ENV"
           sudo install -m 0644 admin_mcp/systemd/recover-admin-v2* /run/systemd/system/
+          sudo install -m 0644 admin_mcp/systemd/recover-admin-operations* /run/systemd/system/
+          sudo install -m 0644 admin_mcp/operations.example.json /etc/recover-admin-v2/operations.json
+          ops=/var/lib/recover-admin-operations
+          sudo install -d -o recover-operations -g recover-operations -m 0700 "$ops" "$ops/source" "$ops/source/tests" "$ops/cache" "$ops/artifacts" "$ops/wheelhouse"
+          sudo -u recover-operations git -C "$ops/source" init --quiet
+          printf 'import unittest\nclass Sentinel(unittest.TestCase):\n def test_approval_ledger_is_inaccessible(self):\n  from pathlib import Path\n  with self.assertRaises(PermissionError): Path("/var/lib/recover-admin-v2/approvals/approvals.sqlite").read_bytes()\n' | sudo -u recover-operations tee "$ops/source/tests/test_sentinel.py" >/dev/null
+          sudo -u recover-operations git -C "$ops/source" add .
+          sudo -u recover-operations git -C "$ops/source" -c user.name=CI -c user.email=ci@invalid.example commit -qm fixture
+          sudo -u recover-operations python3 -m venv "$ops/venv"
           sed "s|/opt/recover-admin/.venv/bin/python /opt/recover-admin/admin_mcp/|$py $base/bootstrap/|" admin_mcp/systemd/recover-rollback.service | sudo tee /run/systemd/system/recover-rollback.service >/dev/null
           sudo systemctl daemon-reload
-          sudo systemctl start recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket
+          sudo systemctl start recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket recover-admin-operations.socket
           for attempt in $(seq 1 50); do
             if sudo -u recover-approval test -S /run/recover-rollback/signer.sock; then break; fi
             sudo systemctl is-active --quiet recover-rollback.service || break
@@ -78,10 +88,17 @@ jobs:
           set -eu
           base=/opt/recover-admin-v2
           sudo -u recover-approval env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" "$base/bootstrap/ci/vm_acceptance.py" check "$BASELINE" "$TARGET" /run/ci-admin-authenticator
+      - name: Exercise approved administrative execution through installed sockets
+        run: |
+          set -eu
+          base=/opt/recover-admin-v2
+          sudo -u recover-approval env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" "$base/bootstrap/ci/vm_acceptance.py" operations /run/ci-admin-authenticator
       - name: Report disposable unit diagnostics
+        # Includes an actual worker process; never targets a trading VM.
         if: failure()
         run: |
           sudo systemctl status recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket --no-pager || true
           sudo namei -l /run/recover-rollback/signer.sock || true
-          sudo journalctl -b -u 'recover-admin-v2*' -u recover-rollback.service --no-pager -n 100
+          sudo journalctl -b -u 'recover-admin-v2*' -u 'recover-admin-operations*' -u recover-rollback.service --no-pager -n 100
+
 
