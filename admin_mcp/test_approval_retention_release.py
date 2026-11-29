@@ -18,25 +18,33 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError): rollback_plan("a"*40,"b"*40,schema_compatible=False)
 
     def test_executable_install_and_rollback(self):
-        import subprocess
-        import sys
-        import json
-        from approval_retention_install import activate
+        import subprocess,sys,json,sqlite3
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from approval_signed_release import DOMAIN
+        from approval_audit_chain import canonical
         with tempfile.TemporaryDirectory(dir="/tmp") as d:
             root=Path(d)
             (root/"ISOLATED_TEST_ONLY").touch()
             state=root/"retention.sqlite"
-            state.write_bytes(b"retained state")
-            manifest=root/"manifest.json"
-            manifest.write_text(json.dumps({"service.py":hashlib.sha256(b"candidate").hexdigest()}))
+            with sqlite3.connect(state) as db:
+                db.execute("CREATE TABLE remote_checkpoints (archive TEXT PRIMARY KEY,count INTEGER NOT NULL,head TEXT NOT NULL)")
+                db.execute("PRAGMA user_version=1")
+                db.execute("INSERT INTO remote_checkpoints VALUES ('isolated',1,?)",("a"*64,))
+            before=state.read_bytes()
+            key=Ed25519PrivateKey.generate()
+            (root/"pub").write_bytes(key.public_key().public_bytes_raw())
+            cli=[sys.executable,str(Path(__file__).with_name("approval_retention_install.py")),d]
             for commit in ("a"*40,"b"*40):
                 release=root/"releases"/commit
                 release.mkdir(parents=True)
                 (release/"service.py").write_bytes(b"candidate")
-            cli=[sys.executable,str(Path(__file__).with_name("approval_retention_install.py")),d]
-            subprocess.run(cli+["a"*40,str(manifest)],check=True)
-            subprocess.run(cli+["b"*40,str(manifest),"--rollback-from","a"*40],check=True)
+                manifest={"commit":commit,"schema":1,"files":{"service.py":hashlib.sha256(b"candidate").hexdigest()}}
+                (root/"manifest").write_text(json.dumps(manifest))
+                (root/"sig").write_bytes(key.sign(DOMAIN+canonical(manifest)))
+                args=cli+[commit,str(root/"manifest"),"--signature",str(root/"sig"),"--public-key",str(root/"pub")]
+                if commit=="b"*40: args+=["--rollback-from","a"*40]
+                subprocess.run(args,check=True)
             self.assertEqual((root/"active").resolve(),root/"releases"/("b"*40))
-            self.assertEqual(state.read_bytes(),b"retained state")
-            with self.assertRaises(ValueError):
-                activate(root,"a"*40,{},rollback_from="b"*40)
+            self.assertEqual(state.read_bytes(),before)
+            with sqlite3.connect(state) as db: db.execute("PRAGMA user_version=2")
+            self.assertNotEqual(subprocess.run(args,capture_output=True).returncode,0)
