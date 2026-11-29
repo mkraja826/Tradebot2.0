@@ -63,6 +63,39 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual((root/"active").resolve(),release)
             with self.assertRaises(PermissionError): execute(*args)
             self.assertEqual(db.execute("SELECT event FROM execution_audit WHERE request_id=? ORDER BY event_id",(rid,)).fetchall(),[("claimed",),("succeeded",)])
+            from approval_release_manager import ReleaseManager,handlers
+            from http.server import HTTPServer,BaseHTTPRequestHandler
+            from threading import Thread
+            import json
+            target="b"*40
+            next_release=root/"releases"/target
+            next_release.mkdir()
+            (next_release/"service.py").write_bytes(b"fixture2")
+            next_manifest={"commit":target,"schema":1,"files":{"service.py":hashlib.sha256(b"fixture2").hexdigest()}}
+            next_sig=key.sign(DOMAIN+canonical(next_manifest))
+            class Health(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"status":"ok","commit":target}).encode())
+            self.f.policy["allowed_actions"].append("upgrade_isolated")
+            with HTTPServer(("127.0.0.1",0),Health) as server:
+                thread=Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    manager=ReleaseManager(d,self.f.policy,"alice",lambda:sqlite3.connect(self.h.path),lambda sha:(next_manifest,next_sig,pub),server.server_port)
+                    tools=handlers(manager)
+                    req=tools["request_release"]("upgrade_isolated",target,commit)
+                    self.binding={k:req[k] for k in ("request_id","fingerprint")}
+                    with self.assertRaises(PermissionError): tools["execute_release"](**self.binding,action="upgrade_isolated")
+                    self.assertEqual(self.h.call("complete",self.assertion())[0],200)
+                    self.assertEqual(tools["execute_release"](**self.binding,action="upgrade_isolated")["status"],"succeeded")
+                    self.assertEqual((root/"active").resolve(),next_release)
+                    self.assertFalse(manager.health(commit))
+                    with self.assertRaises(ValueError): tools["execute_release"](**self.binding,action="upgrade_isolated")
+                finally:
+                    server.shutdown()
+                    thread.join(3)
 
     def test_full_chain(self):
         self.assertEqual(self.h.call()[0],200)
