@@ -13,7 +13,10 @@ def main():
     ctx=server_context(cfg["ca"],cfg["cert"],cfg["key"])
     if pins(cfg["writer"]) & pins(cfg["bootstrapper"]):
         raise ValueError("overlapping roles")
-    config=dict(writer=cfg["writer"],bootstrapper=cfg["bootstrapper"],archive_id=cfg["archive_id"],signer_key=Path(cfg["signer_public"]).read_bytes(),receipt_key=Path(cfg["receipt_private"]).read_bytes())
+    config=dict(revoked=cfg["revoked"],writer=cfg["writer"],bootstrapper=cfg["bootstrapper"],archive_id=cfg["archive_id"],signer_key=Path(cfg["signer_public"]).read_bytes(),receipt_key=Path(cfg["receipt_private"]).read_bytes())
+    database="file:/var/lib/recover-retention/retention.sqlite?mode=rw"
+    with closing(sqlite3.connect(database,uri=True,timeout=1)) as db:
+        if db.execute("PRAGMA quick_check").fetchone()!=("ok",): raise RuntimeError("retention integrity failure")
     stopping=False
     def stop(*args):
         nonlocal stopping
@@ -29,7 +32,7 @@ def main():
             except TimeoutError: continue
             with raw:
                 try:
-                    with closing(sqlite3.connect("file:/var/lib/recover-retention/retention.sqlite?mode=rw",uri=True,timeout=1)) as db:
+                    with closing(sqlite3.connect(database,uri=True,timeout=1)) as db:
                         handle(raw,ctx,db,**config)
                 except Exception:
                     logging.warning("retention request rejected")
