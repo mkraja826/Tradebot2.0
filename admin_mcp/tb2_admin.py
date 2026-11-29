@@ -336,5 +336,10 @@ def register(server, release_manager=None):
 if __name__=="__main__":
     from mcp.server.fastmcp import FastMCP
     server=FastMCP("TB2.0 Admin")
-    register(server)
+    config=os.environ.get("TB2_ADMIN_RELEASE_CONFIG")
+    manager=None
+    if config:
+        from approval_release_startup import load
+        manager=load(config)
+    register(server,manager)
     server.run(transport="stdio")
