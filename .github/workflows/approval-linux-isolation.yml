@@ -88,6 +88,9 @@ jobs:
           sudo usermod -aG rt-rollback-ipc rt-evidence-test
           sudo install -d -m 700 -o rt-rollback-test -g rt-rollback-test "$root/private"
           sudo install -d -m 2750 -o rt-rollback-test -g rt-rollback-ipc "$root/run"
+          sudo install -d -m 755 -o root -g root "$root/config"
+          printf '%s\n' '{"operators":["alice"],"allowed_actions":["deploy_version","rollback_version"],"rp_id":"tradingbot.micirql.com","origin":"https://tradingbot.micirql.com"}' | sudo tee "$root/config/policy.json" >/dev/null
+          sudo chmod 644 "$root/config/policy.json"
           client=$(id -u rt-approval-test)
           signer=$(id -u rt-rollback-test)
           sudo -u rt-rollback-test "$root/build/venv/bin/python" "$root/build/code/rollback_uid_fixture.py" server "$root" "$client" "$signer" &
