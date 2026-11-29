@@ -26,12 +26,20 @@ def verify(stream,key):
         count+=1
     return count,previous
 
-def append(path,key,snapshot):
+def append(path,key,snapshot,*,checkpoint_loader=None):
     """Collector only. External checkpoints required to detect tail deletion."""
-    fd=os.open(path,os.O_RDWR|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    flags=os.O_RDWR|os.O_APPEND|os.O_NOFOLLOW
+    if checkpoint_loader is None:
+        flags |= os.O_CREAT
+    fd=os.open(path,flags,0o600)
     with os.fdopen(fd,"r+b") as stream:
         fcntl.flock(stream,fcntl.LOCK_EX)
-        count,previous=verify(stream,key)
+        if checkpoint_loader is not None:
+            from approval_audit_checkpoint import verify_checkpoint
+            archive_id,checkpoint,signature,public_key=checkpoint_loader()
+            count,previous=verify_checkpoint(stream,key,archive_id,checkpoint,signature,public_key)
+        else:
+            count,previous=verify(stream,key)
         record={"sequence":count+1,"previous":previous,"snapshot":snapshot}
         record["mac"]=hmac.new(key,canonical(record),hashlib.sha256).hexdigest()
         stream.write(canonical(record)+b"\n")
