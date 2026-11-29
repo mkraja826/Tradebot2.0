@@ -55,6 +55,25 @@ def check_sidecars(state,uid):
         try: protected(sidecar,uid,0o600)
         except FileNotFoundError: pass
 
+@contextmanager
+def protected_database(state,uid):
+    # Pin the private directory, not the database fd: SQLite needs adjacent journals.
+    with protected_fd(state,uid,0o700,True) as directory:
+        anchored=Path("/proc/self/fd")/str(directory)
+        with protected_fd(state/"approvals.sqlite",uid,0o600) as ledger:
+            expected=os.fstat(ledger)
+            def validate():
+                current=os.stat("approvals.sqlite",dir_fd=directory,follow_symlinks=False)
+                if (current.st_dev,current.st_ino)!=(expected.st_dev,expected.st_ino) or current.st_nlink!=1 or current.st_uid!=uid or stat.S_IMODE(current.st_mode)!=0o600:
+                    raise PermissionError("ledger substitution")
+                check_sidecars(state,uid)
+            validate()
+            uri=(anchored/"approvals.sqlite").as_uri()+"?mode=rw&nofollow=1"
+            with closing(sqlite3.connect(uri,uri=True,timeout=3)) as db:
+                validate()
+                yield db
+                validate()
+
 def main():
     uid=pwd.getpwnam("recover-rollback").pw_uid
     client=pwd.getpwnam("recover-approval").pw_uid
