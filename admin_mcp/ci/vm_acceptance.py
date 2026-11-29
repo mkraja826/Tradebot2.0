@@ -30,7 +30,7 @@ APPROVAL = STATE / "approvals/approvals.sqlite"
 def fixture():
     http = HttpTests("test_review")
     http.setUp()
-    http.f.policy["allowed_actions"] = ["upgrade_admin", "rollback_version"]
+    http.f.policy["allowed_actions"] = ["initialize_admin", "upgrade_admin", "rollback_version"]
     return http
 
 
@@ -62,7 +62,7 @@ def setup(repo, baseline, target, work):
         (KEYS/"control.json").write_text(json.dumps({"operator":"alice","policy":policy,
                                                      "approval_database":str(APPROVAL)}))
         (ROLL/"policy.json").write_text(json.dumps(policy))
-        (STATE/"control/current").write_text(baseline+"\n")
+        assert not (STATE/"control/current").exists(), "first activation must start without a baseline"
         (SIGNER/"signing.key").write_bytes(rollbackkey.private_bytes_raw())
         SIGNER.chmod(0o700)
         shutil.chown(SIGNER,"recover-rollback","recover-rollback")
@@ -116,7 +116,7 @@ def check(baseline, target, key):
             {"issuer":http.issuer,"audience":http.aud,"allowed_subjects":["alice"]},{"keys":[jwk]},
             rollback_peer=("/run/recover-rollback/signer.sock",pwd.getpwnam("recover-rollback").pw_uid))
         for count, (source, dest, action) in enumerate(((baseline,target,"upgrade_admin"),
-                                                      (target,baseline,"rollback_version")), 1):
+                                                      (target,baseline,"rollback_version")), 2):
             req = call("request_release", {"action":action,"from_commit":source,"commit_sha":dest})
             binding = {k:req[k] for k in ("request_id","fingerprint")}
             execute = dict(binding, action=action)
@@ -146,8 +146,38 @@ def check(baseline, target, key):
         http.doCleanups()
 
 
+def approve_first(request_path, key):
+    """Disposable CI authenticator only; production uses the browser passkey."""
+    import jwt
+    http = fixture()
+    try:
+        http.f.key = serialization.load_pem_private_key(key.read_bytes(), password=None)
+        jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(http.key.public_key()))
+        jwk.update(kid="test", alg="RS256")
+        http.app = approval_web.application(lambda:sqlite3.connect(APPROVAL), http.f.policy,
+            {"issuer":http.issuer,"audience":http.aud,"allowed_subjects":["alice"]}, {"keys":[jwk]})
+        request = json.loads(request_path.read_text())
+        binding = {k:request[k] for k in ("request_id", "fingerprint")}
+        status, review, _ = http.call("review", {"request_id":binding["request_id"]})
+        assert status == 200 and review["fingerprint"] == binding["fingerprint"], review
+        assert review["intent"]["action"] == "initialize_admin"
+        assert review["intent"]["environment"] == "recover-admin-vm"
+        assert set(review["intent"]["parameters"]) == {"root", "commit_sha"}
+        status, opts, _ = http.call("options", binding)
+        assert status == 200, opts
+        http.f.opts = opts
+        status, result, _ = http.call("complete", dict(binding, challenge=opts["challenge"],
+                                                      response=http.f.assertion(count=1)))
+        assert status == 200 and result["status"] == "approved", result
+    finally:
+        http.doCleanups()
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "setup":
         setup(Path(sys.argv[2]), sys.argv[3], sys.argv[4], Path(sys.argv[5]))
+    elif sys.argv[1] == "approve-first":
+        approve_first(Path(sys.argv[2]), Path(sys.argv[3]))
     else:
         check(sys.argv[2], sys.argv[3], Path(sys.argv[4]))
+
