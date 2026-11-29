@@ -142,3 +142,37 @@ class TLSIntegration(unittest.TestCase):
         from approval_remote_transport import dispatch
         with self.assertRaises(PermissionError):
             dispatch(None,"a"*64,"a"*64,"b"*64,"isolated",b"",b"",{"op":"latest","nonce":"c"*64},revoked=["a"*64])
+
+    def test_service_restart_preserves_checkpoint(self):
+        import sqlite3
+        from approval_remote_service import serve
+        from approval_remote_transport import request
+        from approval_remote_retention import DOMAIN
+        from approval_audit_chain import canonical
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        p=self.root
+        def pin(name):
+            return hashlib.sha256(ssl.PEM_cert_to_DER_cert((p/(name+".pem")).read_text())).hexdigest()
+        signer=Ed25519PrivateKey.generate()
+        remote=Ed25519PrivateKey.generate()
+        config=dict(writer=pin("client"),bootstrapper=pin("bootstrap"),archive_id="isolated",signer_key=signer.public_key().public_bytes_raw(),receipt_key=remote.private_bytes_raw())
+        cp={"archive_id":"isolated","count":1,"head":"a"*64}
+        boot=client_context(str(p/"ca.pem"),str(p/"bootstrap.pem"),str(p/"bootstrap.key"))
+        with tempfile.TemporaryDirectory() as d:
+            dbpath=Path(d)/"retention.sqlite"
+            sqlite3.connect(dbpath).close()
+            uri=dbpath.as_uri()+"?mode=rw"
+            for client,obj in [(boot,dict(op="bootstrap",checkpoint=cp,nonce="b"*64,signature=signer.sign(DOMAIN+canonical(cp)).hex(),extension="")),(self.client(),dict(op="latest",nonce="c"*64))]:
+                stop=threading.Event()
+                ctx=server_context(str(p/"ca.pem"),str(p/"server.pem"),str(p/"server.key"))
+                with socket.socket() as listener:
+                    listener.bind(("127.0.0.1",0))
+                    listener.listen()
+                    t=threading.Thread(target=serve,args=(listener,ctx,uri,config,stop.is_set))
+                    t.start()
+                    try:
+                        self.assertEqual(request("localhost",listener.getsockname()[1],client,pin("server"),obj,remote.public_key().public_bytes_raw(),"isolated")["checkpoint"],cp)
+                    finally:
+                        stop.set()
+                        t.join(7)
+                    self.assertFalse(t.is_alive())
