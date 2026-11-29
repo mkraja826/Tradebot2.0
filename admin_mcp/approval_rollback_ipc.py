@@ -88,13 +88,13 @@ def submit(path,server_uid,operator,request_id,fingerprint,public_key,root,sourc
         Ed25519PublicKey.from_public_bytes(public_key).verify(sig,DOMAIN+canonical(auth))
         return auth,sig
 
-def serve(listener,db_uri,policy,key,client_uid):
+def serve(listener,db_uri,policy,key,client_uid,*,connection_factory=None):
     if os.geteuid()<=0 or os.geteuid()==client_uid: raise PermissionError("distinct signer required")
     while True:
         conn,_=listener.accept()
         with conn:
             try:
-                with closing(sqlite3.connect(db_uri,uri=True,timeout=3)) as db:
+                with (connection_factory() if connection_factory is not None else closing(sqlite3.connect(db_uri,uri=True,timeout=3))) as db:
                     handle(conn,db,policy,key,client_uid,protected=True)
             except (OSError,ValueError,TypeError,sqlite3.Error,KeyError,InvalidAuthenticationResponse):
                 continue
