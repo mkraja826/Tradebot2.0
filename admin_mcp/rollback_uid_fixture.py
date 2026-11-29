@@ -7,6 +7,7 @@ from approval_rollback_ipc import handle,submit,assertion_request,serve
 from approval_rollback_service import protected_database
 from webauthn.helpers.exceptions import InvalidAuthenticationResponse
 from test_approval_e2e import EndToEndTests
+from approval_rollback_service import protected_database
 
 mode,root,client,signer=sys.argv[1:]
 root=Path(root)
