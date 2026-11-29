@@ -35,17 +35,23 @@ def create(db, policy, operator, action, parameters):
     """Trusted server caller only; policy is administrator-owned."""
     if not isinstance(operator, str) or operator not in policy["operators"]:
         raise ValueError("operator denied")
-    if action != "deploy_version" or action not in policy["allowed_actions"]:
+    if action not in ("deploy_version","rollback_version") or action not in policy["allowed_actions"]:
         raise ValueError("action denied")
-    if type(parameters) is not dict or set(parameters) != {"commit_sha"}:
+    expected={"commit_sha"} if action=="deploy_version" else {"commit_sha","from_commit","root"}
+    if type(parameters) is not dict or set(parameters) != expected:
         raise ValueError("invalid parameters")
     sha = parameters["commit_sha"]
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("exact commit required")
+    if action=="rollback_version":
+        source=parameters["from_commit"]
+        root=parameters["root"]
+        if not isinstance(source,str) or not re.fullmatch("[0-9a-f]{40}",source) or source==sha or not isinstance(root,str) or not re.fullmatch("/tmp/[A-Za-z0-9_-]+",root):
+            raise ValueError("invalid isolated rollback target")
     now = int(time.time())
     request_id = secrets.token_hex(32)
     intent = {"version": 2, "repository": TARGET[0], "environment": TARGET[1], "mode": TARGET[2], "request_id": request_id, "operator": operator,
-              "action": action, "parameters": {"commit_sha": sha},
+              "action": action, "parameters": dict(parameters),
               "created": now, "expires": now + TTL}
     payload = canonical(intent)
     fingerprint = digest(payload)
