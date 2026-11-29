@@ -80,6 +80,9 @@ def probe(provider, opener=None):
             data = json.loads(raw)
             report["price"] = validate(provider, data)
             report.update(freshness(provider, data))
+            if provider in ("bybit", "deribit"):
+                from btc_v2_research.derivatives import normalize
+                report["derivatives"] = normalize(provider, data)
             report["status"] = "schema_valid"
     except HTTPError as exc:
         report["error"] = "rate_limited" if exc.code == 429 else "http_" + str(exc.code)
