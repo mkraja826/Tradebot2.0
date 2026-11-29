@@ -208,9 +208,10 @@ for i in range(2):
                     if phase=="before": substitute()
                     original(db)
                     if phase=="after": substitute()
+                owner=os.geteuid()
                 @contextmanager
                 def factory():
-                    with protected_database(state,os.geteuid()) as db:
+                    with protected_database(state,owner) as db:
                         yield db
                         if phase=="delivery": substitute()
                 key=Ed25519PrivateKey.generate()
