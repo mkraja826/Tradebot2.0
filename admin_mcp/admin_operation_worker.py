@@ -1,0 +1,270 @@
+"""Dedicated unprivileged executor. Fixed handlers; no shell or broker imports."""
+from contextlib import contextmanager
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import sqlite3
+import stat
+import struct
+import subprocess
+import tarfile
+import tempfile
+import uuid
+from admin_operation_spec import canonical, digest, validate
+
+ROOT = Path("/var/lib/recover-admin-operations")
+REPOSITORY = "https://github.com/mkraja826/Tradebot2.0.git"
+CONFIG = Path("/etc/recover-admin-v2/operations.json")
+
+
+def load_config(path=CONFIG):
+    for parent in (*reversed(path.parents), path):
+        info = parent.lstat()
+        if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+            raise PermissionError("protected root-owned operation configuration required")
+    raw = path.read_bytes()
+    if len(raw) > 65536: raise ValueError("configuration too large")
+    config = json.loads(raw)
+    if set(config) != {"restart_units", "snapshots", "dependencies"}:
+        raise ValueError("invalid operation configuration")
+    if not isinstance(config["restart_units"], list) or not isinstance(config["snapshots"], list) or type(config["dependencies"]) is not dict:
+        raise ValueError("invalid resource configuration")
+    for unit in config["restart_units"]: validate("restart_service", {"service":unit})
+    for name in config["snapshots"]: validate("database_backup", {"relative":name})
+    for package, dep in config["dependencies"].items():
+        if type(dep) is not dict or set(dep) != {"version", "sha256", "wheel"}:
+            raise ValueError("invalid pinned dependency")
+        validate("install_dependency", {"package":package, "version":dep["version"]})
+        if not re.fullmatch("[0-9a-f]{64}", dep["sha256"]) or not re.fullmatch("[a-zA-Z0-9_.+-]+\\.whl", dep["wheel"]):
+            raise ValueError("invalid wheel pin")
+    return config
+
+
+def run(argv, *, cwd=None, input=None, timeout=60):
+    # Do not return raw stdout/stderr, which may contain source or test secrets.
+    result = subprocess.run(argv, cwd=cwd, input=input, stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL if input is None else None,
+        stderr=subprocess.PIPE, timeout=timeout, env={"PATH":"/usr/bin:/bin", "LANG":"C.UTF-8",
+        "HOME":"/nonexistent", "GIT_CONFIG_NOSYSTEM":"1", "GIT_CONFIG_GLOBAL":"/dev/null",
+        "GIT_TERMINAL_PROMPT":"0", "GIT_OPTIONAL_LOCKS":"0", "PYTHONNOUSERSITE":"1"})
+    if len(result.stdout) > 8*1024*1024 or len(result.stderr) > 8*1024*1024:
+        raise RuntimeError("operation output exceeded limit")
+    return result
+
+
+class Worker:
+    def __init__(self, config, root=ROOT):
+        self.config, self.root = config, Path(root)
+        self.source = self.root / "source"
+
+    def git(self, *args, input=None):
+        result = run(["/usr/bin/git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=self.source, input=input)
+        if result.returncode: raise RuntimeError("source operation failed")
+        return result.stdout
+
+    @contextmanager
+    def lock(self):
+        import fcntl
+        fd = os.open(self.root / ".operation.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally: os.close(fd)
+
+    def tree(self):
+        if self.source.resolve() != self.source or not self.source.is_dir():
+            raise ValueError("dedicated source checkout required")
+        gitdir = self.source / ".git"
+        if gitdir.resolve() != gitdir or not gitdir.is_dir():
+            raise PermissionError("standalone checkout required")
+        names = self.git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")
+        result = {}
+        total = 0
+        for raw in sorted(set(names) - {b""}):
+            name = raw.decode("utf-8")
+            path = self.source / name
+            if Path(name).is_absolute() or ".." in Path(name).parts or path.resolve() != path:
+                raise PermissionError("source symlink or path escape")
+            if path.name == ".env" or path.suffix in (".pem", ".key"):
+                raise PermissionError("dedicated source must not contain credentials")
+            if not path.exists():
+                result[name] = None
+                continue
+            if not path.is_file(): raise ValueError("regular source files required")
+            total += path.stat().st_size
+            if total > 64*1024*1024 or len(result) >= 10000: raise ValueError("source snapshot too large")
+            result[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return {"commit":self.git("rev-parse", "HEAD").decode().strip(), "files":result,
+                "status":self.git("status", "--porcelain=v1", "--untracked-files=all").decode()}
+
+    def resource(self, operation, arguments):
+        if operation == "restart_service" and arguments["service"] not in self.config["restart_units"]:
+            raise PermissionError("unit not provisioned for approved execution")
+        if operation == "database_backup" and arguments["relative"] not in self.config["snapshots"]:
+            raise PermissionError("snapshot not provisioned")
+        if operation == "install_dependency":
+            dep = self.config["dependencies"].get(arguments["package"])
+            if not dep or dep["version"] != arguments["version"]: raise PermissionError("dependency not pinned")
+            wheel = self.root / "wheelhouse" / dep["wheel"]
+            if wheel.resolve() != wheel or hashlib.sha256(wheel.read_bytes()).hexdigest() != dep["sha256"]:
+                raise PermissionError("wheel digest mismatch")
+        if operation == "database_backup":
+            path = Path("/var/lib/recover-mcp-snapshots") / arguments["relative"]
+            if path.resolve() != path or not path.is_file(): raise PermissionError("snapshot unavailable")
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        if operation == "disk_cleanup":
+            cache = self.root / "cache"
+            return self.inventory(cache)
+        return self.tree() if operation in ("sync_source", "apply_patch", "git_commit", "run_tests", "create_snapshot") else None
+
+    def inventory(self, directory):
+        if directory.resolve() != directory or not directory.is_dir(): raise ValueError("dedicated cache required")
+        items = {}
+        for path in directory.iterdir():
+            if path.is_symlink() or not path.is_file(): raise PermissionError("cache must contain regular files only")
+            if len(items) >= 1000 or path.stat().st_size > 64*1024*1024: raise ValueError("cache too large")
+            items[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return items
+
+    def plan(self, operation, arguments):
+        validate(operation, arguments)
+        state = self.resource(operation, arguments)
+        if operation == "apply_patch":
+            names = self.git("apply", "--numstat", "-z", "--", input=arguments["patch"].encode())
+            for entry in names.split(b"\0"):
+                if not entry: continue
+                name = entry.split(b"\t", 2)[-1].decode()
+                path = Path(name)
+                if (path.is_absolute() or any(p.startswith(".") or p == ".." for p in path.parts)
+                        or any(ord(c) < 32 for c in name) or path.suffix in (".key", ".pem")):
+                    raise PermissionError("patch cannot target private or hidden paths")
+            self.git("apply", "--check", "--", input=arguments["patch"].encode())
+        return {"plan_digest":digest({"operation":operation, "arguments":arguments,
+                                       "configuration":self.config, "state":state})}
+
+    def execute(self, operation, arguments, plan_digest):
+        with self.lock():
+            if self.plan(operation, arguments)["plan_digest"] != plan_digest:
+                raise PermissionError("operation resources changed; new approval required")
+            artifact = None
+            if operation == "apply_patch":
+                raw = arguments["patch"].encode()
+                # git refuses traversal/absolute paths; no --unsafe-paths or shell.
+                self.git("apply", "--check", "--", input=raw)
+                self.git("apply", "--", input=raw)
+            elif operation == "git_commit":
+                self.git("add", "--all", "--", ".")
+                self.git("-c", "user.name=Recover approved administrator", "-c", "user.email=admin@invalid.example",
+                         "commit", "--no-gpg-sign", "-m", arguments["message"])
+            elif operation == "sync_source":
+                if self.git("status", "--porcelain=v1").strip(): raise PermissionError("source must be clean")
+                self.git("-c", "protocol.file.allow=never", "fetch", "--no-tags", REPOSITORY, arguments["commit_sha"])
+                self.git("checkout", "--detach", arguments["commit_sha"])
+            elif operation == "run_tests":
+                program = "import sys,unittest; sys.path.insert(0,'.'); r=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests')); sys.exit(not r.wasSuccessful() or r.testsRun == 0)"
+                result = run([str(self.root / "venv/bin/python"), "-I", "-c", program],
+                             cwd=self.source, timeout=180)
+                return {"status":"succeeded" if result.returncode == 0 else "failed", "exit_code":result.returncode,
+                        "execution_effect":"tests_executed"}
+            elif operation == "restart_service":
+                result = run(["/usr/bin/systemctl", "restart", "--", arguments["service"]], timeout=30)
+                health = run(["/usr/bin/systemctl", "is-active", "--quiet", "--", arguments["service"]])
+                return {"status":"succeeded" if not result.returncode and not health.returncode else "failed",
+                        "execution_effect":"service_restart_attempted"}
+            elif operation == "database_backup":
+                artifact = self.artifact(".sqlite")
+                source = Path("/var/lib/recover-mcp-snapshots") / arguments["relative"]
+                from contextlib import closing
+                with closing(sqlite3.connect(source.as_uri()+"?mode=ro", uri=True)) as src, closing(sqlite3.connect(artifact)) as dst:
+                    src.backup(dst)
+                artifact.chmod(0o600)
+            elif operation == "create_snapshot":
+                artifact = self.artifact(".tar.gz")
+                with tarfile.open(artifact, "x:gz") as archive:
+                    for name, checksum in self.tree()["files"].items():
+                        if checksum is None or re.search(r"secret|credential|token|password|private|(^|/)\\.", name, re.I): continue
+                        path = self.source / name
+                        if path.suffix not in (".py", ".md", ".toml", ".js", ".ts", ".tsx", ".css", ".html"): continue
+                        raw = path.read_bytes()
+                        info = tarfile.TarInfo(name)
+                        info.size, info.mode = len(raw), 0o600
+                        archive.addfile(info, io.BytesIO(raw))
+                artifact.chmod(0o600)
+            elif operation == "disk_cleanup":
+                cache = self.root / "cache"
+                for name in self.inventory(cache): (cache / name).unlink()
+            elif operation == "install_dependency":
+                dep = self.config["dependencies"][arguments["package"]]
+                with tempfile.TemporaryDirectory(dir=self.root / "cache") as directory:
+                    requirement = Path(directory) / "requirements.txt"
+                    wheel = self.root / "wheelhouse" / dep["wheel"]
+                    requirement.write_text(arguments["package"]+" @ "+wheel.as_uri()+" --hash=sha256:"+dep["sha256"]+"\n")
+                    result = run([str(self.root / "venv/bin/python"), "-I", "-m", "pip", "install", "--no-index",
+                                  "--no-deps", "--require-hashes", "-r", str(requirement)], timeout=120)
+                    if result.returncode: return {"status":"failed", "execution_effect":"dependency_install_attempted"}
+            else: raise ValueError("unsupported handler")
+            result = {"status":"succeeded", "execution_effect":operation}
+            if artifact is not None:
+                result.update(artifact=artifact.name, sha256=hashlib.sha256(artifact.read_bytes()).hexdigest())
+            return result
+
+    def artifact(self, suffix):
+        parent = self.root / "artifacts"
+        if parent.resolve() != parent or not parent.is_dir(): raise PermissionError("artifact directory unavailable")
+        return parent / (uuid.uuid4().hex + suffix)
+
+
+def worker_call(method, **fields):
+    from approval_rollback_ipc import send
+    import pwd
+    with socket.socket(socket.AF_UNIX) as channel:
+        channel.settimeout(240)
+        channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        channel.connect("/run/recover-admin-operations.sock")
+        send(channel, dict(method=method, **fields), 131072)
+        channel.settimeout(240)
+        # A systemd-accepted socket's SO_PEERCRED names the listener, not the
+        # worker. Verify kernel-supplied credentials on every response chunk.
+        expected = pwd.getpwnam("recover-operations").pw_uid
+        raw = bytearray()
+        while b"\n" not in raw:
+            data, ancillary, flags, _ = channel.recvmsg(8193-len(raw), socket.CMSG_SPACE(struct.calcsize("3i")))
+            if not data or flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+                raise PermissionError("incomplete executor response")
+            credentials = [struct.unpack("3i", value) for level, kind, value in ancillary
+                           if level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS]
+            if len(credentials) != 1 or credentials[0][1] != expected:
+                raise PermissionError("wrong executor response identity")
+            raw.extend(data)
+            if len(raw) > 8192: raise ValueError("oversized executor response")
+        result = json.loads(raw)
+    if "result" not in result: raise RuntimeError("administrative worker unavailable or denied")
+    return result["result"]
+
+
+def main():
+    import pwd
+    config = load_config()
+    if os.geteuid() != pwd.getpwnam("recover-operations").pw_uid or os.geteuid() == 0:
+        raise PermissionError("dedicated executor identity required")
+    with socket.socket(fileno=os.dup(0)) as channel:
+        creds = struct.unpack("3i", channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+        if creds[1] != pwd.getpwnam("recover-approval").pw_uid: raise PermissionError("wrong controller identity")
+        from approval_rollback_ipc import read
+        try:
+            request = read(channel, 131072)
+            method = request.pop("method")
+            if method not in ("plan", "execute"): raise ValueError("invalid worker method")
+            result = getattr(Worker(config), method)(**request)
+            response = {"result":result}
+        except Exception:
+            response = {"error":"administrative operation failed or unconfirmed"}
+        channel.sendall(json.dumps(response).encode()+b"\n")
+
+
+if __name__ == "__main__": main()

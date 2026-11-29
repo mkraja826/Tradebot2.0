@@ -1,0 +1,5 @@
+# Isolated audit collector candidate
+
+Not installed or authorized for deployment. Provision a dedicated non-login recover-audit identity, root-owned code and venv, a 32-byte random key readable only by root and collector, and collector-owned 0700 archive directory. Grant collector read-only access to the isolated approval database and necessary SQLite sidecars using narrowly scoped ACLs; never grant approval identity access to collector key or archive. Validate SQLite read-only operation with actual journal mode. No sudo or trading service access. The service template is intentionally not enabled.
+
+The collector periodically snapshots the source ledger; it cannot detect changes made before collection. HMAC chaining detects modification and reordering of retained records but not deletion of a valid suffix without an independently retained checkpoint. O_APPEND is application-level, not immutable storage against the collector or root. Before production, require externally retained authenticated checkpoints, independent retention and synchronous execution evidence; verify OS permissions, crash recovery and collector scheduling. No real execution is supported.

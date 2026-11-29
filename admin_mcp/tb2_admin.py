@@ -1,6 +1,6 @@
 """Separate TB2 admin MCP. No broker imports or order methods.
 Read operations inspect the host or a separate public-source checkout.
-Write operations create explicit requests; a local operator must approve them.
+Write operations use explicitly injected approval handlers, or the legacy local queue.
 No arbitrary shell, secret-file reader, root endpoint or live checkout writes.
 """
 import json
@@ -26,6 +26,8 @@ GIT = "/usr/bin/git"
 
 def command(args, cwd=None, seconds=15):
     # All callers use fixed argv and bounded input. Never invoke a shell.
+    if args and args[0] == GIT:
+        args = [GIT, "-c", "safe.directory="+str(SOURCE), *args[1:]]
     p = subprocess.run(args, cwd=cwd, text=True, stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE, timeout=seconds,
                        env={"PATH":"/usr/bin:/bin","LANG":"C","GIT_CONFIG_NOSYSTEM":"1",
@@ -278,8 +280,11 @@ def gold_v2_entry_journal(limit: int=10):
     if not 1 <= limit <= 40:
         raise ValueError("limit must be 1..40")
     path = SNAPSHOTS / "gold-v2" / "entry_qa.sqlite"
-    if path.resolve() != path or not path.is_file():
-        return {"status":"snapshot_unavailable"}
+    try:
+        if path.resolve() != path or not path.is_file():
+            return {"status":"snapshot_unavailable"}
+    except OSError:
+        return {"status":"snapshot_permission_limited","execution_effect":"none"}
     from contextlib import closing
     try:
         with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
@@ -315,11 +320,87 @@ TOOLS=(gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagno
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
 
-def register(server):
-    for tool in TOOLS:server.tool()(tool)
+def register(server, release_manager=None, operation_manager=None):
+    from functools import wraps
+    import inspect
+    mutations = {"apply_patch", "git_commit", "run_tests", "restart_service", "database_backup",
+                 "create_snapshot", "disk_cleanup", "install_dependency"}
+    def approved(tool):
+        @wraps(tool)
+        def invoke(*args, **kwargs):
+            bound = inspect.signature(tool).bind(*args, **kwargs)
+            bound.apply_defaults()
+            parameters = dict(bound.arguments)
+            if tool.__name__ == "restart_service":
+                parameters = {"service":service(parameters["name"])}
+            if tool.__name__ == "disk_cleanup" and parameters["profile"] == "package_cache_and_old_journal":
+                raise ValueError("use operations_cache; host journal cleanup is not implemented")
+            return operation_manager.request(tool.__name__, parameters)
+        return invoke
+    def signed_release(tool):
+        @wraps(tool)
+        def invoke(commit_sha):
+            source = ref(os.environ["RECOVER_ADMIN_COMMIT"])
+            action = "upgrade_admin" if tool.__name__ == "deploy_version" else "rollback_version"
+            return release_manager.request(action, ref(commit_sha), source)
+        return invoke
+    for tool in TOOLS:
+        registered = approved(tool) if operation_manager is not None and tool.__name__ in mutations else tool
+        if release_manager is not None and tool.__name__ in ("deploy_version", "rollback_version"):
+            registered = signed_release(tool)
+        if tool.__name__ == "admin_capabilities":
+            def capabilities():
+                """Report separately provisioned release and administrative execution paths."""
+                names = [t.__name__ for t in TOOLS]
+                if release_manager is not None: names += ["request_release", "execute_release", "release_status"]
+                if operation_manager is not None: names += ["sync_source", "execute_operation", "operation_status"]
+                return {"version":VERSION,"tools":names,"tool_count":len(names),
+                        "transport_tools_reported_separately":True,
+                        "approval_mode":"transaction_bound_passkey" if operation_manager else "pending_local_approval",
+                        "release_execution_connected":release_manager is not None,
+                        "administrative_execution_connected":operation_manager is not None,
+                        "executor_resources_require_provisioning":True,"execution_effect":"none"}
+            capabilities.__name__ = "admin_capabilities"
+            registered = capabilities
+        server.tool()(registered)
+    if operation_manager is not None:
+        def sync_source(commit_sha: str):
+            """Request approved synchronization of the separate operations checkout."""
+            return operation_manager.request("sync_source", {"commit_sha":ref(commit_sha)})
+        def execute_operation(request_id: str, fingerprint: str):
+            """Consume the exact passkey approval once and execute an administrative operation."""
+            if any(not re.fullmatch("[0-9a-f]{64}", v) for v in (request_id,fingerprint)):
+                raise ValueError("invalid operation approval binding")
+            return operation_manager.execute(request_id, fingerprint)
+        def operation_status(request_id: str):
+            """Read a durable execution receipt without repeating the operation."""
+            if not re.fullmatch("[0-9a-f]{64}", request_id): raise ValueError("invalid request")
+            return operation_manager.status(request_id)
+        for tool in (sync_source,execute_operation,operation_status): server.tool()(tool)
+    # Explicit trusted startup injection only; never accept configuration from MCP.
+    if release_manager is not None:
+        def request_release(action: str, commit_sha: str, from_commit: str = ""):
+            """Request passkey approval for an isolated signed release operation."""
+            return release_manager.request(action,ref(commit_sha),ref(from_commit) if from_commit else None)
+        def execute_release(request_id: str, fingerprint: str, action: str):
+            """Consume a matching passkey approval for an isolated release."""
+            if any(not re.fullmatch(r"[0-9a-f]{64}",v) for v in (request_id,fingerprint)):
+                raise ValueError("invalid approval binding")
+            return release_manager.execute(request_id,fingerprint,action)
+        def release_status(commit_sha: str):
+            """Check isolated active release and independent health response."""
+            return release_manager.status(ref(commit_sha))
+        for tool in (request_release,execute_release,release_status):
+            server.tool()(tool)
 
 if __name__=="__main__":
     from mcp.server.fastmcp import FastMCP
     server=FastMCP("TB2.0 Admin")
-    register(server)
+    config=os.environ.get("TB2_ADMIN_RELEASE_CONFIG")
+    manager=None
+    if config:
+        from approval_release_startup import load
+        manager=load(config)
+    register(server,manager)
     server.run(transport="stdio")
+

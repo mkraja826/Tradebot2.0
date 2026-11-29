@@ -31,5 +31,6 @@ def protect(app, issuer, audience, jwks, allowed_subjects):
             return [b'{}']
         trusted = dict(env)
         trusted["wsgi.url_scheme"]="https"
+        trusted["recover.access_subject"]=claims["sub"]
         return app(trusted,start)
     return wrapped

@@ -1,0 +1,24 @@
+name: Isolated approval regression
+on:
+  push:
+    branches: [admin-v2-transaction-approval]
+  pull_request:
+    branches: [admin-v2-secure-enrollment]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run isolated tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/approval-venv"
+          "$RUNNER_TEMP/approval-venv/bin/pip" install --require-hashes --only-binary=:all: -r admin_mcp/approval-requirements.lock
+          cd admin_mcp
+          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest discover -s . -p 'test_approval_*.py' -v
+          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest -v test_release_registration test_release_startup test_release_worker
+          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest discover -s . -p 'test_release_*.py' -v

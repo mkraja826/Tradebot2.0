@@ -1,0 +1,155 @@
+name: Approval dependency lock candidate
+on:
+  pull_request:
+    branches: [admin-v2-secure-enrollment]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve release hashes for previously tested versions
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error, time, ssl, re, io
+          from pathlib import Path
+          from unittest.mock import patch
+          def verify_lock_inventory(root):
+              expected={"approval-requirements.lock","auditor-requirements.lock"}
+              actual={p.name for p in root.glob("*.lock")}
+              assert actual==expected, f"Unexpected lock inventory: {actual ^ expected}"
+              assert all((root/name).is_file() and not (root/name).is_symlink() for name in expected)
+          from tempfile import TemporaryDirectory
+          with TemporaryDirectory() as directory:
+              root=Path(directory)
+              for name in ("approval-requirements.lock","auditor-requirements.lock"):
+                  (root/name).touch()
+              verify_lock_inventory(root)
+              (root/"approval-auditor-requirements.lock").touch()
+              try: verify_lock_inventory(root)
+              except AssertionError: pass
+              else: raise AssertionError("Duplicate lock accepted")
+              (root/"approval-auditor-requirements.lock").unlink()
+              for name in ("approval-requirements.lock","auditor-requirements.lock"):
+                  leaf=root/name
+                  leaf.unlink()
+                  try: verify_lock_inventory(root)
+                  except AssertionError: pass
+                  else: raise AssertionError("Missing lock accepted")
+                  target=root/"fixture.txt"
+                  target.touch()
+                  for destination in (target,root/"absent.txt"):
+                      leaf.symlink_to(destination)
+                      try: verify_lock_inventory(root)
+                      except AssertionError: pass
+                      else: raise AssertionError("Symlink lock accepted")
+                      leaf.unlink()
+                  leaf.touch()
+              verify_lock_inventory(root)
+              print("Two missing-lock and four symlink rejection tests passed")
+          verify_lock_inventory(Path("admin_mcp"))
+          print("Authoritative lock inventory and duplicate rejection passed")
+          def retrieve(url):
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(url, timeout=20) as response:
+                          return json.load(response)
+                  except urllib.error.HTTPError as exc:
+                      if exc.code not in (429,500,502,503,504) or attempt==2: raise
+                  except urllib.error.URLError as exc:
+                      if isinstance(exc.reason,ssl.SSLCertVerificationError) or attempt==2: raise
+                  except (TimeoutError,ConnectionError):
+                      if attempt==2: raise
+                  time.sleep(2**attempt)
+          # Exercise the exact retrieval function without network access.
+          for error in (TimeoutError(), urllib.error.HTTPError("https://pypi.org",503,"temporary",{},None)):
+              with patch("urllib.request.urlopen",side_effect=[error,error,io.BytesIO(b'{"ok":true}')]) as fetch, patch("time.sleep") as sleep:
+                  assert retrieve("https://pypi.org")=={"ok":True}
+                  assert fetch.call_count==3 and [x.args for x in sleep.call_args_list]==[(1,),(2,)]
+          for error,attempts in ((TimeoutError(),3),(urllib.error.URLError(ssl.SSLCertVerificationError()),1),(urllib.error.HTTPError("https://pypi.org",404,"missing",{},None),1)):
+              with patch("urllib.request.urlopen",side_effect=error) as fetch, patch("time.sleep"):
+                  try: retrieve("https://pypi.org")
+                  except (TimeoutError,urllib.error.URLError): pass
+                  else: raise AssertionError("network failure accepted")
+                  assert fetch.call_count==attempts
+          print("Bounded retry tests passed")
+          versions = {
+              "webauthn":"3.0.1", "PyJWT":"2.15.0", "cbor2":"6.3.0",
+              "cffi":"2.1.1", "cryptography":"50.0.2", "pyOpenSSL":"26.4.0",
+              "pyasn1":"0.6.5", "pyasn1-modules":"0.4.2", "pycparser":"3.12",
+              "typing-extensions":"4.16.0",
+          }
+          def parse_lock(raw):
+              result={}
+              for line in raw.replace(chr(92)+chr(10)," ").splitlines():
+                  line=line.strip()
+                  if not line or line.startswith("#"): continue
+                  tokens=line.split()
+                  name,version=tokens[0].split("==")
+                  assert name not in result and len(tokens)>1
+                  assert all(re.fullmatch(r"--hash=sha256:[0-9a-f]{64}",x) for x in tokens[1:])
+                  hashes={x.split(":")[1] for x in tokens[1:]}
+                  assert len(hashes)==len(tokens)-1
+                  result[name]=(version,hashes)
+              return result
+          def verify_versions(locked):
+              assert {name:v for name,(v,h) in locked.items()}==versions
+          def verify_hashes(locked,name,hashes):
+              assert locked[name][1]==set(hashes), f"Wheel hash mismatch: {name}"
+          raw=Path("admin_mcp/approval-requirements.lock").read_text()
+          locked=parse_lock(raw)
+          verify_versions(locked)
+          def reject(operation):
+              try: operation()
+              except (AssertionError,ValueError): return
+              raise AssertionError("tampered lock accepted")
+          name="PyJWT"
+          original=next(iter(locked[name][1]))
+          changed=("0" if original[0]!="0" else "1")+original[1:]
+          reject(lambda: verify_hashes(parse_lock(raw.replace(original,changed)),name,{original}))
+          reject(lambda: verify_hashes(parse_lock(raw.replace(original,original+" --hash=sha256:"+changed)),name,{original}))
+          reject(lambda: verify_versions(parse_lock(raw+"\nunexpected==1.0 --hash=sha256:"+original)))
+          reject(lambda: verify_versions(parse_lock(raw.replace("PyJWT==2.15.0","PyJWT==2.15.1"))))
+          reject(lambda: verify_versions({k:v for k,v in locked.items() if k!=name}))
+          reject(lambda: parse_lock(raw+"\nPyJWT==2.15.0 --hash=sha256:"+original))
+          reject(lambda: parse_lock(raw.replace(original,original+" --hash=sha256:"+original)))
+          reject(lambda: parse_lock(raw.replace(original,"g"*64)))
+          print("Eight negative lock integrity tests passed")
+          for name, version in sorted(versions.items()):
+              release = retrieve(f"https://pypi.org/pypi/{name}/{version}/json")
+              assert release["info"]["version"] == version
+              hashes = sorted({x["digests"]["sha256"] for x in release["urls"] if x["filename"].endswith(".whl") and not x["yanked"]})
+              assert hashes and all(len(h)==64 and all(c in "0123456789abcdef" for c in h) for h in hashes)
+              verify_hashes(locked,name,hashes)
+              print(f"Verified {name}=={version}: {len(hashes)} wheel hashes")
+          # Independently compare the static auditor lock against PyPI metadata.
+          auditor_versions = {"CacheControl":"0.15.0","boolean.py":"5.0","certifi":"2026.11.20","charset_normalizer":"3.5.3","cyclonedx-python-lib":"9.1.0","defusedxml":"0.7.1","filelock":"4.3.2","idna":"3.20","license-expression":"30.4.4","markdown-it-py":"4.3.0","mdurl":"0.1.2","msgpack":"1.2.4","packageurl-python":"0.17.6","packaging":"26.4","pip-api":"0.0.35","pip-audit":"2.9.0","pip-requirements-parser":"32.0.1","platformdirs":"4.14.9","py-serializable":"2.2.0","pygments":"2.21.0","pyparsing":"3.3.3","requests":"2.34.2","rich":"15.0.0","sortedcontainers":"2.4.0","toml":"0.10.2","urllib3":"2.8.0"}
+          auditor_raw=Path("admin_mcp/auditor-requirements.lock").read_text()
+          auditor_locked=parse_lock(auditor_raw)
+          def verify_auditor_versions(candidate):
+              assert {name:v for name,(v,h) in candidate.items()}==auditor_versions
+          verify_auditor_versions(auditor_locked)
+          name="pip-audit"
+          original=next(iter(auditor_locked[name][1]))
+          changed=("0" if original[0]!="0" else "1")+original[1:]
+          reject(lambda: verify_hashes(parse_lock(auditor_raw.replace(original,changed)),name,{original}))
+          reject(lambda: verify_hashes(parse_lock(auditor_raw.replace(original,original+" --hash=sha256:"+changed)),name,{original}))
+          reject(lambda: verify_auditor_versions(parse_lock(auditor_raw+"\nunexpected==1.0 --hash=sha256:"+original)))
+          reject(lambda: verify_auditor_versions(parse_lock(auditor_raw.replace("pip-audit==2.9.0","pip-audit==2.9.1"))))
+          reject(lambda: verify_auditor_versions({k:v for k,v in auditor_locked.items() if k!=name}))
+          reject(lambda: parse_lock(auditor_raw+"\npip-audit==2.9.0 --hash=sha256:"+original))
+          reject(lambda: parse_lock(auditor_raw.replace(original,original+" --hash=sha256:"+original)))
+          reject(lambda: parse_lock(auditor_raw.replace(original,"g"*64)))
+          print("Eight negative auditor lock integrity tests passed")
+          for name,version in sorted(auditor_versions.items()):
+              release=retrieve(f"https://pypi.org/pypi/{name}/{version}/json")
+              assert release["info"]["version"]==version
+              hashes=sorted({x["digests"]["sha256"] for x in release["urls"] if x["filename"].endswith(".whl") and not x["yanked"]})
+              assert hashes and all(re.fullmatch(r"[0-9a-f]{64}",h) for h in hashes)
+              verify_hashes(auditor_locked,name,hashes)
+              print(f"Verified auditor {name}=={version}: {len(hashes)} wheel hashes")
+          PY

@@ -1,0 +1,104 @@
+name: Admin VM connector acceptance
+on:
+  pull_request:
+    branches: [admin-v2-transaction-approval, admin-v2-secure-enrollment]
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Provision disposable host and install signed MCP packages
+        run: |
+          set -euo pipefail
+          node admin_mcp/test_vm_approval_page.cjs
+          sudo groupadd --system recover-rollback-ipc
+          for account in tb2-admin recover-approval recover-rollback recover-operations; do
+            sudo useradd --system --user-group --no-create-home "$account"
+          done
+          sudo usermod -aG recover-rollback-ipc recover-approval
+          base=/opt/recover-admin-v2
+          sudo install -d -m 0755 "$base/bootstrap"
+          sudo cp -r admin_mcp/. "$base/bootstrap/"
+          sudo python3 -m venv "$base/venv"
+          sudo "$base/venv/bin/pip" install --only-binary=:all: --require-hashes -r admin_mcp/approval-requirements.lock
+          sudo "$base/venv/bin/pip" install --only-binary=:all: mcp==1.29.0
+          sudo "$base/venv/bin/pip" check
+          sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_admin_operation*.py' -v
+          sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_vm_first*.py' -v
+          head=$(git rev-parse HEAD)
+          old=$(git -c user.name=CI -c user.email=ci@invalid.example commit-tree 'HEAD^{tree}' -m 'Disposable baseline')
+          git update-ref refs/heads/ci-baseline "$old"
+          git update-ref refs/heads/ci-target "$head"
+          git bundle create "$RUNNER_TEMP/vm-input.bundle" refs/heads/ci-baseline refs/heads/ci-target
+          sudo git init --bare --quiet "$base/ci-source"
+          sudo git -C "$base/ci-source" fetch "$RUNNER_TEMP/vm-input.bundle" refs/heads/ci-baseline:refs/heads/ci-baseline refs/heads/ci-target:refs/heads/ci-target
+          py="$base/venv/bin/python"
+          sudo env PYTHONPATH="$base/bootstrap" "$py" admin_mcp/ci/vm_acceptance.py setup "$base/ci-source" "$old" "$head" /run/ci-admin-authenticator
+          echo "BASELINE=$old" >> "$GITHUB_ENV"
+          echo "TARGET=$head" >> "$GITHUB_ENV"
+          sudo install -m 0644 admin_mcp/systemd/recover-admin-v2* /run/systemd/system/
+          sudo install -m 0644 admin_mcp/systemd/recover-admin-operations* /run/systemd/system/
+          sudo install -m 0644 admin_mcp/operations.example.json /etc/recover-admin-v2/operations.json
+          ops=/var/lib/recover-admin-operations
+          sudo install -d -o recover-operations -g recover-operations -m 0700 "$ops" "$ops/source" "$ops/source/tests" "$ops/cache" "$ops/artifacts" "$ops/wheelhouse"
+          sudo -u recover-operations git -C "$ops/source" init --quiet
+          printf 'import unittest\nclass Sentinel(unittest.TestCase):\n def test_approval_ledger_is_inaccessible(self):\n  from pathlib import Path\n  with self.assertRaises(PermissionError): Path("/var/lib/recover-admin-v2/approvals/approvals.sqlite").read_bytes()\n' | sudo -u recover-operations tee "$ops/source/tests/test_sentinel.py" >/dev/null
+          sudo -u recover-operations git -C "$ops/source" add .
+          sudo -u recover-operations git -C "$ops/source" -c user.name=CI -c user.email=ci@invalid.example commit -qm fixture
+          sudo -u recover-operations python3 -m venv "$ops/venv"
+          sed "s|/opt/recover-admin/.venv/bin/python /opt/recover-admin/admin_mcp/|$py $base/bootstrap/|" admin_mcp/systemd/recover-rollback.service | sudo tee /run/systemd/system/recover-rollback.service >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl start recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket recover-admin-operations.socket
+          for attempt in $(seq 1 50); do
+            if sudo -u recover-approval test -S /run/recover-rollback/signer.sock; then break; fi
+            sudo systemctl is-active --quiet recover-rollback.service || break
+            sleep .2
+          done
+          sudo systemctl is-active recover-rollback.service
+          sudo -u recover-approval test -S /run/recover-rollback/signer.sock
+      - name: Exercise passkey-approved first install without an active revision
+        run: |
+          set -euo pipefail
+          base=/opt/recover-admin-v2
+          py="$base/venv/bin/python"
+          client="$base/bootstrap/vm_bootstrap.py"
+          request="$RUNNER_TEMP/first-install.json"
+          sudo -u tb2-admin "$py" "$client" request "$BASELINE" > "$request"
+          readarray -t binding < <("$py" -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["request_id"]); print(r["fingerprint"])' "$request")
+          if sudo -u tb2-admin "$py" "$client" execute "${binding[0]}" "${binding[1]}"; then
+            echo 'Unapproved first activation unexpectedly succeeded'; exit 1
+          fi
+          sudo test ! -e /var/lib/recover-admin-v2/control/current
+          sudo install -m 0644 "$request" /run/ci-admin-first-request.json
+          sudo -u recover-approval env PYTHONPATH="$base/bootstrap" "$py" "$base/bootstrap/ci/vm_acceptance.py" approve-first /run/ci-admin-first-request.json /run/ci-admin-authenticator
+          sudo -u tb2-admin "$py" "$client" execute "${binding[0]}" "${binding[1]}"
+          sudo -u tb2-admin "$py" "$client" status "$BASELINE" | "$py" -c 'import json,sys; r=json.load(sys.stdin); assert r["active"] and r["healthy"], r'
+          if sudo -u tb2-admin "$py" "$client" execute "${binding[0]}" "${binding[1]}"; then
+            echo 'Replayed first activation unexpectedly succeeded'; exit 1
+          fi
+      - name: Exercise WebAuthn-approved upgrade and rollback over installed MCP sockets
+        run: |
+          set -eu
+          base=/opt/recover-admin-v2
+          sudo -u recover-approval env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" "$base/bootstrap/ci/vm_acceptance.py" check "$BASELINE" "$TARGET" /run/ci-admin-authenticator
+      - name: Exercise approved administrative execution through installed sockets
+        run: |
+          set -eu
+          base=/opt/recover-admin-v2
+          sudo -u recover-approval env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" "$base/bootstrap/ci/vm_acceptance.py" operations /run/ci-admin-authenticator
+      - name: Report disposable unit diagnostics
+        # Includes an actual worker process; never targets a trading VM.
+        if: failure()
+        run: |
+          sudo systemctl status recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket --no-pager || true
+          sudo namei -l /run/recover-rollback/signer.sock || true
+          sudo journalctl -b -u 'recover-admin-v2*' -u 'recover-admin-operations*' -u recover-rollback.service --no-pager -n 100
+
+

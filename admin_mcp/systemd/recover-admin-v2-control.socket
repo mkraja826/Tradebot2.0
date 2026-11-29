@@ -1,0 +1,13 @@
+[Unit]
+Description=Recover Admin V2 release controller socket
+
+[Socket]
+ListenStream=/run/recover-admin-v2-control.sock
+SocketUser=tb2-admin
+SocketMode=0600
+Accept=yes
+MaxConnections=12
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
