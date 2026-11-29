@@ -25,3 +25,56 @@ class PreflightTests(unittest.TestCase):
             q=Path(d)/"link"
             q.symlink_to(p)
             with self.assertRaises(ValueError): check_path(q,os.getuid(),os.getgid(),0o777)
+
+class SignerPathTests(unittest.TestCase):
+    def setUp(self):
+        from approval_rollback_service import protected,protected_read,check_sidecars
+        self.protected=protected
+        self.read=protected_read
+        self.sidecars=check_sidecars
+        self.uid=os.geteuid()
+        # CI checkout has trusted ancestors; /tmp is intentionally rejected.
+        self.temp=tempfile.TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        self.key=self.root/"key"
+        self.key.write_bytes(b"test")
+        self.key.chmod(0o600)
+
+    def test_descriptor_read(self):
+        self.assertEqual(self.read(self.key,self.uid,0o600,4),b"test")
+        with self.assertRaises(ValueError): self.read(self.key,self.uid,0o600,3)
+
+    def test_symlink_ancestor(self):
+        real=self.root/"real"
+        real.mkdir(mode=0o700)
+        (real/"key").write_bytes(b"test")
+        (real/"key").chmod(0o600)
+        link=self.root/"link"
+        link.symlink_to(real,target_is_directory=True)
+        with self.assertRaises(OSError): self.protected(link/"key",self.uid,0o600)
+
+    def test_writable_ancestor(self):
+        for mode in (0o770,0o707):
+            self.root.chmod(mode)
+            try:
+                with self.assertRaises(PermissionError): self.protected(self.key,self.uid,0o600)
+            finally: self.root.chmod(0o700)
+
+    def test_hardlink(self):
+        os.link(self.key,self.root/"alias")
+        with self.assertRaises(PermissionError): self.protected(self.key,self.uid,0o600)
+
+    def test_sidecars(self):
+        self.sidecars(self.root,self.uid)
+        for suffix in ("-wal","-shm","-journal"):
+            p=self.root/("approvals.sqlite"+suffix)
+            p.symlink_to(self.key)
+            with self.assertRaises(OSError): self.sidecars(self.root,self.uid)
+            p.unlink()
+            p.write_bytes(b"")
+            p.chmod(0o644)
+            with self.assertRaises(PermissionError): self.sidecars(self.root,self.uid)
+            p.chmod(0o600)
+            self.sidecars(self.root,self.uid)
+            p.unlink()
