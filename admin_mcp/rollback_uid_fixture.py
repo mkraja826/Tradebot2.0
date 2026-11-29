@@ -16,7 +16,17 @@ import approval_rollback_provision as provisioning
 provisioning.STATE=root/"private"
 provisioning.CONFIG=root/"config"
 provisioning.SIGNER_ACCOUNT="rt-rollback-test"
-if mode=="server":
+if mode=="unsafe-policy":
+    assert os.geteuid()==signer
+    for operation in (lambda: provisioning.provision("alice"),lambda: provisioning.provision_intent("alice","a"*40,"b"*40,"/tmp/isolated")):
+        try: operation()
+        except PermissionError: pass
+        else: raise AssertionError("unsafe policy accepted")
+    with protected_database(root/"private",signer) as db:
+        assert db.execute("SELECT count(*) FROM credentials").fetchone()==(1,)
+        assert db.execute("SELECT count(*) FROM enrollment_challenges").fetchone()==(0,)
+    print("Unsafe policy rejected by both provisioning entrypoints")
+elif mode=="server":
     assert os.geteuid()==signer!=client
     os.umask(0o077)
     f=EndToEndTests()
