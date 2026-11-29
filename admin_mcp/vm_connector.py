@@ -11,7 +11,7 @@ CONTROL = "/run/recover-admin-v2-control.sock"
 class ControlClient:
     def call(self, method, *args):
         with socket.socket(socket.AF_UNIX) as sock:
-            sock.settimeout(30)
+            sock.settimeout(250)
             sock.connect(CONTROL)
             sock.sendall(json.dumps([method, args]).encode() + b"\n")
             with sock.makefile("rb") as stream:
@@ -30,9 +30,20 @@ class ControlClient:
         return self.call("status", commit)
 
 
+class OperationClient(ControlClient):
+    def request(self, operation, arguments):
+        return self.call("operation_request", operation, arguments)
+
+    def execute(self, request_id, fingerprint):
+        return self.call("operation_execute", request_id, fingerprint)
+
+    def status(self, request_id):
+        return self.call("operation_status", request_id)
+
+
 def main():
     server = FastMCP("Recover Admin V2")
-    register(server, ControlClient())
+    register(server, ControlClient(), OperationClient())
 
     @server.tool()
     def connector_revision():
@@ -44,3 +55,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

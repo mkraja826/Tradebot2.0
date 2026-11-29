@@ -39,5 +39,14 @@ async function check(intent, allowed) {
     await check({...base, action, parameters: {...base.parameters, from_commit: 'b'.repeat(40)}}, true);
     await check({...base, action}, false);
   }
-  console.log('9 approval-page scope checks passed');
+  const operation = {...base, environment:'recover-admin-operations', mode:'execute', action:'admin_operation',
+    parameters:{operation:'run_tests', arguments:{}, plan_digest:'3'.repeat(64)}};
+  await check(operation, true);
+  await check({...operation, mode:'dry-run'}, false);
+  await check({...operation, environment:'recover-admin-vm'}, false);
+  await check({...operation, parameters:{...operation.parameters, plan_digest:'wrong'}}, false);
+  await check({...operation, parameters:{...operation.parameters, operation:'shell'}}, false);
+  await check({...operation, parameters:{...operation.parameters, arguments:{command:'id'}}}, false);
+  console.log('15 approval-page scope checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+

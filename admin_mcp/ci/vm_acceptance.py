@@ -30,7 +30,7 @@ APPROVAL = STATE / "approvals/approvals.sqlite"
 def fixture():
     http = HttpTests("test_review")
     http.setUp()
-    http.f.policy["allowed_actions"] = ["initialize_admin", "upgrade_admin", "rollback_version"]
+    http.f.policy["allowed_actions"] = ["initialize_admin", "upgrade_admin", "rollback_version", "admin_operation"]
     return http
 
 
@@ -173,11 +173,56 @@ def approve_first(request_path, key):
         http.doCleanups()
 
 
+def check_operations(key):
+    import jwt
+    http = fixture()
+    try:
+        http.f.key = serialization.load_pem_private_key(key.read_bytes(), password=None)
+        jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(http.key.public_key()))
+        jwk.update(kid="test", alg="RS256")
+        http.app = approval_web.application(lambda:sqlite3.connect(APPROVAL), http.f.policy,
+            {"issuer":http.issuer,"audience":http.aud,"allowed_subjects":["alice"]}, {"keys":[jwk]})
+        request = call("run_tests", {})
+        assert request["status"] == "pending_passkey_approval", request
+        binding = {k:request[k] for k in ("request_id", "fingerprint")}
+        try:
+            call("execute_operation", binding)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("unapproved operation executed")
+        status, review, _ = http.call("review", {"request_id":binding["request_id"]})
+        assert status == 200 and review["intent"]["action"] == "admin_operation", review
+        assert review["intent"]["parameters"]["operation"] == "run_tests"
+        assert review["intent"]["environment"] == "recover-admin-operations"
+        status, opts, _ = http.call("options", binding)
+        assert status == 200, opts
+        http.f.opts = opts
+        status, result, _ = http.call("complete", dict(binding, challenge=opts["challenge"],
+                                                      response=http.f.assertion(count=4)))
+        assert status == 200 and result["status"] == "approved", result
+        result = call("execute_operation", binding)
+        assert result["status"] == "succeeded" and result["execution_effect"] == "tests_executed", result
+        assert call("operation_status", {"request_id":binding["request_id"]})["status"] == "succeeded"
+        try:
+            call("execute_operation", binding)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("operation approval replay executed")
+        print("approved operation passed: actual isolated worker tests, passkey, durable receipt, replay rejection", flush=True)
+    finally:
+        http.doCleanups()
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "setup":
         setup(Path(sys.argv[2]), sys.argv[3], sys.argv[4], Path(sys.argv[5]))
+    elif sys.argv[1] == "operations":
+        check_operations(Path(sys.argv[2]))
     elif sys.argv[1] == "approve-first":
         approve_first(Path(sys.argv[2]), Path(sys.argv[3]))
     else:
         check(sys.argv[2], sys.argv[3], Path(sys.argv[4]))
+
 

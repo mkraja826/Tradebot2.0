@@ -17,7 +17,21 @@ async function main() {
     const rid = new URLSearchParams(location.search).get("request");
     if (!hex(rid,64)) throw Error("request id");
     const {intent,fingerprint} = await post("review",{request_id:rid});
-    if (intent.environment === "recover-admin-vm") {
+    if (intent.environment === "recover-admin-operations") {
+        const p = intent.parameters;
+        const fields = {apply_patch:["patch"],git_commit:["message"],run_tests:[],sync_source:["commit_sha"],
+            restart_service:["service"],database_backup:["relative"],create_snapshot:["label"],
+            disk_cleanup:["profile"],install_dependency:["package","version"]};
+        if (intent.version !== 2 || intent.repository !== "mkraja826/Tradebot2.0" || intent.mode !== "execute" ||
+            intent.action !== "admin_operation" || intent.request_id !== rid || !hex(fingerprint,64) ||
+            typeof intent.operator !== "string" || !Number.isSafeInteger(intent.expires) || intent.expires <= Date.now()/1000 ||
+            !p || Object.keys(p).sort().join(",") !== "arguments,operation,plan_digest" || !hex(p.plan_digest,64) ||
+            !Object.hasOwn(fields,p.operation) || !p.arguments || typeof p.arguments !== "object" || Array.isArray(p.arguments) ||
+            Object.keys(p.arguments).sort().join(",") !== fields[p.operation].slice().sort().join(",") ||
+            Object.values(p.arguments).some(v=>typeof v !== "string" || v.includes("\0")) ||
+            JSON.stringify(p.arguments).length > 125000) throw Error("administrative transaction");
+        $("operation-details").textContent=JSON.stringify(p,null,2);
+    } else if (intent.environment === "recover-admin-vm") {
         const p = intent.parameters;
         const initial = intent.action === "initialize_admin";
         if (intent.version !== 2 || intent.repository !== "mkraja826/Tradebot2.0" ||
@@ -35,7 +49,7 @@ async function main() {
     }
     $("source").textContent=intent.parameters.from_commit || "Not applicable";
     $("root").textContent=intent.action!=="deploy_version"?intent.parameters.root:"Not applicable";
-    for (const [id,value] of Object.entries({request:rid,operator:intent.operator,action:intent.action,repository:intent.repository,environment:intent.environment,mode:intent.mode,commit:intent.parameters.commit_sha,fingerprint,expiry:new Date(intent.expires*1000).toISOString()})) $(id).textContent=value;
+    for (const [id,value] of Object.entries({request:rid,operator:intent.operator,action:intent.action,repository:intent.repository,environment:intent.environment,mode:intent.mode,commit:intent.parameters.commit_sha || "Not applicable",fingerprint,expiry:new Date(intent.expires*1000).toISOString()})) $(id).textContent=value;
     $("status").textContent="Review the request before approving.";
     $("approve").disabled=false;
     $("approve").addEventListener("click",async()=>{
@@ -55,4 +69,5 @@ async function main() {
     },{once:true});
 }
 main().catch(()=>{$("status").textContent="Request unavailable or expired.";});
+
 
