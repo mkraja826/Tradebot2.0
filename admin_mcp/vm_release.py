@@ -32,6 +32,15 @@ def active():
     return revision((ROOT / "current").read_text().strip())
 
 
+def installed():
+    """Only an absent directory entry means uninitialized; corruption fails closed."""
+    try:
+        (ROOT / "current").lstat()
+    except FileNotFoundError:
+        return None
+    return active()
+
+
 def verify(commit):
     directory = RELEASES / revision(commit)
     raw = trusted(directory / "manifest.json").read_bytes()
@@ -58,3 +67,4 @@ def launch():
 
 if __name__ == "__main__":
     launch()
+
