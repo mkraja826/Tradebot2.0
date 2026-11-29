@@ -32,7 +32,6 @@ if mode=="server":
             source.backup(db)
         # Replace the seeded credential with a real verified registration.
         import hashlib,struct,cbor2
-        from enrollment_controller import begin,finish
         from enrollment_store import initialize_enrollment
         from approval_webauthn import encode
         with protected_database(root/"private",signer) as db:
@@ -47,7 +46,7 @@ if mode=="server":
         data=json.dumps({"type":"webauthn.create","challenge":encode(challenge),"origin":policy["origin"],"crossOrigin":False}).encode()
         response=json.dumps({"id":encode(cid),"rawId":encode(cid),"type":"public-key","response":{"clientDataJSON":encode(data),"attestationObject":encode(cbor2.dumps({"fmt":"none","attStmt":{},"authData":auth}))}})
         assert provisioning.provision("alice",challenge,response)==cid
-        try: finish(db,"alice",policy,challenge,response)
+        try: provisioning.provision("alice",challenge,response)
         except ValueError: pass
         else: raise AssertionError("registration replay accepted")
         with protected_database(root/"private",signer) as db:
