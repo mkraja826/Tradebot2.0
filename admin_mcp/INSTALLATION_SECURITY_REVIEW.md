@@ -16,3 +16,5 @@ Remaining gates:
 - Actual systemd installation, service health, isolated VM browser passkey ceremony and recovery drill require separate authorization.
 
 Decision: HOLD for isolated VM installation and real execution until these gates are resolved. No merge or deployment.
+
+Transaction-time candidate: cb3b90a9ae0f5210398a9f5190d47d084934cdd3 passed 158 security tests, Linux isolation and vulnerability audit. Dependency metadata retrieval failed with a TLS handshake timeout; offline CI was running. Protected commits validate before and after commit; issuance signs after commit and the service defers delivery until context exit. New deterministic hardlink injection tests at pre-commit, post-commit and pre-delivery boundaries await CI. These mock peer identity checks, not filesystem validation. Post-commit rejection can consume a claim without delivering authorization; manual reconciliation is required. Transient substitutions between checks, SQLite VFS resolution and same-UID compromise remain unresolved.
