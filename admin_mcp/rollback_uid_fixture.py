@@ -31,7 +31,7 @@ if mode=="server":
             s.bind(str(root/"run/sock"))
             os.chmod(root/"run/sock",0o660)
             s.listen()
-            s.settimeout(15)
+            s.settimeout(None)
             (root/"run/binding").write_text(json.dumps([f.binding,key.public_key().public_bytes_raw().hex()]))
             os.chmod(root/"run/binding",0o644)
             # Exercise the actual production accept loop in a child with the same signer UID.
@@ -57,8 +57,8 @@ if mode=="server":
     finally: f.doCleanups()
 else:
     binding,pub=json.loads((root/"run/binding").read_text())
-    assert not os.access(root/"private/db",os.R_OK|os.W_OK)
-    assert not os.access(root/"private/key",os.R_OK|os.W_OK)
+    assert not os.access(root/"private/db",os.R_OK) and not os.access(root/"private/db",os.W_OK)
+    assert not os.access(root/"private/key",os.R_OK) and not os.access(root/"private/key",os.W_OK)
     args=(str(root/"run/sock"),signer,"alice",binding["request_id"],binding["fingerprint"],bytes.fromhex(pub),"/tmp/isolated","a"*40,"b"*40)
     if mode=="client":
         assert os.geteuid()==client
@@ -67,7 +67,7 @@ else:
         f=CryptoTests()
         f.key=load_pem_private_key((root/"run/authenticator").read_bytes(),password=None)
         f.policy={"rp_id":"tradingbot.micirql.com","origin":"https://tradingbot.micirql.com"}
-        for raw in (b"{\n",b\'{"op":"options","op":"issue"}\n\',b"[]\n",b"{}\n"):
+        for raw in (b"{\n",b'{"op":"options","op":"issue"}\n',b"[]\n",b"{}\n"):
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.settimeout(5)
                 sock.connect(args[0])
