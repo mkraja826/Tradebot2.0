@@ -18,10 +18,17 @@ provisioning.CONFIG=root/"config"
 provisioning.SIGNER_ACCOUNT="rt-rollback-test"
 if mode=="unsafe-policy":
     assert os.geteuid()==signer
+    def snapshot():
+        with protected_database(root/"private",signer) as db:
+            return tuple(db.iterdump())
+    before=snapshot()
     for operation in (lambda: provisioning.provision("alice"),lambda: provisioning.provision_intent("alice","a"*40,"b"*40,"/tmp/isolated")):
         try: operation()
-        except PermissionError: pass
+        except OSError as exc:
+            import errno
+            assert exc.errno in (None,errno.EACCES,errno.EPERM,errno.ELOOP,errno.ENOTDIR)
         else: raise AssertionError("unsafe policy accepted")
+        assert snapshot()==before
     with protected_database(root/"private",signer) as db:
         assert db.execute("SELECT count(*) FROM credentials").fetchone()==(1,)
         assert db.execute("SELECT count(*) FROM enrollment_challenges").fetchone()==(0,)
