@@ -50,7 +50,7 @@ def claim(db, policy, operator, request_id, fingerprint, commit_sha):
 
 def record_outcome(db, request_id, outcome):
     """Trusted executor reports outcome; never automatically retry a claim."""
-    if outcome not in ("succeeded","failed","unknown"):
+    if outcome not in ("succeeded","failed","unknown","dry_run_completed"):
         raise ValueError("invalid outcome")
     if db.in_transaction:
         raise RuntimeError("dedicated connection required")
