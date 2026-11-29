@@ -4,12 +4,12 @@ Description=Recover isolated rollback authorization signer
 [Service]
 Type=simple
 User=recover-rollback
-Group=recover-rollback
+Group=recover-rollback-ipc
 ExecStart=/opt/recover-admin/.venv/bin/python /opt/recover-admin/admin_mcp/approval_rollback_service.py
 StateDirectory=recover-rollback
 StateDirectoryMode=0700
 RuntimeDirectory=recover-rollback
-RuntimeDirectoryMode=0755
+RuntimeDirectoryMode=0750
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
