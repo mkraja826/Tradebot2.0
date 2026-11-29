@@ -60,19 +60,31 @@ def protected_database(state,uid):
     # Pin the private directory, not the database fd: SQLite needs adjacent journals.
     with protected_fd(state,uid,0o700,True) as directory:
         anchored=Path("/proc/self/fd")/str(directory)
-        with protected_fd(state/"approvals.sqlite",uid,0o600) as ledger:
+        ledger=os.open("approvals.sqlite",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+        try:
             expected=os.fstat(ledger)
+            if not stat.S_ISREG(expected.st_mode) or expected.st_uid!=uid or stat.S_IMODE(expected.st_mode)!=0o600 or expected.st_nlink!=1:
+                raise PermissionError("unsafe ledger")
+            pinned=os.fstat(directory)
             def validate():
                 current=os.stat("approvals.sqlite",dir_fd=directory,follow_symlinks=False)
                 if (current.st_dev,current.st_ino)!=(expected.st_dev,expected.st_ino) or current.st_nlink!=1 or current.st_uid!=uid or stat.S_IMODE(current.st_mode)!=0o600:
                     raise PermissionError("ledger substitution")
-                check_sidecars(state,uid)
+                with protected_fd(state,uid,0o700,True) as actual:
+                    st=os.fstat(actual)
+                    if (st.st_dev,st.st_ino)!=(pinned.st_dev,pinned.st_ino): raise PermissionError("state directory substitution")
+                for suffix in ("-wal","-shm","-journal"):
+                    try: st=os.stat("approvals.sqlite"+suffix,dir_fd=directory,follow_symlinks=False)
+                    except FileNotFoundError: continue
+                    if not stat.S_ISREG(st.st_mode) or st.st_uid!=uid or stat.S_IMODE(st.st_mode)!=0o600 or st.st_nlink!=1:
+                        raise PermissionError("unsafe sidecar")
             validate()
             uri=(anchored/"approvals.sqlite").as_uri()+"?mode=rw&nofollow=1"
             with closing(sqlite3.connect(uri,uri=True,timeout=3)) as db:
                 validate()
                 yield db
                 validate()
+        finally: os.close(ledger)
 
 def main():
     uid=pwd.getpwnam("recover-rollback").pw_uid
