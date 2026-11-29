@@ -70,12 +70,14 @@ def handle(sock,db,policy,key,client_uid,*,protected=False):
     auth,sig=issue(db,policy,obj["operator"],obj["request_id"],obj["fingerprint"],key)
     send(sock,{"authorization":auth,"signature":sig.hex()})
 
-def submit(path,server_uid,operator,request_id,fingerprint,public_key,root,source,target):
+def submit(path,server_uid,operator,request_id,fingerprint,public_key,root,source,target,*,protected=False):
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
         sock.settimeout(3)
         sock.connect(path)
         authenticate(sock,server_uid)
-        send(sock,dict(operator=operator,request_id=request_id,fingerprint=fingerprint))
+        obj=dict(operator=operator,request_id=request_id,fingerprint=fingerprint)
+        if protected: obj["op"]="issue"
+        send(sock,obj)
         result=read(sock)
         if type(result) is not dict or set(result)!={"authorization","signature"}: raise ValueError("invalid response")
         auth=result["authorization"]
@@ -95,3 +97,18 @@ def serve(listener,db_uri,policy,key,client_uid):
                     handle(conn,db,policy,key,client_uid,protected=True)
             except (OSError,ValueError,TypeError,sqlite3.Error,KeyError):
                 continue
+
+def assertion_request(path,server_uid,operator,request_id,fingerprint,*,challenge=None,response=None):
+    obj=dict(op="options",operator=operator,request_id=request_id,fingerprint=fingerprint)
+    if challenge is not None or response is not None:
+        if not isinstance(challenge,str) or type(response) is not dict: raise ValueError("invalid assertion")
+        obj.update(op="complete",challenge=challenge,response=response)
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
+        sock.settimeout(3)
+        sock.connect(path)
+        authenticate(sock,server_uid)
+        send(sock,obj,131072)
+        result=read(sock,131072)
+    if type(result) is not dict or result.get("fingerprint")!=fingerprint: raise ValueError("wrong binding")
+    if obj["op"]=="complete" and result!={"status":"approved","fingerprint":fingerprint}: raise ValueError("unconfirmed approval")
+    return result
