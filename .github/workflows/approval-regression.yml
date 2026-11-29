@@ -19,4 +19,4 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/approval-venv"
           "$RUNNER_TEMP/approval-venv/bin/pip" install 'webauthn==3.0.1'
           cd admin_mcp
-          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest -v test_approval_intent test_approval_security
+          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest -v test_approval_intent test_approval_security test_approval_crypto
