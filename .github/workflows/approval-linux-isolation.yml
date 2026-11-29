@@ -75,13 +75,14 @@ jobs:
       - name: Verify distinct UID rollback signing
         run: |
           set -eu
-          root=$(mktemp -d)
+          root=$(sudo mktemp -d /var/lib/rt-ci.XXXXXXXX)
           trap 'sudo rm -rf "$root"' EXIT
-          chmod 755 "$root"
-          cp -r admin_mcp "$root/code"
-          chmod -R a+rX "$root/code"
-          python3 -m venv "$root/venv"
-          "$root/venv/bin/pip" install --require-hashes --only-binary=:all: -r admin_mcp/approval-requirements.lock
+          sudo chmod 755 "$root"
+          sudo install -d -m 755 -o "$(id -u)" -g "$(id -g)" "$root/build"
+          cp -r admin_mcp "$root/build/code"
+          chmod -R a+rX "$root/build/code"
+          python3 -m venv "$root/build/venv"
+          "$root/build/venv/bin/pip" install --require-hashes --only-binary=:all: -r admin_mcp/approval-requirements.lock
           sudo groupadd rt-rollback-ipc
           sudo usermod -aG rt-rollback-ipc rt-approval-test
           sudo usermod -aG rt-rollback-ipc rt-evidence-test
@@ -89,11 +90,11 @@ jobs:
           sudo install -d -m 2750 -o rt-rollback-test -g rt-rollback-ipc "$root/run"
           client=$(id -u rt-approval-test)
           signer=$(id -u rt-rollback-test)
-          sudo -u rt-rollback-test "$root/venv/bin/python" "$root/code/rollback_uid_fixture.py" server "$root" "$client" "$signer" &
+          sudo -u rt-rollback-test "$root/build/venv/bin/python" "$root/build/code/rollback_uid_fixture.py" server "$root" "$client" "$signer" &
           pid=$!
           for i in $(seq 1 100); do test ! -f "$root/run/binding" || break; sleep 0.1; done
-          sudo -u rt-evidence-test "$root/venv/bin/python" "$root/code/rollback_uid_fixture.py" denied "$root" "$client" "$signer"
-          sudo -u rt-approval-test "$root/venv/bin/python" "$root/code/rollback_uid_fixture.py" client "$root" "$client" "$signer"
-          sudo -u rt-approval-test "$root/venv/bin/python" "$root/code/rollback_uid_fixture.py" denied "$root" "$client" "$signer"
+          sudo -u rt-evidence-test "$root/build/venv/bin/python" "$root/build/code/rollback_uid_fixture.py" denied "$root" "$client" "$signer"
+          sudo -u rt-approval-test "$root/build/venv/bin/python" "$root/build/code/rollback_uid_fixture.py" client "$root" "$client" "$signer"
+          sudo -u rt-approval-test "$root/build/venv/bin/python" "$root/build/code/rollback_uid_fixture.py" denied "$root" "$client" "$signer"
           sudo touch "$root/run/finished"
           wait "$pid"
