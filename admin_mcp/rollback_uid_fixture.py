@@ -1,0 +1,56 @@
+"""CI only: ephemeral keys and ledger, never live state."""
+import os,sys,json,socket,sqlite3
+from pathlib import Path
+from contextlib import closing
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from approval_rollback_ipc import handle,submit
+from test_approval_e2e import EndToEndTests
+
+mode,root,client,signer=sys.argv[1:]
+root=Path(root)
+client,signer=int(client),int(signer)
+policy={"operators":["alice"],"allowed_actions":["rollback_version"]}
+if mode=="server":
+    assert os.geteuid()==signer!=client
+    os.umask(0o077)
+    f=EndToEndTests()
+    f.setUp()
+    try:
+        f.rollback_binding()
+        f.protected_fixture_approve()
+        with closing(sqlite3.connect(f.h.path)) as source,closing(sqlite3.connect(root/"private/db")) as db:
+            source.backup(db)
+        key=Ed25519PrivateKey.generate()
+        (root/"private/key").write_bytes(key.private_bytes_raw())
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(str(root/"run/sock"))
+            os.chmod(root/"run/sock",0o660)
+            s.listen()
+            s.settimeout(15)
+            (root/"run/binding").write_text(json.dumps([f.binding,key.public_key().public_bytes_raw().hex()]))
+            os.chmod(root/"run/binding",0o644)
+            for expected in (False,True,False):
+                conn,_=s.accept()
+                with conn,closing(sqlite3.connect(root/"private/db")) as db:
+                    try:
+                        handle(conn,db,policy,key.private_bytes_raw(),client,protected=True)
+                    except PermissionError:
+                        assert not expected
+                    else:
+                        assert expected
+            with closing(sqlite3.connect(root/"private/db")) as db:
+                assert db.execute("SELECT count(*) FROM execution_claims").fetchone()==(1,)
+    finally: f.doCleanups()
+else:
+    binding,pub=json.loads((root/"run/binding").read_text())
+    assert not os.access(root/"private/db",os.R_OK|os.W_OK)
+    assert not os.access(root/"private/key",os.R_OK|os.W_OK)
+    args=(str(root/"run/sock"),signer,"alice",binding["request_id"],binding["fingerprint"],bytes.fromhex(pub),"/tmp/isolated","a"*40,"b"*40)
+    if mode=="client":
+        assert os.geteuid()==client
+        auth,_=submit(*args,protected=True)
+        assert auth["nonce"]==binding["request_id"]
+    else:
+        try: submit(*args,protected=True)
+        except (OSError,ValueError): pass
+        else: raise AssertionError("unauthorized signing")
