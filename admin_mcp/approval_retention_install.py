@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+from approval_activation_guard import activation_lock,sync_directory
 from approval_signed_release import verify
 from pathlib import Path
 from approval_retention_release import verify_release,rollback_plan
@@ -13,6 +14,10 @@ def activate(root,commit,manifest,*,signature,public_key,rollback_from=None):
         raise ValueError("isolated temporary root required")
     if not re.fullmatch("[0-9a-f]{40}",commit):
         raise ValueError("invalid commit")
+    with activation_lock(root):
+        _activate_locked(root,commit,manifest,signature,public_key,rollback_from)
+
+def _activate_locked(root,commit,manifest,signature,public_key,rollback_from):
     target=root/"releases"/commit
     if (root/"releases").is_symlink(): raise ValueError("symlink release parent")
     verify(target,commit,manifest,signature,public_key,root/"retention.sqlite")
@@ -26,6 +31,7 @@ def activate(root,commit,manifest,*,signature,public_key,rollback_from=None):
     temporary=root/".active-next"
     temporary.symlink_to("releases/"+commit)
     os.replace(temporary,active)
+    sync_directory(root)
 
 def main():
     parser=argparse.ArgumentParser()
