@@ -1,0 +1,68 @@
+import unittest
+import tempfile
+import subprocess
+import ssl
+import socket
+import threading
+import time
+import hashlib
+from pathlib import Path
+from approval_remote_transport import server_context,client_context,identity,pins,read
+
+class TLSIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.root=Path(cls.tmp.name)
+        def run(*args):
+            subprocess.run(["openssl",*args],cwd=cls.root,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        run("req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=Test CA","-keyout","ca.key","-out","ca.pem")
+        for name in ("server","client"):
+            run("req","-newkey","rsa:2048","-nodes","-subj","/CN="+("localhost" if name=="server" else name),"-keyout",name+".key","-out",name+".csr")
+            (cls.root/"ext").write_text("subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n" if name=="server" else "extendedKeyUsage=clientAuth\n")
+            run("x509","-req","-in",name+".csr","-CA","ca.pem","-CAkey","ca.key","-CAcreateserial","-days","1","-extfile","ext","-out",name+".pem")
+    def exchange(self,client,hostname):
+        p=self.root
+        server=server_context(str(p/"ca.pem"),str(p/"server.pem"),str(p/"server.key"))
+        errors=[]
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0))
+            listener.listen()
+            listener.settimeout(5)
+            def worker():
+                try:
+                    raw,_=listener.accept()
+                    with raw:
+                        raw.settimeout(5)
+                        with server.wrap_socket(raw,server_side=True) as sock:
+                            sock.sendall(b"ok")
+                except Exception as exc: errors.append(exc)
+            t=threading.Thread(target=worker)
+            t.start()
+            try:
+                with socket.create_connection(listener.getsockname(),timeout=5) as raw:
+                    with client.wrap_socket(raw,server_hostname=hostname) as sock:
+                        self.assertEqual(sock.version(),"TLSv1.3")
+                        self.assertEqual(sock.recv(2),b"ok")
+                        self.assertEqual(identity(sock),hashlib.sha256(ssl.PEM_cert_to_DER_cert((p/"server.pem").read_text())).hexdigest())
+            finally: t.join(6)
+        self.assertFalse(errors)
+    def client(self):
+        p=self.root
+        return client_context(str(p/"ca.pem"),str(p/"client.pem"),str(p/"client.key"))
+    def test_real_mutual_tls(self):
+        self.exchange(self.client(),"localhost")
+    def test_wrong_hostname(self):
+        with self.assertRaises(ssl.SSLError): self.exchange(self.client(),"wrong.invalid")
+    def test_missing_client_certificate(self):
+        ctx=ssl.create_default_context(cafile=str(self.root/"ca.pem"))
+        with self.assertRaises(ssl.SSLError): self.exchange(ctx,"localhost")
+    def test_rotation_pins(self):
+        self.assertEqual(pins(["a"*64,"b"*64]),{"a"*64,"b"*64})
+        with self.assertRaises(ValueError): pins(["a"*64]*2)
+    def test_expired_deadline(self):
+        a,b=socket.socketpair()
+        with a,b:
+            b.sendall(b"{}\n")
+            with self.assertRaises(TimeoutError): read(a,time.monotonic()-1)
