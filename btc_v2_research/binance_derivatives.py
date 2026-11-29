@@ -27,3 +27,22 @@ def normalize(kind,payload):
         ratio=number(row.get("longShortRatio"),True)
         result.update(long_short_account_ratio=ratio,period_seconds=300,positioning_kind="account_count_not_notional")
     return result
+
+def collect(opener=None):
+    import json
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+    from btc_v2_research.public_probe import NoRedirect
+    def fetch(kind):
+        try:
+            client=opener or urllib.request.build_opener(NoRedirect())
+            req=urllib.request.Request(ENDPOINTS[kind],headers={"User-Agent":"RecoverBTCResearch/1.0","Accept":"application/json"})
+            with client.open(req,timeout=8) as response:
+                raw=response.read(262145)
+            if len(raw)>262144:
+                raise ValueError("response exceeds limit")
+            return kind,{"status":"schema_valid","data":normalize(kind,json.loads(raw))}
+        except (OSError,ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
+            return kind,{"status":"failed","error":type(exc).__name__}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(pool.map(fetch,ENDPOINTS))
