@@ -1,0 +1,22 @@
+[Unit]
+Description=Recover single approved administrative operation
+
+[Service]
+User=recover-operations
+Group=recover-operations
+ExecStart=/opt/recover-admin-v2/venv/bin/python -B /opt/recover-admin-v2/bootstrap/admin_operation_worker.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+ProtectSystem=strict
+ReadWritePaths=/var/lib/recover-admin-operations
+InaccessiblePaths=-/var/lib/recover-admin-v2/approvals -/var/lib/recover-rollback -/etc/recover-rollback -/opt/recover-trading -/opt/recover-dashboard
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+UMask=0077
+RuntimeMaxSec=240
+KillMode=control-group
