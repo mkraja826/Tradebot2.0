@@ -104,7 +104,7 @@ class TLSIntegration(unittest.TestCase):
             finally: t.join(12)
         self.assertFalse(errors)
 
-    def test_checkpoint_roundtrip(self):
+    def test_checkpoint_bootstrap_only(self):
         import sqlite3
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from approval_remote_transport import handle,request
