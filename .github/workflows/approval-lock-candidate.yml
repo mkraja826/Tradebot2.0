@@ -1,0 +1,29 @@
+name: Approval dependency lock candidate
+on:
+  pull_request:
+    branches: [admin-v2-secure-enrollment]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retrieve release hashes for previously tested versions
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request
+          versions = {
+              "webauthn":"3.0.1", "PyJWT":"2.10.1", "cbor2":"6.3.0",
+              "cffi":"2.1.1", "cryptography":"50.0.2", "pyOpenSSL":"26.4.0",
+              "pyasn1":"0.6.5", "pyasn1-modules":"0.4.2", "pycparser":"3.12",
+              "typing-extensions":"4.16.0",
+          }
+          for name, version in sorted(versions.items()):
+              with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=20) as response:
+                  release = json.load(response)
+              assert release["info"]["version"] == version
+              hashes = sorted({x["digests"]["sha256"] for x in release["urls"] if x["filename"].endswith(".whl") and not x["yanked"]})
+              assert hashes and all(len(h)==64 and all(c in "0123456789abcdef" for c in h) for h in hashes)
+              print(f"{name}=={version} " + " ".join("--hash=sha256:"+h for h in hashes))
+          PY
