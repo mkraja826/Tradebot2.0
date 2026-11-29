@@ -95,4 +95,5 @@ jobs:
           sudo -u rt-evidence-test "$root/venv/bin/python" "$root/code/rollback_uid_fixture.py" denied "$root" "$client" "$signer"
           sudo -u rt-approval-test "$root/venv/bin/python" "$root/code/rollback_uid_fixture.py" client "$root" "$client" "$signer"
           sudo -u rt-approval-test "$root/venv/bin/python" "$root/code/rollback_uid_fixture.py" denied "$root" "$client" "$signer"
+          sudo touch "$root/run/finished"
           wait "$pid"
