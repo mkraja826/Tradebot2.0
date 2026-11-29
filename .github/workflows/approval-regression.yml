@@ -19,4 +19,6 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/approval-venv"
           "$RUNNER_TEMP/approval-venv/bin/pip" install --require-hashes --only-binary=:all: -r admin_mcp/approval-requirements.lock
           cd admin_mcp
-          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest -v test_approval_intent test_approval_security test_approval_crypto test_approval_http test_approval_executor test_approval_e2e test_approval_target test_approval_audit_export test_approval_audit_chain test_approval_audit_checkpoint test_approval_checkpoint_signer test_approval_checkpoint_retention test_approval_audit_concurrency test_approval_install_preflight test_approval_audit_recovery test_approval_evidence test_approval_permission_probe test_approval_evidence_ipc test_approval_evidence_entrypoint test_approval_remote_retention test_approval_remote_transport test_approval_remote_tls test_approval_retention_release
+          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest discover -s . -p 'test_approval_*.py' -v
+          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest -v test_release_registration test_release_startup test_release_worker
+          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest discover -s . -p 'test_release_*.py' -v
