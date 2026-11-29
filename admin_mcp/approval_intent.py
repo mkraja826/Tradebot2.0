@@ -9,10 +9,11 @@ TTL = 300
 TARGET = ("mkraja826/Tradebot2.0", "isolated-test", "dry-run")
 
 def check_target(intent):
-    if intent.get("action")=="activate_isolated":
+    if intent.get("action") in ("activate_isolated","upgrade_isolated"):
         p=intent.get("parameters",{})
-        if intent.get("version")!=2 or tuple(intent.get(k) for k in ("repository","environment","mode"))!=(*TARGET[:2],"activation") or set(p)!={"commit_sha","root"} or not re.fullmatch(r"[0-9a-f]{40}",p["commit_sha"]) or not re.fullmatch(r"/tmp/[A-Za-z0-9_-]+",p["root"]):
+        if intent.get("version")!=2 or tuple(intent.get(k) for k in ("repository","environment","mode"))!=(*TARGET[:2],"activation") or set(p)!=({"commit_sha","root","from_commit"} if intent["action"]=="upgrade_isolated" else {"commit_sha","root"}) or not re.fullmatch(r"[0-9a-f]{40}",p["commit_sha"]) or not re.fullmatch(r"/tmp/[A-Za-z0-9_-]+",p["root"]):
             raise ValueError("activation target denied")
+        if intent["action"]=="upgrade_isolated" and (not re.fullmatch(r"[0-9a-f]{40}",p["from_commit"]) or p["from_commit"]==p["commit_sha"]): raise ValueError("invalid source")
         return
     if intent.get('version') != 2 or tuple(intent.get(k) for k in ('repository','environment','mode')) != TARGET:
         raise ValueError('target denied')
@@ -40,7 +41,7 @@ def create(db, policy, operator, action, parameters):
     """Trusted server caller only; policy is administrator-owned."""
     if not isinstance(operator, str) or operator not in policy["operators"]:
         raise ValueError("operator denied")
-    if action not in ("deploy_version","rollback_version","activate_isolated") or action not in policy["allowed_actions"]:
+    if action not in ("deploy_version","rollback_version","activate_isolated","upgrade_isolated") or action not in policy["allowed_actions"]:
         raise ValueError("action denied")
     expected={"commit_sha"} if action=="deploy_version" else {"commit_sha","root"} if action=="activate_isolated" else {"commit_sha","from_commit","root"}
     if type(parameters) is not dict or set(parameters) != expected:
@@ -48,7 +49,7 @@ def create(db, policy, operator, action, parameters):
     sha = parameters["commit_sha"]
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("exact commit required")
-    if action=="rollback_version":
+    if action in ("rollback_version","upgrade_isolated"):
         source=parameters["from_commit"]
         root=parameters["root"]
         if not isinstance(source,str) or not re.fullmatch("[0-9a-f]{40}",source) or source==sha or not isinstance(root,str) or not re.fullmatch("/tmp/[A-Za-z0-9_-]+",root):
@@ -57,7 +58,7 @@ def create(db, policy, operator, action, parameters):
         raise ValueError("invalid activation root")
     now = int(time.time())
     request_id = secrets.token_hex(32)
-    intent = {"version": 2, "repository": TARGET[0], "environment": TARGET[1], "mode": "activation" if action=="activate_isolated" else TARGET[2], "request_id": request_id, "operator": operator,
+    intent = {"version": 2, "repository": TARGET[0], "environment": TARGET[1], "mode": "activation" if action in ("activate_isolated","upgrade_isolated") else TARGET[2], "request_id": request_id, "operator": operator,
               "action": action, "parameters": dict(parameters),
               "created": now, "expires": now + TTL}
     payload = canonical(intent)
