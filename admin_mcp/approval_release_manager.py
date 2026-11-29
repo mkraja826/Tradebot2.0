@@ -9,7 +9,7 @@ import approval_intent
 import approval_execution
 from approval_retention_install import activate
 from approval_activation_reconcile import reconcile
-from approval_rollback_ipc import submit
+from approval_rollback_ipc import submit,protected_call
 from approval_activation_guard import protected_read
 
 class ReleaseManager:
@@ -29,9 +29,17 @@ class ReleaseManager:
         if action!="activate_isolated": p["from_commit"]=source
         elif source is not None: raise ValueError("unexpected source")
         from contextlib import closing
-        with closing(self.connect() if action!="rollback_version" else self.rollback_connect()) as db:
-            rid,fp=approval_intent.create(db,self.policy,self.operator,action,p)
+        if action=="rollback_version" and self.rollback_connect is None:
+            result=self.rollback_rpc("request",root=str(self.root),source=source,target=commit)
+            rid,fp=result["request_id"],result["fingerprint"]
+        else:
+            with closing(self.connect() if action!="rollback_version" else self.rollback_connect()) as db:
+                rid,fp=approval_intent.create(db,self.policy,self.operator,action,p)
         return {"request_id":rid,"fingerprint":fp,"approval_url":"https://tradingbot.micirql.com/admin/approve?request="+rid}
+
+    def rollback_rpc(self,op,**fields):
+        if self.rollback_peer is None: raise PermissionError("signer unavailable")
+        return protected_call(*self.rollback_peer,dict(op=op,operator=self.operator,**fields))
 
     def health(self,commit):
         conn=http.client.HTTPConnection("127.0.0.1",self.health_port,timeout=2)
@@ -54,8 +62,20 @@ class ReleaseManager:
         from contextlib import closing
         if action not in ("activate_isolated","upgrade_isolated","rollback_version"): raise ValueError("action denied")
         rollback=action=="rollback_version"
-        with closing(self.rollback_connect() if rollback else self.connect()) as db:
-            intent,fp=approval_intent.load(db,request_id,self.operator)
+        from contextlib import nullcontext
+        remote=rollback and self.rollback_connect is None
+        binding=dict(request_id=request_id,fingerprint=fingerprint)
+        with (nullcontext(None) if remote else closing(self.rollback_connect() if rollback else self.connect())) as db:
+            if remote:
+                result=self.rollback_rpc("inspect",**binding)
+                intent,fp={"action":"rollback_version","parameters":result["parameters"]},result["fingerprint"]
+            else:
+                intent,fp=approval_intent.load(db,request_id,self.operator)
+            def outcome(value):
+                if remote:
+                    if self.rollback_rpc("outcome",**binding,outcome=value)!={"status":"recorded"}:
+                        raise RuntimeError("unconfirmed outcome")
+                else: approval_execution.record_outcome(db,request_id,value)
             if fp!=fingerprint or intent["action"]!=action or intent["parameters"]["root"]!=str(self.root): raise PermissionError("scope denied")
             p=intent["parameters"]
             commit=p["commit_sha"]
@@ -88,9 +108,9 @@ class ReleaseManager:
                         raise RuntimeError("release health unconfirmed")
                     time.sleep(0.2)
             except Exception:
-                if claimed: approval_execution.record_outcome(db,request_id,"unknown")
+                if claimed: outcome("unknown")
                 raise
-            approval_execution.record_outcome(db,request_id,"succeeded")
+            outcome("succeeded")
             return {"request_id":request_id,"commit_sha":commit,"status":"succeeded","environment":"isolated-test"}
 
 def handlers(manager):
