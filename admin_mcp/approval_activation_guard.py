@@ -26,3 +26,20 @@ def sync_directory(root):
     fd=os.open(root,os.O_DIRECTORY|os.O_RDONLY|os.O_NOFOLLOW)
     try: os.fsync(fd)
     finally: os.close(fd)
+
+def protected_read(root,name):
+    """Isolated fixture owner is trusted; reject writable-by-others roots and keys."""
+    fd=os.open(root,os.O_DIRECTORY|os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        st=os.fstat(fd)
+        if st.st_uid!=os.geteuid() or st.st_mode & 0o022:
+            raise PermissionError("unsafe trust directory")
+        keyfd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+        with os.fdopen(keyfd,"rb") as stream:
+            st=os.fstat(stream.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid() or stat.S_IMODE(st.st_mode)!=0o600 or st.st_nlink!=1:
+                raise PermissionError("unsafe trust file")
+            data=stream.read(129)
+            if len(data)>128: raise ValueError("oversized trust file")
+            return data
+    finally: os.close(fd)
