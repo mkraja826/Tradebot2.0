@@ -120,3 +120,50 @@ class ReleaseTests(unittest.TestCase):
             finally:
                 p.kill(); p.wait(timeout=5); p.stdout.close()
             with activation_lock(d): pass
+
+    def test_activation_crash_points(self):
+        import subprocess,sys,sqlite3,json
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from approval_signed_release import DOMAIN
+        from approval_audit_chain import canonical
+        from approval_retention_install import activate
+        for phase in ("before","after"):
+            with self.subTest(phase=phase),tempfile.TemporaryDirectory(dir="/tmp") as d:
+                root=Path(d)
+                (root/"ISOLATED_TEST_ONLY").touch()
+                with sqlite3.connect(root/"retention.sqlite") as db:
+                    db.execute("CREATE TABLE remote_checkpoints (archive TEXT PRIMARY KEY,count INTEGER NOT NULL,head TEXT NOT NULL)")
+                    db.execute("PRAGMA user_version=1")
+                    db.execute("INSERT INTO remote_checkpoints VALUES ('isolated',1,?)",("a"*64,))
+                before=(root/"retention.sqlite").read_bytes()
+                commit="a"*40
+                release=root/"releases"/commit
+                release.mkdir(parents=True)
+                (release/"service.py").write_bytes(b"candidate")
+                key=Ed25519PrivateKey.generate()
+                pub=key.public_key().public_bytes_raw()
+                pin=root/"trusted-release.sha256"
+                pin.write_text(hashlib.sha256(pub).hexdigest())
+                pin.chmod(0o600)
+                manifest={"commit":commit,"schema":1,"files":{"service.py":hashlib.sha256(b"candidate").hexdigest()}}
+                sig=key.sign(DOMAIN+canonical(manifest))
+                code="""import os,sys,json
+from unittest.mock import patch
+from approval_retention_install import activate
+real=os.replace
+def crash(src,dst):
+    if sys.argv[1]=='after': real(src,dst)
+    os._exit(77)
+with patch('approval_retention_install.os.replace',side_effect=crash):
+    activate(sys.argv[2],sys.argv[3],json.loads(sys.argv[4]),signature=bytes.fromhex(sys.argv[5]),public_key=bytes.fromhex(sys.argv[6]))
+"""
+                result=subprocess.run([sys.executable,"-c",code,phase,d,commit,json.dumps(manifest),sig.hex(),pub.hex()],cwd=Path(__file__).parent,timeout=10)
+                self.assertEqual(result.returncode,77)
+                if phase=="before":
+                    self.assertFalse((root/"active").exists())
+                    activate(root,commit,manifest,signature=sig,public_key=pub)
+                else:
+                    with self.assertRaises(ValueError):
+                        activate(root,commit,manifest,signature=sig,public_key=pub)
+                self.assertEqual((root/"active").resolve(),release)
+                self.assertEqual((root/"retention.sqlite").read_bytes(),before)
