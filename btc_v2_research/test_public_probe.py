@@ -1,0 +1,54 @@
+import unittest
+from unittest.mock import Mock
+from urllib.error import HTTPError
+from btc_v2_research.public_probe import validate, probe
+
+FIXTURES = {
+    "bybit": {"retCode":0,"result":{"list":[{"symbol":"BTCUSDT","lastPrice":"100"}]}},
+    "binance": {"symbol":"BTCUSDT","price":"100"},
+    "delta": {"success":True,"result":{"symbol":"BTCUSD","close":"100"}},
+    "coinbase": {"price":"100"},
+    "deribit": {"result":{"instrument_name":"BTC-PERPETUAL","last_price":100}},
+}
+
+class PublicProbeTests(unittest.TestCase):
+    def test_valid_providers(self):
+        for provider, payload in FIXTURES.items():
+            with self.subTest(provider=provider):
+                self.assertEqual(validate(provider,payload),100)
+    def test_invalid_prices(self):
+        for price in ("NaN","Infinity","0","-1",True,None):
+            with self.subTest(price=price):
+                with self.assertRaises((ValueError,TypeError)):
+                    validate("coinbase",{"price":price})
+    def test_symbol_mismatch(self):
+        with self.assertRaises(ValueError):
+            validate("binance",{"symbol":"ETHUSDT","price":"100"})
+    def test_provider_errors(self):
+        for provider,payload in (("bybit",{"retCode":1}),("delta",{"success":False}),("deribit",{"error":{"code":1}})):
+            with self.subTest(provider=provider):
+                with self.assertRaises(ValueError):
+                    validate(provider,payload)
+    def test_rate_limit(self):
+        opener=Mock()
+        opener.open.side_effect=HTTPError("https://example.invalid",429,"limit",{},None)
+        result=probe("binance",opener)
+        self.assertEqual(result["error"],"rate_limited")
+        self.assertEqual(result["status"],"failed")
+    def test_oversize(self):
+        opener=Mock()
+        opener.open.return_value.__enter__.return_value.read.return_value=b"x"*262145
+        self.assertEqual(probe("coinbase",opener)["status"],"failed")
+    def test_success_is_not_freshness(self):
+        opener=Mock()
+        opener.open.return_value.__enter__.return_value.read.return_value=b'{"price":"100"}'
+        result=probe("coinbase",opener)
+        self.assertEqual(result["status"],"schema_valid")
+        self.assertEqual(result["freshness"],"unverified")
+    def test_timeout(self):
+        opener=Mock()
+        opener.open.side_effect=TimeoutError()
+        self.assertEqual(probe("coinbase",opener)["status"],"failed")
+
+if __name__ == "__main__":
+    unittest.main()
