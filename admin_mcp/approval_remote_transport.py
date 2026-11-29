@@ -1,0 +1,76 @@
+"""Candidate TLS transport. Trusted configuration and dedicated retention DB required."""
+import ssl
+import socket
+import hashlib
+import json
+import re
+from approval_remote_retention import retain,latest,verify_receipt
+
+LIMIT=16384
+
+def server_context(ca,cert,key):
+    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version=ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(cert,key)
+    ctx.load_verify_locations(ca)
+    ctx.verify_mode=ssl.CERT_REQUIRED
+    return ctx
+
+def client_context(ca,cert,key):
+    ctx=ssl.create_default_context(ssl.Purpose.SERVER_AUTH,cafile=ca)
+    ctx.minimum_version=ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(cert,key)
+    return ctx
+
+def identity(sock):
+    return hashlib.sha256(sock.getpeercert(binary_form=True)).hexdigest()
+
+def read(sock):
+    data=bytearray()
+    while len(data)<=LIMIT:
+        b=sock.recv(1)
+        if b==b"\n":
+            return json.loads(data)
+        if not b:
+            break
+        data.extend(b)
+    raise ValueError("invalid frame")
+
+def send(sock,obj):
+    data=json.dumps(obj,separators=(",",":"),allow_nan=False).encode("ascii")
+    if len(data)>LIMIT: raise ValueError("oversized frame")
+    sock.sendall(data+b"\n")
+
+def dispatch(db,peer,writer,bootstrapper,archive_id,signer_key,receipt_key,obj):
+    if writer==bootstrapper or not all(isinstance(x,str) and re.fullmatch("[0-9a-f]{64}",x) for x in (writer,bootstrapper)):
+        raise ValueError("invalid identity configuration")
+    if type(obj) is not dict: raise ValueError("invalid request")
+    op=obj.get("op")
+    if op=="latest":
+        if peer!=writer: raise PermissionError("reader denied")
+        if set(obj)!={"op","nonce"}: raise ValueError("invalid fields")
+        receipt,sig=latest(db,archive_id,obj["nonce"],receipt_key)
+    elif op in ("retain","bootstrap"):
+        if peer!=(bootstrapper if op=="bootstrap" else writer): raise PermissionError("writer denied")
+        if set(obj)!={"op","nonce","checkpoint","signature","extension"}: raise ValueError("invalid fields")
+        receipt,sig=retain(db,archive_id,obj["checkpoint"],bytes.fromhex(obj["signature"]),signer_key,receipt_key,obj["nonce"],extension_signature=bytes.fromhex(obj["extension"]),bootstrap=op=="bootstrap")
+    else:
+        raise ValueError("unknown operation")
+    return {"receipt":receipt,"signature":sig.hex()}
+
+def handle(raw,ctx,db,**config):
+    raw.settimeout(5)
+    with ctx.wrap_socket(raw,server_side=True) as sock:
+        send(sock,dispatch(db,identity(sock),**config,obj=read(sock)))
+
+def request(host,port,ctx,server_pin,obj,receipt_public_key,archive_id):
+    with socket.create_connection((host,port),timeout=5) as raw:
+        with ctx.wrap_socket(raw,server_hostname=host) as sock:
+            if identity(sock)!=server_pin: raise PermissionError("server pin mismatch")
+            send(sock,obj)
+            response=read(sock)
+    receipt=response["receipt"]
+    checkpoint=obj.get("checkpoint",receipt["checkpoint"])
+    if checkpoint["archive_id"]!=archive_id: raise ValueError("archive mismatch")
+    verify_receipt(receipt,bytes.fromhex(response["signature"]),checkpoint,obj["nonce"],receipt_public_key)
+    return receipt
