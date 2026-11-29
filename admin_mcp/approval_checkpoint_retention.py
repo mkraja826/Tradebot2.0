@@ -27,17 +27,17 @@ def retain(directory,archive,key,archive_id,private_key,*,bootstrap=False):
         with open(archive,"rb") as stream:
             fcntl.flock(stream,fcntl.LOCK_SH)
             checkpoint,signature=advance(stream,key,archive_id,private_key,previous)
-        fd,name=tempfile.mkstemp(dir=directory)
-        try:
-            with os.fdopen(fd,"wb") as out:
-                os.fchmod(out.fileno(),0o640)
-                out.write(canonical({"checkpoint":checkpoint,"signature":signature.hex()}))
-                out.flush()
-                os.fsync(out.fileno())
-            os.replace(name,target)
-            dfd=os.open(directory,os.O_DIRECTORY)
-            try: os.fsync(dfd)
-            finally: os.close(dfd)
-        finally:
-            if os.path.exists(name): os.unlink(name)
-        return checkpoint
+            fd,name=tempfile.mkstemp(dir=directory)
+            try:
+                with os.fdopen(fd,"wb") as out:
+                    os.fchmod(out.fileno(),0o640)
+                    out.write(canonical({"checkpoint":checkpoint,"signature":signature.hex()}))
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(name,target)
+                dfd=os.open(directory,os.O_DIRECTORY)
+                try: os.fsync(dfd)
+                finally: os.close(dfd)
+            finally:
+                if os.path.exists(name): os.unlink(name)
+            return checkpoint
