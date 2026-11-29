@@ -93,10 +93,23 @@ jobs:
               print(f"Verified {name}=={version}: {len(hashes)} wheel hashes")
           # Independently compare the static auditor lock against PyPI metadata.
           auditor_versions = {"CacheControl":"0.15.0","boolean.py":"5.0","certifi":"2026.11.20","charset_normalizer":"3.5.3","cyclonedx-python-lib":"9.1.0","defusedxml":"0.7.1","filelock":"4.3.2","idna":"3.20","license-expression":"30.4.4","markdown-it-py":"4.3.0","mdurl":"0.1.2","msgpack":"1.2.4","packageurl-python":"0.17.6","packaging":"26.4","pip-api":"0.0.35","pip-audit":"2.9.0","pip-requirements-parser":"32.0.1","platformdirs":"4.14.9","py-serializable":"2.2.0","pygments":"2.21.0","pyparsing":"3.3.3","requests":"2.34.2","rich":"15.0.0","sortedcontainers":"2.4.0","toml":"0.10.2","urllib3":"2.8.0"}
-          auditor_locked=parse_lock(Path("admin_mcp/auditor-requirements.lock").read_text())
-          assert {name:v for name,(v,h) in auditor_locked.items()}==auditor_versions
-          auditor_locked=parse_lock(Path("admin_mcp/approval-auditor-requirements.lock").read_text())
-          assert {name:v for name,(v,h) in auditor_locked.items()}==auditor_versions
+          auditor_raw=Path("admin_mcp/auditor-requirements.lock").read_text()
+          auditor_locked=parse_lock(auditor_raw)
+          def verify_auditor_versions(candidate):
+              assert {name:v for name,(v,h) in candidate.items()}==auditor_versions
+          verify_auditor_versions(auditor_locked)
+          name="pip-audit"
+          original=next(iter(auditor_locked[name][1]))
+          changed=("0" if original[0]!="0" else "1")+original[1:]
+          reject(lambda: verify_hashes(parse_lock(auditor_raw.replace(original,changed)),name,{original}))
+          reject(lambda: verify_hashes(parse_lock(auditor_raw.replace(original,original+" --hash=sha256:"+changed)),name,{original}))
+          reject(lambda: verify_auditor_versions(parse_lock(auditor_raw+"\nunexpected==1.0 --hash=sha256:"+original)))
+          reject(lambda: verify_auditor_versions(parse_lock(auditor_raw.replace("pip-audit==2.9.0","pip-audit==2.9.1"))))
+          reject(lambda: verify_auditor_versions({k:v for k,v in auditor_locked.items() if k!=name}))
+          reject(lambda: parse_lock(auditor_raw+"\npip-audit==2.9.0 --hash=sha256:"+original))
+          reject(lambda: parse_lock(auditor_raw.replace(original,original+" --hash=sha256:"+original)))
+          reject(lambda: parse_lock(auditor_raw.replace(original,"g"*64)))
+          print("Eight negative auditor lock integrity tests passed")
           for name,version in sorted(auditor_versions.items()):
               release=retrieve(f"https://pypi.org/pypi/{name}/{version}/json")
               assert release["info"]["version"]==version
