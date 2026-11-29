@@ -55,6 +55,15 @@ def check_sidecars(state,uid):
         try: protected(sidecar,uid,0o600)
         except FileNotFoundError: pass
 
+class ProtectedConnection(sqlite3.Connection):
+    def validate_filesystem(self):
+        self.filesystem_validator()
+
+    def commit(self):
+        self.validate_filesystem()
+        super().commit()
+        self.validate_filesystem()
+
 @contextmanager
 def protected_database(state,uid):
     # Pin the private directory, not the database fd: SQLite needs adjacent journals.
@@ -80,7 +89,8 @@ def protected_database(state,uid):
                         raise PermissionError("unsafe sidecar")
             validate()
             uri=(anchored/"approvals.sqlite").as_uri()+"?mode=rw&nofollow=1"
-            with closing(sqlite3.connect(uri,uri=True,timeout=3)) as db:
+            with closing(sqlite3.connect(uri,uri=True,timeout=3,factory=ProtectedConnection)) as db:
+                db.filesystem_validator=validate
                 validate()
                 yield db
                 validate()
