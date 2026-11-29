@@ -44,12 +44,19 @@ class Controller:
     def __init__(self, policy, operator, connect, peer):
         self.policy, self.operator, self.connect, self.peer = policy, operator, connect, peer
 
-    def request(self, action, target, source):
+    def request(self, action, target, source=None):
         release.verify(target)
-        release.revision(source)
-        if release.active() != source or action not in ("upgrade_admin", "rollback_version"):
+        initial = action == "initialize_admin"
+        if not initial:
+            release.revision(source)
+        if (action not in ("initialize_admin", "upgrade_admin", "rollback_version")
+                or action not in self.policy["allowed_actions"]
+                or (initial and (source is not None or release.installed() is not None))
+                or (not initial and release.active() != source)):
             raise ValueError("invalid source or action")
-        params = {"commit_sha":target, "from_commit":source, "root":str(release.ROOT)}
+        params = {"commit_sha":target, "root":str(release.ROOT)}
+        if not initial:
+            params["from_commit"] = source
         if action == "rollback_version":
             result = protected_call(*self.peer, dict(op="request", operator=self.operator,
                                     root=params["root"], source=source, target=target))
@@ -62,12 +69,18 @@ class Controller:
 
     def status(self, commit):
         release.verify(commit)
-        return {"commit_sha":commit, "active":release.active() == commit,
-                "healthy":serving_revision() == commit, "environment":approval_intent.VM_ENV}
+        active = release.installed() == commit
+        try:
+            healthy = active and serving_revision() == commit
+        except (OSError, ValueError, KeyError, RuntimeError):
+            healthy = False
+        return {"commit_sha":commit, "active":active,
+                "healthy":healthy, "environment":approval_intent.VM_ENV}
 
     def execute(self, rid, fp, action):
         rollback = action == "rollback_version"
-        if action not in self.policy["allowed_actions"] or not (rollback or action == "upgrade_admin"):
+        initial = action == "initialize_admin"
+        if action not in self.policy["allowed_actions"] or action not in ("initialize_admin", "upgrade_admin", "rollback_version"):
             raise PermissionError("action denied")
         binding = dict(operator=self.operator, request_id=rid, fingerprint=fp)
         with activation_lock(release.ROOT), closing(self.connect()) as db:
@@ -79,12 +92,14 @@ class Controller:
                 if intent["action"] != action or intent["environment"] != approval_intent.VM_ENV:
                     raise PermissionError("scope mismatch")
                 params = intent["parameters"]
-            source, target = params["from_commit"], params["commit_sha"]
-            if params["root"] != str(release.ROOT) or source != release.active() or actual != fp:
+            source, target = params.get("from_commit"), params["commit_sha"]
+            current = release.installed() if initial else release.active()
+            if (params["root"] != str(release.ROOT) or source != current or actual != fp
+                    or (initial and current is not None)):
                 raise PermissionError("release binding mismatch")
-            _, old = release.verify(source)
+            old = None if initial else release.verify(source)[1]
             _, new = release.verify(target)
-            if (rollback and new >= old) or (not rollback and new <= old):
+            if not initial and ((rollback and new >= old) or (not rollback and new <= old)):
                 raise PermissionError("release sequence mismatch")
             if rollback:
                 key = release.trusted(release.KEYS / "rollback.pub").read_bytes()
@@ -149,3 +164,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
