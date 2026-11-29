@@ -1,0 +1,20 @@
+name: Isolated approval regression
+on:
+  push:
+    branches: [admin-v2-transaction-approval]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run isolated tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/approval-venv"
+          "$RUNNER_TEMP/approval-venv/bin/pip" install 'webauthn==3.0.1'
+          cd admin_mcp
+          "$RUNNER_TEMP/approval-venv/bin/python" -m unittest -v test_approval_intent test_approval_security
