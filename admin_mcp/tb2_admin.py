@@ -315,8 +315,23 @@ TOOLS=(gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagno
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
 
-def register(server):
+def register(server, release_manager=None):
     for tool in TOOLS:server.tool()(tool)
+    # Explicit trusted startup injection only; never accept configuration from MCP.
+    if release_manager is not None:
+        def request_release(action: str, commit_sha: str, from_commit: str = ""):
+            """Request passkey approval for an isolated signed release operation."""
+            return release_manager.request(action,ref(commit_sha),ref(from_commit) if from_commit else None)
+        def execute_release(request_id: str, fingerprint: str, action: str):
+            """Consume a matching passkey approval for an isolated release."""
+            if any(not re.fullmatch(r"[0-9a-f]{64}",v) for v in (request_id,fingerprint)):
+                raise ValueError("invalid approval binding")
+            return release_manager.execute(request_id,fingerprint,action)
+        def release_status(commit_sha: str):
+            """Check isolated active release and independent health response."""
+            return release_manager.status(ref(commit_sha))
+        for tool in (request_release,execute_release,release_status):
+            server.tool()(tool)
 
 if __name__=="__main__":
     from mcp.server.fastmcp import FastMCP
