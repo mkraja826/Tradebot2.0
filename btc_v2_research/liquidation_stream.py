@@ -72,4 +72,24 @@ async def run(emit):
             delay=min(60,delay*2)
 
 if __name__=="__main__":
-    asyncio.run(run(lambda report:print(json.dumps(report),flush=True)))
+    import argparse
+    import sqlite3
+    from btc_v2_research.liquidation_store import LiquidationStore
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--directory",required=True)
+    args=parser.parse_args()
+    store=LiquidationStore(args.directory)
+    last_output=[None]
+    def emit(report):
+        try:
+            store.append(report)
+        except (OSError,sqlite3.Error,ValueError) as exc:
+            report={**report,"storage_error":type(exc).__name__}
+        now=time.monotonic()
+        if last_output[0] is None or now-last_output[0]>=15:
+            print(json.dumps(report,allow_nan=False),flush=True)
+            last_output[0]=now
+    try:
+        asyncio.run(run(emit))
+    finally:
+        store.close()
