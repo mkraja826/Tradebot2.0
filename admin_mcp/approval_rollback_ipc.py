@@ -53,13 +53,23 @@ def handle(sock,db,policy,key,client_uid,*,protected=False,defer=False):
         import approval_intent
         if type(obj) is not dict: raise ValueError('invalid request')
         op=obj.get('op')
+        if op=='request':
+            if set(obj)!={'op','operator','root','source','target'}: raise ValueError('invalid request')
+            rid,fp=approval_intent.create(db,policy,obj['operator'],'rollback_version',{'root':obj['root'],'from_commit':obj['source'],'commit_sha':obj['target']})
+            return respond({'request_id':rid,'fingerprint':fp})
         fields={'op','operator','request_id','fingerprint'}
+        if op=='outcome': fields.add('outcome')
         if op=='complete': fields|={'challenge','response'}
-        if op not in ('options','complete','issue') or set(obj)!=fields: raise ValueError('invalid operation')
+        if op not in ('options','complete','issue','outcome') or set(obj)!=fields: raise ValueError('invalid operation')
         operator,rid,fp=(obj[k] for k in ('operator','request_id','fingerprint'))
         if not isinstance(operator,str) or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}',v) for v in (rid,fp)): raise ValueError('invalid binding')
         intent,actual=approval_intent.load(db,rid,operator)
         if intent['action']!='rollback_version' or actual!=fp: raise PermissionError('rollback scope denied')
+        if op=='outcome':
+            from approval_execution import record_outcome
+            if obj['outcome'] not in ('succeeded','unknown'): raise ValueError('invalid outcome')
+            record_outcome(db,rid,obj['outcome'])
+            return respond({'status':'recorded'})
         if op=='options':
             return respond(options(db,policy,operator,rid,fp),131072)
         if op=='complete':
@@ -115,3 +125,11 @@ def assertion_request(path,server_uid,operator,request_id,fingerprint,*,challeng
     if type(result) is not dict or result.get("fingerprint")!=fingerprint: raise ValueError("wrong binding")
     if obj["op"]=="complete" and result!={"status":"approved","fingerprint":fingerprint}: raise ValueError("unconfirmed approval")
     return result
+
+def protected_call(path,server_uid,obj):
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
+        sock.settimeout(3)
+        sock.connect(path)
+        authenticate(sock,server_uid)
+        send(sock,obj)
+        return read(sock)
