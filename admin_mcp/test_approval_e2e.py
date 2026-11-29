@@ -93,6 +93,30 @@ class EndToEndTests(unittest.TestCase):
                     self.assertEqual((root/"active").resolve(),next_release)
                     self.assertFalse(manager.health(commit))
                     with self.assertRaises(ValueError): tools["execute_release"](**self.binding,action="upgrade_isolated")
+                    from unittest.mock import patch
+                    from approval_rollback_issue import issue
+                    rollback_key=Ed25519PrivateKey.generate()
+                    (root/"trusted-rollback.pub").write_bytes(rollback_key.public_key().public_bytes_raw())
+                    (root/"trusted-rollback.pub").chmod(0o600)
+                    self.f.policy["allowed_actions"].append("rollback_version")
+                    manager.rollback_connect=manager.connect
+                    manager.rollback_peer=("fixture",123)
+                    manager.release_provider=lambda sha:(manifest,sig,pub)
+                    req=tools["request_release"]("rollback_version",commit,target)
+                    self.binding={k:req[k] for k in ("request_id","fingerprint")}
+                    def signer(path,uid,operator,rid,fp,*args,**kwargs):
+                        with closing(manager.connect()) as ledger:
+                            return issue(ledger,self.f.policy,operator,rid,fp,rollback_key.private_bytes_raw())
+                    with patch("approval_release_manager.submit",side_effect=signer):
+                        with self.assertRaises(PermissionError): tools["execute_release"](**self.binding,action="rollback_version")
+                        import approval_webauthn
+                        opts=approval_webauthn.options(db,self.f.policy,"alice",self.binding["request_id"],self.binding["fingerprint"])
+                        self.f.opts=opts
+                        approval_webauthn.complete(db,self.f.policy,"alice",self.binding["request_id"],self.binding["fingerprint"],opts["challenge"],self.f.assertion(count=3))
+                        target=commit
+                        self.assertEqual(tools["execute_release"](**self.binding,action="rollback_version")["status"],"succeeded")
+                        self.assertEqual((root/"active").resolve(),release)
+                        with self.assertRaises(PermissionError): tools["execute_release"](**self.binding,action="rollback_version")
                 finally:
                     server.shutdown()
                     thread.join(3)
