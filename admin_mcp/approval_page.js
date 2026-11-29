@@ -1,0 +1,40 @@
+// Proposed API contract; do not mount until server verification is implemented.
+const $ = id => document.getElementById(id);
+const hex = (s,n) => typeof s === "string" && s.length === n && /^[0-9a-f]+$/.test(s);
+const decode = s => {
+    if (typeof s !== "string" || !/^[A-Za-z0-9_-]+$/.test(s) || s.length > 4096) throw Error("encoding");
+    return Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(s.length/4)*4,"=")), c=>c.charCodeAt(0));
+};
+const encode = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+async function post(action, body) {
+    if (!["review","options","complete"].includes(action)) throw Error("action");
+    const r = await fetch("/admin/approve/"+action,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    if (!r.ok) throw Error("request");
+    return r.json();
+}
+async function main() {
+    if (!isSecureContext || location.origin !== "https://tradingbot.micirql.com" || !window.PublicKeyCredential) throw Error("context");
+    const rid = new URLSearchParams(location.search).get("request");
+    if (!hex(rid,64)) throw Error("request id");
+    const {intent,fingerprint} = await post("review",{request_id:rid});
+    if (intent.request_id !== rid || intent.action !== "deploy_version" || !hex(intent.parameters.commit_sha,40) || !hex(fingerprint,64) || typeof intent.operator !== "string" || !Number.isSafeInteger(intent.expires) || intent.expires <= Date.now()/1000) throw Error("intent");
+    for (const [id,value] of Object.entries({request:rid,operator:intent.operator,action:intent.action,commit:intent.parameters.commit_sha,fingerprint,expiry:new Date(intent.expires*1000).toISOString()})) $(id).textContent=value;
+    $("status").textContent="Review the request before approving.";
+    $("approve").disabled=false;
+    $("approve").addEventListener("click",async()=>{
+        $("approve").disabled=true;
+        try {
+            if (intent.expires <= Date.now()/1000) throw Error("expired");
+            const binding={request_id:rid,fingerprint};
+            const opts=await post("options",binding);
+            if (opts.fingerprint!==fingerprint || opts.rpId!=="tradingbot.micirql.com" || !Array.isArray(opts.allowCredentials) || !opts.allowCredentials.length) throw Error("binding");
+            const credential=await navigator.credentials.get({publicKey:{challenge:decode(opts.challenge),rpId:opts.rpId,userVerification:"required",timeout:60000,allowCredentials:opts.allowCredentials.map(c=>({type:"public-key",id:decode(c.id)}))}});
+            if (!credential) throw Error("cancelled");
+            const r=credential.response;
+            const result=await post("complete",{...binding,challenge:opts.challenge,response:{id:credential.id,rawId:encode(credential.rawId),type:credential.type,response:{clientDataJSON:encode(r.clientDataJSON),authenticatorData:encode(r.authenticatorData),signature:encode(r.signature),userHandle:r.userHandle?encode(r.userHandle):null}}});
+            if (result.status!=="approved" || result.fingerprint!==fingerprint) throw Error("unconfirmed");
+            $("status").textContent="Approval recorded. Deployment execution is not confirmed.";
+        } catch { $("status").textContent="Approval not confirmed. Reload to review a fresh request."; }
+    },{once:true});
+}
+main().catch(()=>{$("status").textContent="Request unavailable or expired.";});
