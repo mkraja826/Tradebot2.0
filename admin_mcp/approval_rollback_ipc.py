@@ -60,11 +60,13 @@ def handle(sock,db,policy,key,client_uid,*,protected=False,defer=False):
         fields={'op','operator','request_id','fingerprint'}
         if op=='outcome': fields.add('outcome')
         if op=='complete': fields|={'challenge','response'}
-        if op not in ('options','complete','issue','outcome') or set(obj)!=fields: raise ValueError('invalid operation')
+        if op not in ('options','complete','issue','outcome','inspect') or set(obj)!=fields: raise ValueError('invalid operation')
         operator,rid,fp=(obj[k] for k in ('operator','request_id','fingerprint'))
         if not isinstance(operator,str) or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}',v) for v in (rid,fp)): raise ValueError('invalid binding')
         intent,actual=approval_intent.load(db,rid,operator)
         if intent['action']!='rollback_version' or actual!=fp: raise PermissionError('rollback scope denied')
+        if op=='inspect':
+            return respond({'parameters':intent['parameters'],'fingerprint':actual})
         if op=='outcome':
             from approval_execution import record_outcome
             if obj['outcome'] not in ('succeeded','unknown'): raise ValueError('invalid outcome')
