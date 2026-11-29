@@ -194,15 +194,22 @@ for i in range(2):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         self.rollback_binding()
         self.protected_fixture_approve()
-        for phase in ("before","after","delivery"):
-            with self.subTest(phase=phase), tempfile.TemporaryDirectory(dir=Path.cwd()) as d:
+        for phase,attack in __import__("itertools").product(("before","after","delivery"),("hardlink","sidecar","ledger")):
+            with self.subTest(phase=phase,attack=attack), tempfile.TemporaryDirectory(dir=Path.cwd()) as d:
                 state=Path(d)
                 ledger=state/"approvals.sqlite"
                 with closing(sqlite3.connect(self.h.path)) as source,closing(sqlite3.connect(ledger)) as target:
                     source.backup(target)
                 ledger.chmod(0o600)
+                moved=state/"moved"
                 def substitute():
-                    os.link(ledger,state/"alias")
+                    if attack=="hardlink": os.link(ledger,state/"alias")
+                    elif attack=="sidecar": (state/"approvals.sqlite-wal").symlink_to(ledger)
+                    else:
+                        moved.mkdir(mode=0o700)
+                        ledger.rename(moved/"approvals.sqlite")
+                        ledger.write_bytes(b"replacement")
+                        ledger.chmod(0o600)
                 original=ProtectedConnection.commit
                 def commit(db):
                     if phase=="before": substitute()
@@ -227,6 +234,10 @@ for i in range(2):
                             serve(listener,None,self.f.policy,key.private_bytes_raw(),os.getuid(),connection_factory=factory)
                     a.settimeout(2)
                     self.assertEqual(a.recv(4096),b"")
-                (state/"alias").unlink()
+                if attack=="hardlink": (state/"alias").unlink()
+                elif attack=="sidecar": (state/"approvals.sqlite-wal").unlink()
+                else:
+                    ledger.unlink()
+                    (moved/"approvals.sqlite").rename(ledger)
                 with closing(sqlite3.connect(ledger)) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM execution_claims").fetchone(),(0 if phase=="before" else 1,))
