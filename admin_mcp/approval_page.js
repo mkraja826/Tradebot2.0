@@ -17,10 +17,21 @@ async function main() {
     const rid = new URLSearchParams(location.search).get("request");
     if (!hex(rid,64)) throw Error("request id");
     const {intent,fingerprint} = await post("review",{request_id:rid});
+    if (intent.environment === "recover-admin-vm") {
+        const p = intent.parameters;
+        if (intent.version !== 2 || intent.repository !== "mkraja826/Tradebot2.0" ||
+            intent.mode !== "activation" || !["upgrade_admin","rollback_version"].includes(intent.action) ||
+            intent.request_id !== rid || !hex(fingerprint,64) || typeof intent.operator !== "string" ||
+            !Number.isSafeInteger(intent.expires) || intent.expires <= Date.now()/1000 ||
+            Object.keys(p).sort().join(",") !== "commit_sha,from_commit,root" ||
+            p.root !== "/var/lib/recover-admin-v2/control" || !hex(p.from_commit,40) ||
+            !hex(p.commit_sha,40) || p.from_commit === p.commit_sha) throw Error("VM transaction");
+    } else {
     if (intent.version !== 2 || intent.repository !== "mkraja826/Tradebot2.0" || intent.environment !== "isolated-test" || intent.mode !== (["activate_isolated","upgrade_isolated"].includes(intent.action)?"activation":"dry-run") || intent.request_id !== rid || !["deploy_version","rollback_version","activate_isolated","upgrade_isolated"].includes(intent.action) || !hex(intent.parameters.commit_sha,40) || !hex(fingerprint,64) || typeof intent.operator !== "string" || !Number.isSafeInteger(intent.expires) || intent.expires <= Date.now()/1000) throw Error("intent");
     if (["rollback_version","upgrade_isolated"].includes(intent.action) && (!hex(intent.parameters.from_commit,40) || intent.parameters.from_commit===intent.parameters.commit_sha || typeof intent.parameters.root!=="string" || !/^\/tmp\/[A-Za-z0-9_-]+$/.test(intent.parameters.root))) throw Error("rollback target");
     if (intent.action==="activate_isolated" && (Object.keys(intent.parameters).sort().join(",")!=="commit_sha,root" || typeof intent.parameters.root!=="string" || !/^\/tmp\/[A-Za-z0-9_-]+$/.test(intent.parameters.root))) throw Error("activation target");
-    $("source").textContent=["rollback_version","upgrade_isolated"].includes(intent.action)?intent.parameters.from_commit:"Not applicable";
+    }
+    $("source").textContent=intent.parameters.from_commit || "Not applicable";
     $("root").textContent=intent.action!=="deploy_version"?intent.parameters.root:"Not applicable";
     for (const [id,value] of Object.entries({request:rid,operator:intent.operator,action:intent.action,repository:intent.repository,environment:intent.environment,mode:intent.mode,commit:intent.parameters.commit_sha,fingerprint,expiry:new Date(intent.expires*1000).toISOString()})) $(id).textContent=value;
     $("status").textContent="Review the request before approving.";

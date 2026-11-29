@@ -1,0 +1,64 @@
+name: Admin VM connector acceptance
+on:
+  pull_request:
+    branches: [admin-v2-transaction-approval, admin-v2-secure-enrollment]
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Provision disposable host and install signed MCP packages
+        run: |
+          set -euo pipefail
+          sudo groupadd --system recover-rollback-ipc
+          for account in tb2-admin recover-approval recover-rollback; do
+            sudo useradd --system --user-group --no-create-home "$account"
+          done
+          sudo usermod -aG recover-rollback-ipc recover-approval
+          base=/opt/recover-admin-v2
+          sudo install -d -m 0755 "$base/bootstrap"
+          sudo cp -r admin_mcp/. "$base/bootstrap/"
+          sudo python3 -m venv "$base/venv"
+          sudo "$base/venv/bin/pip" install --only-binary=:all: --require-hashes -r admin_mcp/approval-requirements.lock
+          sudo "$base/venv/bin/pip" install --only-binary=:all: mcp==1.29.0
+          sudo "$base/venv/bin/pip" check
+          head=$(git rev-parse HEAD)
+          old=$(git -c user.name=CI -c user.email=ci@invalid.example commit-tree 'HEAD^{tree}' -m 'Disposable baseline')
+          git update-ref refs/heads/ci-baseline "$old"
+          git update-ref refs/heads/ci-target "$head"
+          git bundle create "$RUNNER_TEMP/vm-input.bundle" refs/heads/ci-baseline refs/heads/ci-target
+          sudo git init --bare --quiet "$base/ci-source"
+          sudo git -C "$base/ci-source" fetch "$RUNNER_TEMP/vm-input.bundle" refs/heads/ci-baseline:refs/heads/ci-baseline refs/heads/ci-target:refs/heads/ci-target
+          py="$base/venv/bin/python"
+          sudo env PYTHONPATH="$base/bootstrap" "$py" admin_mcp/ci/vm_acceptance.py setup "$base/ci-source" "$old" "$head" /run/ci-admin-authenticator
+          echo "BASELINE=$old" >> "$GITHUB_ENV"
+          echo "TARGET=$head" >> "$GITHUB_ENV"
+          sudo install -m 0644 admin_mcp/systemd/recover-admin-v2* /run/systemd/system/
+          sed "s|/opt/recover-admin/.venv/bin/python /opt/recover-admin/admin_mcp/|$py $base/bootstrap/|" admin_mcp/systemd/recover-rollback.service | sudo tee /run/systemd/system/recover-rollback.service >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl start recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket
+          for attempt in $(seq 1 50); do
+            if sudo -u recover-approval test -S /run/recover-rollback/signer.sock; then break; fi
+            sudo systemctl is-active --quiet recover-rollback.service || break
+            sleep .2
+          done
+          sudo systemctl is-active recover-rollback.service
+          sudo -u recover-approval test -S /run/recover-rollback/signer.sock
+      - name: Exercise WebAuthn-approved upgrade and rollback over installed MCP sockets
+        run: |
+          set -eu
+          base=/opt/recover-admin-v2
+          sudo -u recover-approval env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" "$base/bootstrap/ci/vm_acceptance.py" check "$BASELINE" "$TARGET" /run/ci-admin-authenticator
+      - name: Report disposable unit diagnostics
+        if: failure()
+        run: |
+          sudo systemctl status recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket --no-pager || true
+          sudo namei -l /run/recover-rollback/signer.sock || true
+          sudo journalctl -b -u 'recover-admin-v2*' -u recover-rollback.service --no-pager -n 100

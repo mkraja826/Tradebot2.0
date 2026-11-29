@@ -1,0 +1,20 @@
+[Unit]
+Description=Recover Admin V2 authenticated local MCP session
+
+[Service]
+User=tb2-admin
+Group=tb2-admin
+ExecStart=/opt/recover-admin-v2/venv/bin/python -B /opt/recover-admin-v2/bootstrap/vm_release.py
+Environment=TB2_ADMIN_QUEUE=/var/lib/recover-admin-v2/requests
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+ProtectSystem=strict
+ReadWritePaths=/var/lib/recover-admin-v2/requests
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+UMask=0077
