@@ -165,5 +165,10 @@ with patch('approval_retention_install.os.replace',side_effect=crash):
                 else:
                     with self.assertRaises(ValueError):
                         activate(root,commit,manifest,signature=sig,public_key=pub)
+                from approval_activation_reconcile import reconcile
+                self.assertEqual(reconcile(root,commit,manifest,sig,pub),"verified_active")
+                self.assertEqual(reconcile(root,"b"*40,manifest,sig,pub),"manual_review_required")
                 self.assertEqual((root/"active").resolve(),release)
                 self.assertEqual((root/"retention.sqlite").read_bytes(),before)
+                (release/"service.py").write_bytes(b"tampered")
+                with self.assertRaises(ValueError): reconcile(root,commit,manifest,sig,pub)
