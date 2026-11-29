@@ -17,6 +17,7 @@ jobs:
       - name: Provision disposable host and install signed MCP packages
         run: |
           set -euo pipefail
+          node admin_mcp/test_vm_approval_page.cjs
           sudo groupadd --system recover-rollback-ipc
           for account in tb2-admin recover-approval recover-rollback; do
             sudo useradd --system --user-group --no-create-home "$account"
@@ -29,6 +30,7 @@ jobs:
           sudo "$base/venv/bin/pip" install --only-binary=:all: --require-hashes -r admin_mcp/approval-requirements.lock
           sudo "$base/venv/bin/pip" install --only-binary=:all: mcp==1.29.0
           sudo "$base/venv/bin/pip" check
+          sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_vm_first*.py' -v
           head=$(git rev-parse HEAD)
           old=$(git -c user.name=CI -c user.email=ci@invalid.example commit-tree 'HEAD^{tree}' -m 'Disposable baseline')
           git update-ref refs/heads/ci-baseline "$old"
@@ -51,6 +53,26 @@ jobs:
           done
           sudo systemctl is-active recover-rollback.service
           sudo -u recover-approval test -S /run/recover-rollback/signer.sock
+      - name: Exercise passkey-approved first install without an active revision
+        run: |
+          set -euo pipefail
+          base=/opt/recover-admin-v2
+          py="$base/venv/bin/python"
+          client="$base/bootstrap/vm_bootstrap.py"
+          request="$RUNNER_TEMP/first-install.json"
+          sudo -u tb2-admin "$py" "$client" request "$BASELINE" > "$request"
+          readarray -t binding < <("$py" -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["request_id"]); print(r["fingerprint"])' "$request")
+          if sudo -u tb2-admin "$py" "$client" execute "${binding[0]}" "${binding[1]}"; then
+            echo 'Unapproved first activation unexpectedly succeeded'; exit 1
+          fi
+          sudo test ! -e /var/lib/recover-admin-v2/control/current
+          sudo install -m 0644 "$request" /run/ci-admin-first-request.json
+          sudo -u recover-approval env PYTHONPATH="$base/bootstrap" "$py" "$base/bootstrap/ci/vm_acceptance.py" approve-first /run/ci-admin-first-request.json /run/ci-admin-authenticator
+          sudo -u tb2-admin "$py" "$client" execute "${binding[0]}" "${binding[1]}"
+          sudo -u tb2-admin "$py" "$client" status "$BASELINE" | "$py" -c 'import json,sys; r=json.load(sys.stdin); assert r["active"] and r["healthy"], r'
+          if sudo -u tb2-admin "$py" "$client" execute "${binding[0]}" "${binding[1]}"; then
+            echo 'Replayed first activation unexpectedly succeeded'; exit 1
+          fi
       - name: Exercise WebAuthn-approved upgrade and rollback over installed MCP sockets
         run: |
           set -eu
@@ -62,3 +84,4 @@ jobs:
           sudo systemctl status recover-rollback.service recover-admin-v2.socket recover-admin-v2-control.socket --no-pager || true
           sudo namei -l /run/recover-rollback/signer.sock || true
           sudo journalctl -b -u 'recover-admin-v2*' -u recover-rollback.service --no-pager -n 100
+
