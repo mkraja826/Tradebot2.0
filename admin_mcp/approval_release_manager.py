@@ -12,7 +12,7 @@ from approval_rollback_ipc import submit
 from approval_activation_guard import protected_read
 
 class ReleaseManager:
-    def __init__(self,root,policy,operator,connect,release_provider,health_port,rollback_peer=None,rollback_connect=None):
+    def __init__(self,root,policy,operator,connect,release_provider,health_port,rollback_peer=None,rollback_connect=None,restart=None):
         self.root=Path(root)
         if not re.fullmatch(r"/tmp/[A-Za-z0-9_-]+",str(self.root)) or self.root.resolve()!=self.root or not (self.root/"ISOLATED_TEST_ONLY").is_file():
             raise ValueError("isolated target required")
@@ -20,6 +20,7 @@ class ReleaseManager:
         self.policy,self.operator,self.connect=policy,operator,connect
         self.release_provider,self.health_port=release_provider,health_port
         self.rollback_peer,self.rollback_connect=rollback_peer,rollback_connect
+        self.restart=restart
 
     def request(self,action,commit,source=None):
         if action not in ("activate_isolated","upgrade_isolated","rollback_version"): raise ValueError("action denied")
@@ -74,7 +75,10 @@ class ReleaseManager:
                 else:
                     claim()
                     activate(self.root,commit,manifest,signature=sig,public_key=key)
-                if reconcile(self.root,commit,manifest,sig,key)!="verified_active" or not self.health(commit):
+                if reconcile(self.root,commit,manifest,sig,key)!="verified_active":
+                    raise RuntimeError("active release unconfirmed")
+                if self.restart is not None: self.restart(commit)
+                if not self.health(commit):
                     raise RuntimeError("release health unconfirmed")
             except Exception:
                 if claimed: approval_execution.record_outcome(db,request_id,"unknown")
