@@ -1,0 +1,486 @@
+"""BTCUSD Demo execution/recovery controller. Transmission defaults to disabled.
+
+The commissioning service never instantiates this writer. Live use additionally
+requires an independently provisioned authorization callback and all fresh gates.
+No ambiguous operation is retried; recovery uses authenticated GET-by-ID/client ID.
+"""
+import hashlib
+import hmac
+import json
+import time
+from decimal import Decimal
+from urllib.request import Request
+
+from btc_v2_research.demo_execution_contract import DEMO_HOST, AccountIdentity
+from btc_v2_research.demo_account_binding import Binding
+from btc_v2_research.demo_commission_service import check_evidence
+from btc_v2_research.demo_capital import capital
+from btc_v2_research.demo_schema import number
+from btc_v2_research.demo_gateway import DemoGateway
+from btc_v2_research.demo_http_executor import DemoHTTPExecutor
+from btc_v2_research.demo_takeover import inspect_protection
+from btc_v2_research.demo_protection import plan as adaptive_plan
+from btc_v2_research.regime_selector import select
+from btc_v2_research.adaptive_exits import initial_stop
+
+
+def integer(value):
+    result = number(value)
+    if result != result.to_integral_value():
+        raise ValueError("whole_contracts_required")
+    return int(result)
+
+
+def normalized_order(row):
+    if row.get("product_id") != 84 or row.get("product_symbol", "BTCUSD") != "BTCUSD":
+        raise ValueError("foreign_order")
+    if type(row.get("id")) is not int or row["id"] <= 0 or type(row.get("reduce_only")) is not bool:
+        raise ValueError("invalid_order_identity")
+    size, remaining = integer(row["size"]), integer(row["unfilled_size"])
+    if size <= 0 or not 0 <= remaining <= size or row["side"] not in ("buy", "sell"):
+        raise ValueError("invalid_order_quantity")
+    return dict(id=row["id"], product_id=84, product_symbol="BTCUSD",
+                client_order_id=row.get("client_order_id"), side=row["side"],
+                size=size, unfilled_size=remaining, reduce_only=row["reduce_only"],
+                state=row["state"], stop_price=row.get("stop_price"),
+                stop_trigger_method=row.get("stop_trigger_method"),
+                stop_order_type=row.get("stop_order_type"),
+                bracket_stop_loss_price=row.get("bracket_stop_loss_price"),
+                bracket_take_profit_price=row.get("bracket_take_profit_price"),
+                created_at=row.get("created_at"))
+
+
+def capture(transport, evidence, *, clock=time.time):
+    started = clock()
+    wallet = transport.get("/v2/wallet/balances", envelope=True)
+    identity = check_evidence(evidence, wallet["result"], now=clock())
+    binding = Binding(evidence["btc_id"], evidence["parent_id"], evidence["gold_id"])
+    product = transport.get("/v2/products/BTCUSD")
+    ticker = transport.get("/v2/tickers/BTCUSD")
+    stamp=number(ticker["timestamp"])/1_000_000
+    if not 0<=number(clock())-stamp<=10:
+        raise ValueError("stale_broker_quote")
+    mark = number(ticker["mark_price"])
+    if mark <= 0:
+        raise ValueError("invalid_mark")
+    leverage = transport.get("/v2/products/84/orders/leverage")
+    broad = transport.get("/v2/positions/margined")
+    fast = transport.get("/v2/positions", {"product_id": 84})
+    fast = fast if isinstance(fast, list) else [fast] if isinstance(fast, dict) else None
+    if not isinstance(broad, list) or fast is None:
+        raise ValueError("invalid_positions")
+    def active(rows):
+        found=[]
+        for row in rows:
+            if "user_id" in row and str(row["user_id"])!=binding.btc_id:
+                raise ValueError("position_account_mismatch")
+            size=integer(row["size"])
+            if size:
+                if row.get("product_id") != 84:
+                    raise ValueError("foreign_position")
+                entry=number(row["entry_price"])
+                if entry <= 0:
+                    raise ValueError("invalid_entry_price")
+                found.append(dict(product_id=84, symbol="BTCUSD", size=size, entry=str(entry)))
+        if len(found)>1:
+            raise ValueError("ambiguous_position")
+        return found
+    positions, realtime = active(broad), active(fast)
+    if positions != realtime:
+        raise ValueError("position_snapshots_disagree")
+    raw_orders=transport.pages("/v2/orders", {"states":"open,pending"})
+    if any("user_id" in row and str(row["user_id"])!=binding.btc_id for row in raw_orders):
+        raise ValueError("order_account_mismatch")
+    orders = [normalized_order(row) for row in raw_orders]
+    if len({row["id"] for row in orders}) != len(orders):
+        raise ValueError("duplicate_venue_order")
+    if clock()-started > 30 or clock() < started or not 0<=number(clock())-stamp<=10:
+        raise ValueError("snapshot_expired")
+    # Verify settlement even when sizing cannot authorize a new entry.
+    sizing = capital(binding=binding, wallet=wallet, product=product, leverage=leverage, mark=mark)
+    return dict(wallet=wallet["result"], product=product, positions=positions,
+                orders=orders, mark=str(mark), sizing=sizing, identity=identity,
+                captured_at=clock(), quote_at=float(stamp), binding=binding)
+
+
+class Engine:
+    def __init__(self, *, journal, transport, evidence, key, secret, clock=time.time,
+                 sender=None, authorize=None):
+        self.journal, self.transport, self.evidence = journal, transport, evidence
+        self.clock, self.key, self.secret = clock, key, secret
+        self.sender = sender if sender is not None else DemoHTTPExecutor(enabled=False)
+        # Live authorization must be supplied by the reviewed release integration.
+        # No CLI enable switch and no environment-variable arm are provided.
+        self.authorize = authorize if authorize is not None else lambda action, snapshot: False
+
+    def snapshot(self):
+        return capture(self.transport, self.evidence, clock=self.clock)
+
+    def qa(self, event, **fields):
+        report = dict(event=event, **fields)
+        self.journal.qa(int(self.clock()), report)
+        return report
+
+    def adopt(self, first, second, fingerprint):
+        """Durably adopt an independently reviewed stable protected snapshot.
+
+        Both snapshots come from authenticated capture; their stable position and
+        order fingerprint must match across >=10 seconds. This performs no writes.
+        """
+        for snapshot in (first, second):
+            self._fresh(snapshot)
+            if not all(snapshot["identity"].get(x) is True for x in (
+                    "account_identity_verified", "parent_membership_verified", "gold_main_isolation_verified")):
+                raise ValueError("identity_unverified")
+        if not 10 <= second["captured_at"]-first["captured_at"] <= 30:
+            raise ValueError("stable_recovery_window_required")
+        expected = self.journal.adoption_fingerprint(second["positions"], second["orders"])
+        if fingerprint != expected or self.journal.adoption_fingerprint(first["positions"], first["orders"]) != expected:
+            raise ValueError("adoption_snapshot_changed")
+        if self.journal.pending():
+            raise ValueError("unresolved_intents")
+        structural = self._protection(second)
+        if not structural["takeover_candidate"]:
+            raise ValueError("unverified_existing_protection")
+        prior=self.journal.state("position")
+        if prior and prior.get("adoption_fingerprint") != expected:
+            raise ValueError("existing_recovery_state_requires_review")
+        self.journal.adopt_snapshot(second["orders"], dict(position=second["positions"],
+            adoption_fingerprint=expected, favorable=second["mark"], initial_risk=None,
+            maximum_size=abs(second["positions"][0]["size"]) if second["positions"] else 0,
+            direction=(1 if second["positions"][0]["size"]>0 else -1) if second["positions"] else 0))
+        return self.qa("adoption", status="adopted", order_count=len(second["orders"]),
+                       position_count=len(second["positions"]), execution_effect="none")
+
+    def _fresh(self, snapshot):
+        age=self.clock()-snapshot["captured_at"]
+        if not 0 <= age <= 30 or snapshot["binding"].btc_id != self.journal.account:
+            raise ValueError("stale_or_wrong_account_snapshot")
+
+    def _protection(self, snapshot):
+        orders=[]
+        for row in snapshot["orders"]:
+            orders.append(dict(id=row["id"], symbol="BTCUSD", product_id=84,
+                size=row["unfilled_size"], reduce_only=row["reduce_only"], side=row["side"],
+                kind={"stop_loss_order":"stop","take_profit_order":"take_profit"}.get(row["stop_order_type"],"unknown"),
+                trigger_method=row["stop_trigger_method"], trigger=row["stop_price"]))
+        # Existing takeover helper accepts a single stop. TP presence is checked
+        # separately and may not hide an additional non-protective order.
+        stops=[o for o in orders if o["kind"]=="stop"]
+        result=inspect_protection(positions=snapshot["positions"],orders=stops,mark=snapshot["mark"])
+        if not snapshot["positions"]:
+            return inspect_protection(positions=[],orders=orders,mark=snapshot["mark"])
+        p=snapshot["positions"][0]
+        if len(orders)>2 or any(o["kind"] not in ("stop","take_profit") or
+            o["reduce_only"] is not True or o["size"]!=abs(p["size"]) or
+            o["side"]!=("sell" if p["size"]>0 else "buy") for o in orders):
+            return dict(takeover_candidate=False,reason="ambiguous_protection")
+        for o in orders:
+            if o["kind"]=="take_profit" and (o["trigger_method"]!="mark_price" or
+                    number(o["trigger"])<=0 or (number(o["trigger"])-number(snapshot["mark"]))*p["size"]<=0):
+                return dict(takeover_candidate=False,reason="invalid_target")
+        return result
+
+    def reconcile(self, snapshot):
+        self._fresh(snapshot)
+        for intent, event, raw, state in self.journal.pending():
+            if state != "uncertain":
+                # Reserved intents are definitely unsent. They remain explicit;
+                # recovery never invents permission to replay them after restart.
+                continue
+            payload=json.loads(raw)
+            action=payload["action"]
+            target=payload.get("target")
+            path=(f"/v2/orders/{target}" if target else f"/v2/orders/client_order_id/{intent}")
+            try:
+                row=normalized_order(self.transport.get(path))
+            except Exception as exc:
+                self.qa("recovery",status="uncertain",action=action,error_type=type(exc).__name__)
+                continue
+            try:
+                matched=self._matches(action,payload["fields"],row,intent,target)
+            except (ValueError,KeyError,TypeError,ArithmeticError):
+                matched=False
+            if matched:
+                position_state=self._entry_state(payload["fields"],snapshot,intent) if action=="entry" else None
+                self.journal.acknowledge(intent,row,position_state)
+        saved=self.journal.state("position")
+        position=snapshot["positions"]
+        if saved and saved.get("entry_intent") and position:
+            self._discover_brackets(snapshot,saved)
+        unknown=[o for o in snapshot["orders"] if self.journal.owned_order(o["id"]) is None]
+        if unknown:
+            return self.qa("recovery",status="blocked",reason="unowned_orders",unknown_order_count=len(unknown))
+        if self.journal.pending():
+            return self.qa("recovery",status="blocked",reason="unresolved_intents")
+        if any(o["reduce_only"] is not True for o in snapshot["orders"]):
+            return self.qa("recovery",status="blocked",reason="entry_fill_in_progress")
+        if position and saved is None:
+            return self.qa("recovery",status="blocked",reason="position_adoption_required")
+        if position:
+            current=position[0]["size"]
+            if abs(current)>saved["maximum_size"] or current*saved["direction"]<=0:
+                return self.qa("recovery",status="blocked",reason="unexpected_position_change")
+            if saved.get("entry_intent") and not saved.get("position_seen"):
+                entry=number(position[0]["entry"]);stop=number(saved["entry_fields"]["stop"])
+                if (entry-stop)*current<=0:
+                    return self.qa("recovery",status="blocked",reason="fill_outside_protective_plan")
+                saved["initial_risk"]=str(abs(entry-stop))
+            saved.update(position=position,position_seen=True,flat_since=None)
+            self.journal.save_state("position",saved)
+            protection=self._protection(snapshot)
+            return self.qa("recovery",status="protected" if protection["takeover_candidate"] else "repair_required",
+                           reason=protection["reason"],position_count=1)
+        if snapshot["orders"]:
+            return self.qa("recovery",status="blocked",reason="flat_with_remaining_orders")
+        if saved:
+            if not saved.get("position_seen",bool(saved.get("position"))):
+                return self.qa("recovery",status="blocked",reason="entry_position_not_observed")
+            since=saved.get("flat_since")
+            if since is None:
+                saved["flat_since"]=snapshot["captured_at"];self.journal.save_state("position",saved)
+                return self.qa("recovery",status="blocked",reason="flat_confirmation_pending")
+            if snapshot["captured_at"]-since<10:
+                return self.qa("recovery",status="blocked",reason="flat_confirmation_pending")
+        self.journal.save_state("position",None)
+        return self.qa("recovery",status="flat",reason="authenticated_flat")
+
+    def _entry_state(self,fields,snapshot,intent):
+        return dict(position=[],entry_intent=intent,favorable=snapshot["mark"],
+            initial_risk=str(abs(number(snapshot["mark"])-number(fields["stop"]))),
+            maximum_size=fields["size"],direction=1 if fields["side"]=="buy" else -1,
+            position_seen=False,entry_fields=fields,entry_started_at=snapshot["captured_at"])
+
+    def _discover_brackets(self,snapshot,saved):
+        """Bind unique children to the positively acknowledged atomic bracket.
+
+        A signed parent re-read, exact trigger/side/remaining-size matches and an
+        otherwise empty account order set are required. Ambiguity remains blocked.
+        """
+        fields=saved["entry_fields"];intent=saved["entry_intent"]
+        try:
+            parent=normalized_order(self.transport.get("/v2/orders/client_order_id/"+intent))
+            if not self._matches("entry",fields,parent,intent,None):return
+            p=snapshot["positions"][0]
+            if p["size"]*saved["direction"]<=0 or abs(p["size"])>saved["maximum_size"]:return
+            children=[o for o in snapshot["orders"] if o["id"]!=parent["id"]]
+            if len(children)!=2:return
+            kinds={o["stop_order_type"] for o in children}
+            if kinds!={"stop_loss_order","take_profit_order"}:return
+            for o in children:
+                trigger=fields["stop"] if o["stop_order_type"]=="stop_loss_order" else fields["target"]
+                if (o["reduce_only"] is not True or o["side"]!=("sell" if p["size"]>0 else "buy") or
+                    o["unfilled_size"]!=abs(p["size"]) or o["stop_trigger_method"]!="mark_price" or
+                    number(o["stop_price"])!=number(trigger)):return
+                created=number(o["created_at"])/1_000_000
+                if not saved["entry_started_at"]-1<=created<=snapshot["captured_at"]+1:return
+            self.journal.adopt_snapshot(children,saved,origin="atomic_parent_bracket_match")
+        except Exception:
+            return
+
+    def _matches(self,action,fields,row,intent,target):
+        if target:
+            if row["id"]!=target or row["state"] not in ("open","pending","closed"):
+                return False
+            return (row["reduce_only"] is True and number(row["stop_price"])==number(fields["trigger"])
+                    and row["unfilled_size"]==fields["size"])
+        if row["client_order_id"]!=intent or row["side"]!=fields["side"] or row["size"]!=fields["size"]:
+            return False
+        if row["state"] not in ("open","pending","closed") or row["reduce_only"] is not (action!="entry"):
+            return False
+        if action=="protect":
+            return (number(row["stop_price"])==number(fields["trigger"]) and
+                    row["stop_trigger_method"]=="mark_price" and row["stop_order_type"]==fields["kind"])
+        if action=="entry":
+            return (number(row["bracket_stop_loss_price"])==number(fields["stop"]) and
+                    number(row["bracket_take_profit_price"])==number(fields["target"]))
+        return True
+
+    def _signed(self,method,payload):
+        body=json.dumps(payload,separators=(",",":"),allow_nan=False).encode()
+        stamp=str(int(self.clock()));path="/v2/orders"
+        sig=hmac.new(self.secret.encode(),method.encode()+stamp.encode()+path.encode()+body,hashlib.sha256).hexdigest()
+        return Request(DEMO_HOST+path,data=body,method=method,headers={"api-key":self.key,
+            "timestamp":stamp,"signature":sig,"Content-Type":"application/json","Accept":"application/json"})
+
+    def execute(self, snapshot, *, event, action, **fields):
+        try:
+            return self._execute(snapshot,event=event,action=action,**fields)
+        except Exception as exc:
+            self.qa("execution_failure",action=action if action in ("entry","exit","protect","amend") else "invalid",
+                    error_type=type(exc).__name__,stage="validation_or_durable_prepare",execution_effect="none_confirmed")
+            raise
+
+    def _execute(self, snapshot, *, event, action, **fields):
+        """Prepare, journal, claim once, send once, and verify the acknowledgement."""
+        self._fresh(snapshot)
+        if not 0<=self.clock()-snapshot["quote_at"]<=10:
+            raise ValueError("stale_execution_quote")
+        if action not in ("entry","exit","protect","amend"):
+            raise ValueError("unsupported_action")
+        if not all(snapshot["identity"].get(k) is True for k in (
+                "account_identity_verified","parent_membership_verified","gold_main_isolation_verified")):
+            raise ValueError("identity_unverified")
+        if self.authorize(action,snapshot) is not True:
+            return self.qa("execution",status="disabled",action=action,execution_effect="none")
+        previous=self.journal.db.execute("SELECT payload,state FROM intents WHERE event=?",(event,)).fetchone()
+        if previous:
+            stored=json.loads(previous[0])
+            if stored["action"]!=action or any(stored["fields"].get(k)!=v for k,v in fields.items()):
+                raise ValueError("conflicting_duplicate_event")
+            return self.qa("execution",status=previous[1],action=action,duplicate=True)
+        # Recover before considering a new write. Unknown orders must be adopted
+        # explicitly; an ambiguous intent blocks every later mutation.
+        recovery=self.reconcile(snapshot)
+        if recovery["status"]=="blocked":
+            return self.qa("execution",status="blocked",action=action,reason=recovery["reason"])
+        position=snapshot["positions"]
+        target=None
+        if action=="entry":
+            if recovery["status"]!="flat" or fields["size"]!=snapshot["sizing"]["quantity"] or fields["size"]<=0:
+                raise ValueError("entry_state_or_sizing_mismatch")
+            sign=1 if fields["side"]=="buy" else -1 if fields["side"]=="sell" else 0
+            mark=number(snapshot["mark"]);stop=number(fields["stop"]);take=number(fields["target"])
+            if not sign or min(stop,take)<=0 or sign*(mark-stop)<=0 or sign*(take-mark)<=0:
+                raise ValueError("invalid_entry_bracket")
+            if stop%Decimal("0.1") or take%Decimal("0.1"):
+                raise ValueError("invalid_bracket_tick")
+        else:
+            if len(position)!=1:
+                raise ValueError("position_required")
+            size=position[0]["size"]
+            if action in ("exit","protect"):
+                if fields["side"]!=("sell" if size>0 else "buy") or type(fields["size"]) is not int or not 0<fields["size"]<=abs(size):
+                    raise ValueError("reduce_only_size_mismatch")
+            if action=="protect":
+                if fields["kind"] not in ("stop_loss_order","take_profit_order"):
+                    raise ValueError("invalid_protection_kind")
+                if any(o["stop_order_type"]==fields["kind"] for o in snapshot["orders"]):
+                    raise ValueError("existing_protection_requires_amend")
+            if action=="amend":
+                fields["size"]=abs(size)
+                target=fields["order_id"]
+                rows=[o for o in snapshot["orders"] if o["id"]==target]
+                if len(rows)!=1 or self.journal.owned_order(target) is None:
+                    raise ValueError("unowned_amendment")
+                row=rows[0]
+                if row["reduce_only"] is not True or row["side"]!=("sell" if size>0 else "buy"):
+                    raise ValueError("unsafe_amendment")
+                if row["stop_order_type"] not in ("stop_loss_order","take_profit_order"):
+                    raise ValueError("unrecognized_protection")
+                if row["stop_order_type"]=="stop_loss_order" and (number(fields["trigger"])-number(row["stop_price"]))*size<0:
+                    raise ValueError("stop_widening_prohibited")
+            if action in ("protect","amend"):
+                kind=fields["kind"] if action=="protect" else row["stop_order_type"]
+                trigger=number(fields["trigger"]);mark=number(snapshot["mark"])
+                if trigger<=0 or trigger%Decimal("0.1") or (trigger-mark)*size*(-1 if kind=="stop_loss_order" else 1)<=0:
+                    raise ValueError("invalid_protection_trigger")
+        payload=dict(symbol="BTCUSD",action=action,target=target,fields=fields)
+        intent,state=self.journal.reserve(event,payload)
+        if state!="reserved":
+            return self.qa("execution",status=state,action=action,duplicate=True)
+        self.journal.record_operation(intent,action,target)
+        if target:
+            outgoing=dict(id=target,product_id=84,stop_price=str(fields["trigger"]),size=fields["size"])
+            request=self._signed("PUT",outgoing)
+        else:
+            outgoing=dict(product_id=84,side=fields["side"],size=fields["size"],order_type="market_order",
+                          client_order_id=intent,reduce_only=action!="entry")
+            if action=="entry":
+                outgoing.update(bracket_stop_loss_price=str(fields["stop"]),bracket_take_profit_price=str(fields["target"]),
+                                bracket_stop_trigger_method="mark_price")
+            if action=="protect":
+                outgoing.update(stop_order_type=fields["kind"],stop_price=str(fields["trigger"]),stop_trigger_method="mark_price")
+            request=self._signed("POST",outgoing)
+        # Recheck authorization immediately before claiming the durable intent.
+        self._fresh(snapshot)
+        if not 0<=self.clock()-snapshot["quote_at"]<=10:
+            raise ValueError("stale_execution_quote")
+        if self.authorize(action,snapshot) is not True or not self.journal.claim(intent):
+            return self.qa("execution",status="blocked_before_send",action=action)
+        try:
+            reply=self.sender.send(request)
+            if not isinstance(reply,dict) or reply.get("success") is not True:
+                raise ValueError("unconfirmed_acknowledgement")
+            row=normalized_order(reply["result"])
+            if not self._matches(action,fields,row,intent,target):
+                raise ValueError("acknowledgement_mismatch")
+            position_state=self._entry_state(fields,snapshot,intent) if action=="entry" else None
+            self.journal.acknowledge(intent,row,position_state)
+            return self.qa("execution",status="confirmed",action=action,
+                partial_fill=0<row["size"]-row["unfilled_size"]<row["size"],
+                filled_contracts=row["size"]-row["unfilled_size"],execution_effect="order_acknowledged")
+        except Exception as exc:
+            return self.qa("execution",status="uncertain",action=action,error_type=type(exc).__name__)
+
+    def manage(self,snapshot,*,atr,aligned,flow=None):
+        """Adaptive protection without cancelling the existing exchange stop."""
+        self._fresh(snapshot)
+        recovery=self.reconcile(snapshot)
+        if recovery["status"] not in ("protected","repair_required"):
+            return recovery
+        p=snapshot["positions"][0];size=p["size"];entry=number(p["entry"]);mark=number(snapshot["mark"])
+        state=self.journal.state("position")
+        favorable=max(number(state["favorable"]),mark) if size>0 else min(number(state["favorable"]),mark)
+        stops=[o for o in snapshot["orders"] if o["stop_order_type"]=="stop_loss_order"]
+        targets=[o for o in snapshot["orders"] if o["stop_order_type"]=="take_profit_order"]
+        if len(stops)!=1:
+            return self.qa("management",status="blocked",reason="stop_repair_requires_review")
+        stop=number(stops[0]["stop_price"])
+        risk=number(state["initial_risk"]) if state.get("initial_risk") else abs(entry-stop)
+        if risk<=0:
+            return self.qa("management",status="blocked",reason="initial_risk_unverified")
+        target=number(targets[0]["stop_price"]) if targets else entry+(1 if size>0 else -1)*2*risk
+        state.update(favorable=str(favorable),initial_risk=str(risk));self.journal.save_state("position",state)
+        proposed=adaptive_plan(size=size,entry=entry,mark=mark,stop=stop,target=target,
+            favorable=favorable,atr=atr,initial_risk=risk,tick="0.1",aligned=aligned,flow=flow)
+        bucket=int(snapshot["captured_at"])//15
+        if proposed["action"]=="exit":
+            return self.execute(snapshot,event=f"exit:{bucket}:{size}",action="exit",
+                side="sell" if size>0 else "buy",size=abs(size))
+        for order in proposed["orders"]:
+            kind="stop_loss_order" if order["kind"]=="stop" else "take_profit_order"
+            existing=stops if order["kind"]=="stop" else targets
+            if existing and (number(existing[0]["stop_price"])!=number(order["trigger"]) or existing[0]["unfilled_size"]!=abs(size)):
+                return self.execute(snapshot,event=f"amend:{existing[0]['id']}:{bucket}",action="amend",
+                                    order_id=existing[0]["id"],trigger=order["trigger"])
+            if not existing:
+                return self.execute(snapshot,event=f"protect:{kind}:{bucket}",action="protect",
+                    side=order["side"],size=abs(size),kind=kind,trigger=order["trigger"])
+        return self.qa("management",status="protected",reason="unchanged_protection")
+
+    def cycle(self,snapshot,market):
+        self._fresh(snapshot)
+        decision=select(market["context"],market["weighted"])
+        weighted=market["weighted"]
+        recovery=self.reconcile(snapshot)
+        conditions=dict(identity=all(snapshot["identity"].get(k) is True for k in (
+                "account_identity_verified","parent_membership_verified","gold_main_isolation_verified")),
+            fixed_leverage=snapshot["sizing"]["leverage"]==20,
+            capital=snapshot["sizing"]["entry_sizing_verified"],
+            recovery=recovery["status"]=="flat",coverage=weighted["coverage"]>=70,
+            score=max(weighted["bullish"],weighted["bearish"])>=65,
+            score_margin=abs(weighted["bullish"]-weighted["bearish"])>=15,
+            strategy=decision.get("side") in (-1,1))
+        report=self.qa("entry_conditions",conditions=conditions,
+            failed_conditions=[k for k,v in conditions.items() if v is not True],
+            strategy=decision.get("strategy"),regime=market["context"].get("regime"),
+            feature_details=weighted["details"],decision=decision["reason"],
+            price_condition_checks=market["context"].get("checks",{}),
+            recovery_status=recovery["status"],execution_eligible=False)
+        if snapshot["positions"]:
+            if market["context"].get("status")!="observed":return report
+            return self.manage(snapshot,atr=market["context"]["atr"],
+                               aligned=market["context"].get("hour_trend")== (1 if snapshot["positions"][0]["size"]>0 else -1))
+        if not all(v is True for v in conditions.values()):return report
+        side=decision["side"];mark=number(snapshot["mark"])
+        bracket=initial_stop(float(mark),side,float(market["context"]["atr"]))
+        if not bracket.get("research_eligible"):
+            return self.qa("entry_conditions",status="blocked",reason="volatility_bracket_incompatible")
+        from decimal import ROUND_FLOOR,ROUND_CEILING
+        tick=Decimal("0.1")
+        stop=(number(bracket["stop"])/tick).to_integral_value(rounding=ROUND_FLOOR if side>0 else ROUND_CEILING)*tick
+        target=(number(bracket["target"])/tick).to_integral_value(rounding=ROUND_CEILING if side>0 else ROUND_FLOOR)*tick
+        return self.execute(snapshot,event=f"entry:{int(market['context']['asof'])//300}",action="entry",
+                            side="buy" if side>0 else "sell",size=snapshot["sizing"]["quantity"],
+                            stop=str(stop),target=str(target))

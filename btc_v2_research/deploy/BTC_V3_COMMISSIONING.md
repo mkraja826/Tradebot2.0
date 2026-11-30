@@ -1,58 +1,92 @@
-# BTC V3 commissioning service
+# BTC V3 consolidated execution and commissioning
 
-`recover-btc-v3-demo.service` runs a read-only authenticated Demo snapshot and
-public-market decision scanner. It deliberately has no order transmission path
-and no command-line or configuration flag that enables exchange writes.
+The commissioning service remains **read-only**. `Engine` implements authenticated
+Demo submission, atomic entry SL/TP brackets, reduce-only exits, protection
+placement and in-place SL/TP amendments. Default authorization denies all actions;
+the default HTTP executor disables transmission. No service CLI flag or environment
+variable enables writes. Do not inject an enabled executor or authorization
+provider until a separate transaction-approved execution activation is complete.
+Simulated acceptance is not live venue order acceptance.
 
-It reuses `DemoTransport`, live candle validation, the weighted feature evaluator,
-regime selection, product verification, the existing protection inspector and
-the exclusive worker lock. Account and market failures are reported separately;
-raw wallet responses, account identifiers and credentials are never logged.
-Unavailable flow/depth/OI/macro inputs remain unavailable and are not replaced
-with invented observations. Coverage thresholds continue to apply.
+## Recovery and ownership
 
-The unit uses a dedicated user, runtime, state directory and systemd credential
-containing only the existing BTC API key/secret fields. Never point it at the
-mixed BTC/Gold environment file. Credential provisioning must be done locally
-on the VM without printing values. Preserve the original root-only credential
-source and all Gold/Admin/dashboard dependencies.
+`RecoveryJournal` extends the original account-bound durable journal and commits
+`uncertain` before transmission. Timeouts, mismatched acknowledgements and receipt
+failures are never automatically re-sent. Recovery queries the exact order/client
+ID, including closed and partially filled orders. Absence is not rejection.
+Reserved, definitely unsent intents require review after restart rather than replay.
 
-The scanner can run continuously while execution commissioning is blocked. Its
-health file distinguishes successful market evaluation from successful account
-reads; a running PID does not imply execution readiness. Automatic restart only
-restarts the read-only scanner. It never adopts or changes existing protection.
+Legacy adoption performs no exchange writes. An operator reviews the fingerprint
+of two authenticated snapshots at least ten seconds apart. Both must contain the
+same BTC position and unique full-size, reduce-only, mark-triggered stop. Any TP
+must match side, size and trigger constraints. Ownership and position state commit
+atomically. The VM commissioning service never automatically adopts positions.
 
-## Execution release gates still required
+New parents carry SL and TP atomically. A signed parent re-read and unique exact
+child trigger/side/remaining-size matches establish bracket ownership; ambiguity
+blocks management. Partial entries are never retried. Open parents block later
+writes while recovery continues. Reversals or unaccounted size increases block.
+Flat recovery requires two consistent snapshots; orphan orders remain a blocker
+instead of being silently cancelled. Stops are amended in place and never widened.
 
-The existing offline request builders and simulated execution tests do not
-constitute a commissioned autonomous execution engine. Do not change
-`DemoHTTPExecutor(enabled=False)` or enable a writer as part of installing this
-scanner. A separate reviewed execution release must complete and test:
+## Sizing and identity
 
-- independent Demo UI or exchange export evidence binding BTC, parent and Gold
-  identities; compare the BTC wallet identity with that evidence using only the
-  existing BTC key, never main-account API credentials;
-- settlement currency, available equity and any required FX normalization for
-  the fixed 20x / 20% sizing contract;
-- durable reconciliation and explicitly authorized adoption of legacy positions
-  and protective orders without cancelling their exchange-side protection;
-- venue acceptance of atomic initial protection and adaptive stop/TP changes,
-  crash boundaries, ambiguous acknowledgements and duplicate prevention;
-- fresh validated market feature coverage and integrated live execution tests.
+Only BTCUSD product 84 is supported: vanilla, non-quanto, 0.001 BTC per contract,
+USD quoted/settled, 0.1 tick and whole lots. Actual metadata is rechecked on capture.
+Wallet IDs must match independently configured BTC identity, distinct from parent
+and Gold. Demo UI evidence expires after 24 hours and is not signed broker margin
+mode proof. No parent/main API client or Gold credentials are used.
 
-Account evidence alone does not satisfy the remaining execution gates. An empty
-subaccounts response from a subaccount key does not prove parent membership.
-The documented parent-only API must not be queried using main-account
-credentials for this installation.
+`capital()` verifies signed wallet net equity, unique available USD balance, exact
+20x leverage, broker margin scaling, position limits and round-trip fee reserve.
+New entries use at most 20% equity as margin. No FX conversion is guessed. Account
+wide margined positions must agree with the product-specific real-time read.
+Settlement, stale quote, incomplete snapshots and invalid sizing block execution.
 
-## Tests
+## Live intelligence and QA
 
-Run on Linux (the service uses `fcntl`/systemd):
+The keyless Bybit public session combines BTCUSDT trades, reconstructed book, OI,
+eight-hour funding and liquidations using existing adapters. This is cross-venue
+context, not Delta fill evidence. Reconnect resets windows. Future/stale samples
+and insufficient book depth are rejected. OI needs a real five-minute comparison.
+Missing liquidation events are not fabricated as zero activity. Bybit liquidation
+`S` is position side: a liquidated long implies forced selling. Local observations
+never prove exchange-wide message completeness. Missing macro/context inputs stay
+missing, and coverage/score thresholds remain unchanged.
+
+The journal records each entry-condition gate, feature weights, regime, failed
+checks, recovery state, partial-fill acknowledgements and sanitized failure types.
+Credentials, account IDs, wallet amounts, raw responses and headers are not
+exported. Health and bounded QA are atomically written with file fsync.
+
+Before installing the updated BTC-only unit, provision
+`/var/lib/recover-btc-v3-monitor` as `recoverbtcv3:tb2-admin`, mode 2750. Keep the
+trading journal private. The sanitized monitor export is 0640. Install the locked
+stream dependency into the dedicated BTC V3 runtime only.
+
+## Read-only Admin registration
+
+`admin_monitor.register(server)` registers only `btc_v3_health`, `btc_v3_logs` and
+`btc_v3_qa_report`. Service/path arguments are fixed. Logs are bounded aggregate
+counts; QA reads only the sanitized export. There is no mutation capability and
+BTC is not added to Admin's restart allowlist.
+
+`deploy/prepare_admin_monitor.py` prepares the two reviewable source additions for
+exact Admin base a4e6a5b641a088b97889c4832dac6438781d399d. Include them in a separate
+signed Admin release using its normal builder and existing passkey-approved release
+controller, only after separate authorization. Never patch the active signed
+payload or restart Admin to expose tools. Existing MCP sessions may cache tools.
+
+## Acceptance and activation
+
+Run on Linux without broker credentials:
 
 ```
+python3 -m pip install --require-hashes --no-binary=websockets -r btc_v2_research/requirements-stream.txt
 python3 -m unittest discover -s btc_v2_research -p 'test_*.py' -v
 ```
 
-No broker credentials are used by the regression suite. Retain the exact tested
-commit, test summary and VM installation/cleanup receipts. Never describe this
-read-only service as an autonomous trading deployment.
+Before future transmission: approve the exact release; verify live identity,
+settlement and sizing; complete stable adoption and ownership; inspect feed and QA
+gates; bind the approved authorization provider. An active read-only PID, GET
+success, simulated fill or healthy export cannot authorize order transmission.

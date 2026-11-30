@@ -14,9 +14,11 @@ class OrderJournal:
         with self.db:
             self.db.execute("CREATE TABLE IF NOT EXISTS binding (id INTEGER PRIMARY KEY CHECK(id=1), account TEXT NOT NULL)")
             self.db.execute("INSERT OR IGNORE INTO binding VALUES (1,?)",(account_id,))
-            if self.db.execute("SELECT account FROM binding WHERE id=1").fetchone()[0]!=account_id:
-                raise ValueError("journal account mismatch")
+            mismatch=self.db.execute("SELECT account FROM binding WHERE id=1").fetchone()[0]!=account_id
             self.db.execute("CREATE TABLE IF NOT EXISTS intents (id TEXT PRIMARY KEY, event TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL)")
+        if mismatch:
+            self.db.close()
+            raise ValueError("journal account mismatch")
     def reserve(self,event,payload):
         if not isinstance(event,str) or not event or payload.get("symbol")!="BTCUSD":
             raise ValueError("invalid BTC intent")

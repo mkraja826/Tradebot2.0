@@ -20,7 +20,6 @@ from btc_v2_research.demo_live_candles import collect
 from btc_v2_research.demo_market_context import market_context
 from btc_v2_research.regime_selector import select
 from btc_v2_research.demo_takeover import inspect_protection
-from btc_v2_research.demo_worker_lock import exclusive_worker
 from btc_v2_research.demo_account_binding import Binding
 
 
@@ -92,7 +91,7 @@ def check_evidence(evidence, wallet, *, now=None):
                 identity_evidence_source="independent_demo_ui_and_current_btc_wallet")
 
 
-def cycle(transport, *, candle_collector=collect, evidence=None):
+def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=None, engine=None):
     report = dict(mode="read_only_commissioning", execution_eligible=False,
                   symbol="BTCUSD", required_leverage=20, allocation_per_entry="0.20",
                   account_identity_verified=False, parent_membership_verified=False,
@@ -100,7 +99,7 @@ def cycle(transport, *, candle_collector=collect, evidence=None):
     # Evaluate market data independently from account commissioning failure.
     try:
         candles = candle_collector()
-        context = market_context(**candles)
+        context = market_context(**candles) if intelligence is None else intelligence.evaluate(candles)
         decision = select(context["context"], context["weighted"])
         weighted = context["weighted"]
         report.update(market_status=context["context"]["status"],
@@ -141,6 +140,21 @@ def cycle(transport, *, candle_collector=collect, evidence=None):
         report["blockers"].append("independent_account_identity_and_parent_evidence_required")
     if not report["gold_main_isolation_verified"]:
         report["blockers"].append("gold_main_account_isolation_unverified")
+    if intelligence is not None:
+        report["intelligence_error_type"]=intelligence.error_type
+        report["exchange_completeness_verified"]=False
+    if engine is not None:
+        try:
+            snapshot=engine.snapshot()
+            report.update(entry_sizing_verified=snapshot["sizing"]["entry_sizing_verified"],
+                          settlement_verified=snapshot["sizing"]["settlement"]=="USD",
+                          available_margin_verified=snapshot["sizing"]["quantity"]>0)
+            outcome=engine.cycle(snapshot,context) if report.get("market_status")=="observed" else engine.reconcile(snapshot)
+            report["engine_status"]=outcome.get("status",outcome.get("event"))
+        except Exception as exc:
+            report["engine_error_type"]=type(exc).__name__
+            report["engine_status"]="blocked"
+            engine.qa("cycle_failure",error_type=type(exc).__name__,execution_effect="none_confirmed")
     return report
 
 
@@ -160,6 +174,7 @@ def publish(directory, report, *, clock=time.time):
 
 def run(transport, directory, *, interval=60, stop=None, max_cycles=None,
         runner=cycle, writer=publish):
+    from btc_v2_research.demo_worker_lock import exclusive_worker
     if type(interval) is not int or not 15 <= interval <= 300:
         raise ValueError("invalid observation interval")
     stop = stop or threading.Event()
@@ -179,6 +194,8 @@ def main():
     parser.add_argument("--credentials", type=Path, required=True)
     parser.add_argument("--interval", type=int, default=60)
     parser.add_argument("--account-evidence", type=Path)
+    parser.add_argument("--live-intelligence", action="store_true")
+    parser.add_argument("--monitor-directory", type=Path)
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     stop = threading.Event()
@@ -186,9 +203,34 @@ def main():
         signal.signal(sig, lambda *_: stop.set())
     key, secret = credentials(args.credentials)
     evidence = json.loads(args.account_evidence.read_text()) if args.account_evidence else None
-    run(DemoTransport(key, secret), args.directory, interval=args.interval,
-        stop=stop, max_cycles=1 if args.once else None,
-        runner=lambda transport: cycle(transport, evidence=evidence))
+    from btc_v2_research.demo_engine import Engine
+    from btc_v2_research.demo_recovery_journal import RecoveryJournal
+    from btc_v2_research.demo_intelligence import Intelligence,stream
+    from btc_v2_research.admin_monitor import sanitized,SERVICE
+    import asyncio
+    intelligence=Intelligence() if args.live_intelligence else None
+    if intelligence is not None:
+        threading.Thread(target=lambda:asyncio.run(stream(intelligence,stop)),daemon=True).start()
+    transport=DemoTransport(key,secret)
+    journal=RecoveryJournal(args.directory,evidence["btc_id"]) if evidence else None
+    engine=Engine(journal=journal,transport=transport,evidence=evidence,key=key,secret=secret) if journal else None
+    # Default Engine authorization and HTTP transmission are both disabled.
+    def writer(directory,report):
+        publish(directory,report)
+        if args.monitor_directory:
+            events=journal.qa_recent() if journal else []
+            doc=dict(service=SERVICE,updated_at=int(time.time()),health=sanitized(report),events=sanitized(events))
+            path=args.monitor_directory/"report.json";temporary=path.with_suffix(".tmp")
+            with temporary.open("w") as stream:
+                json.dump(doc,stream,allow_nan=False);stream.flush();os.fsync(stream.fileno())
+            os.chmod(temporary,0o640);os.replace(temporary,path)
+    try:
+        run(transport,args.directory,interval=args.interval,stop=stop,
+            max_cycles=1 if args.once else None,
+            runner=lambda transport:cycle(transport,evidence=evidence,intelligence=intelligence,engine=engine),writer=writer)
+    finally:
+        stop.set()
+        if journal:journal.close()
 
 
 if __name__ == "__main__":

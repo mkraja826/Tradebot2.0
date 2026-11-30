@@ -1,5 +1,5 @@
 """Read-only authenticated transport for isolated demo commissioning."""
-import hashlib,hmac,json,time
+import hashlib,hmac,json,time,re
 from urllib.parse import urlencode
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from btc_v2_research.demo_execution_contract import DEMO_HOST
@@ -19,12 +19,13 @@ class DemoTransport:
         self._clock=clock
         self._opener=opener or build_opener(NoRedirect())
     def get(self,path,params=None,*,envelope=False):
-        if path not in self.PATHS:
+        if path not in self.PATHS and not re.fullmatch(
+                r"/v2/orders/(?:[1-9][0-9]{0,19}|client_order_id/rv3[0-9a-f]{24})", path):
             raise ValueError("unapproved read path")
         query=("?"+urlencode(params)) if params else ""
         stamp=str(int(self._clock()))
         signature=hmac.new(self._secret,("GET"+stamp+path+query).encode(),hashlib.sha256).hexdigest()
-        request=Request(DEMO_HOST+path+query,headers={"api-key":self._key,"timestamp":stamp,"signature":signature,"Accept":"application/json","User-Agent":"recover-btc-demo"},method="GET")
+        request=Request(DEMO_HOST+path+query,headers={"api-key":self._key,"timestamp":stamp,"signature":signature,"Accept":"application/json","User-Agent":"recover-btc-demo","Cache-Control":"no-cache, no-store"},method="GET")
         with self._opener.open(request,timeout=10) as response:
             raw=response.read(2*1024*1024+1)
         if len(raw)>2*1024*1024:

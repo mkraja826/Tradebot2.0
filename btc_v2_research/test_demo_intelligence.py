@@ -1,0 +1,68 @@
+import unittest
+from unittest.mock import patch
+from btc_v2_research.demo_intelligence import Intelligence,LiveObservation,TOPICS
+
+
+class IntelligenceTests(unittest.TestCase):
+    def test_reconnect_clears_all_inputs(self):
+        state=Intelligence();state.connect(100)
+        state.ingest(dict(topic=TOPICS[2],type="snapshot",ts=100000,
+            data=dict(symbol="BTCUSDT",openInterest="100",fundingRate="0.0001",fundingIntervalHour="8")),100)
+        self.assertIsNotNone(state.observations(100)["funding"])
+        state.disconnect()
+        self.assertTrue(all(v is None for v in state.observations(101).values()))
+    def test_missing_data_is_not_zero_or_complete(self):
+        state=Intelligence();state.connect(100)
+        self.assertTrue(all(v is None for v in state.observations(100).values()))
+        self.assertIsNone(LiveObservation(None).at(100,30))
+    def test_funding_interval_and_oi_observed_window(self):
+        state=Intelligence();state.connect(100)
+        for now,oi in ((100,"100"),(400,"101")):
+            state.ingest(dict(topic=TOPICS[2],type="snapshot",ts=now*1000,
+                data=dict(symbol="BTCUSDT",openInterest=oi,fundingRate="0.0001",fundingIntervalHour="8")),now)
+        result=state.observations(400)
+        self.assertAlmostEqual(result["oi"]["change_pct"],1)
+        self.assertFalse(result["oi"]["exchange_completeness_verified"])
+        state.ticker["fundingIntervalHour"]="4"
+        self.assertIsNone(state.observations(400)["funding"])
+    def test_liquidated_position_side_maps_to_forced_execution(self):
+        state=Intelligence();state.connect(100)
+        state.ingest(dict(topic=TOPICS[3],ts=161000,data=[
+            dict(s="BTCUSDT",S="Buy",T=161000,v="2",p="60000"),
+            dict(s="BTCUSDT",S="Sell",T=161000,v="1",p="60000")]),161)
+        row=state.observations(161)["liquidations"]
+        self.assertEqual(row["forced_sell_notional"],120000)
+        self.assertEqual(row["forced_buy_notional"],60000)
+    def test_future_stale_and_wrong_symbol_rejected(self):
+        state=Intelligence();state.connect(100)
+        for stamp in (101000,80000):
+            with self.assertRaises(ValueError):state.ingest(dict(topic=TOPICS[2],ts=stamp),100)
+        with self.assertRaises(ValueError):
+            state.ingest(dict(topic=TOPICS[2],type="snapshot",ts=100000,
+                data=dict(symbol="ETHUSDT",openInterest="100")),100)
+    def test_local_trade_window_deduplicates_and_reports_ratio(self):
+        state=Intelligence();state.connect(100)
+        message=dict(topic=TOPICS[0],ts=161000,data=[dict(s="BTCUSDT",S="Buy",T=161000,p="60000",v="2",i="one")])
+        state.ingest(message,161);state.ingest(message,161)
+        row=state.observations(161)["flow"]
+        self.assertEqual(row["delta_ratio"],1)
+        self.assertEqual(len(state.flow.rows),1)
+        self.assertIsNone(LiveObservation(row).at(200,30))
+
+    def test_evaluation_uses_decision_time_after_candle_collection(self):
+        state=Intelligence();state.connect(100)
+        for now,oi in ((100,"100"),(400,"101")):
+            state.ingest(dict(topic=TOPICS[2],type="snapshot",ts=now*1000,
+                data=dict(symbol="BTCUSDT",openInterest=oi,fundingRate="0.0001",fundingIntervalHour="8")),now)
+        state.ingest(dict(topic=TOPICS[0],ts=400000,data=[
+            dict(s="BTCUSDT",S="Buy",T=400000,p="60000",v="2",i="one")]),400)
+        context=dict(status="observed",asof=400,hour_trend=1,checks=dict(ema9_15m=2,ema21_15m=1))
+        with patch("btc_v2_research.demo_intelligence.signal",return_value=context):
+            report=state.evaluate(dict(five=[],fifteen=[],hour=[],asof=399),clock=lambda:400)
+        self.assertEqual(report["weighted"]["coverage"],65)
+        self.assertFalse(report["weighted"]["exchange_completeness_verified"])
+        self.assertEqual(report["weighted"]["details"]["flow"]["status"],"available")
+        with self.assertRaises(ValueError):state.evaluate(dict(asof=1),clock=lambda:400)
+
+
+if __name__=="__main__":unittest.main()
