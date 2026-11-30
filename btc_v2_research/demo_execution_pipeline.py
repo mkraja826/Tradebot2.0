@@ -23,7 +23,7 @@ def execute_simulated(*,gateway,journal,transport,event,action,wallet_rows,field
         return dict(intent_id=oid,state=state,execution_eligible=False,simulated=True)
     if intent["state"]!="reserved":
         return result(intent["state"])
-    if any(row[0]!=oid for row in journal.pending()):
+    if any(row[0]!=oid and row[3]=="uncertain" for row in journal.pending()):
         return result("blocked_pending")
     if not journal.claim(oid):
         return result("reconciliation_required")
