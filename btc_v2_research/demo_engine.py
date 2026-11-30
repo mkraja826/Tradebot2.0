@@ -66,7 +66,10 @@ def capture(transport, evidence, *, clock=time.time):
     leverage = transport.get("/v2/products/84/orders/leverage")
     broad = transport.get("/v2/positions/margined")
     fast = transport.get("/v2/positions", {"product_id": 84})
-    fast = fast if isinstance(fast, list) else [fast] if isinstance(fast, dict) else None
+    # The documented product-scoped endpoint returns only size/entry_price.
+    # Attach the verified request scope only to that object form; an explicitly
+    # conflicting product ID/symbol must still be rejected, never overwritten.
+    fast = fast if isinstance(fast, list) else [dict(product_id=84,**fast)] if isinstance(fast, dict) and "product_id" not in fast else [fast] if isinstance(fast,dict) else None
     if not isinstance(broad, list) or fast is None:
         raise ValueError("invalid_positions")
     def active(rows):
@@ -76,7 +79,7 @@ def capture(transport, evidence, *, clock=time.time):
                 raise ValueError("position_account_mismatch")
             size=integer(row["size"])
             if size:
-                if row.get("product_id") != 84:
+                if row.get("product_id") != 84 or row.get("product_symbol","BTCUSD")!="BTCUSD":
                     raise ValueError("foreign_position")
                 entry=number(row["entry_price"])
                 if entry <= 0:
