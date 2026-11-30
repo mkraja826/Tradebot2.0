@@ -10,7 +10,7 @@ def ema(values,n):
     return result
 
 def completed(rows,step,asof):
-    return rows[:bisect_right([r["time"]+step for r in rows],asof)]
+    return rows[:bisect_right(rows,asof-step,key=lambda r:r["time"])]
 
 def signal(five,fifteen,hour,asof):
     a,b,c=(completed(rows,step,asof) for rows,step in ((five,300),(fifteen,900),(hour,3600)))
