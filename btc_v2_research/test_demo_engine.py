@@ -188,7 +188,7 @@ class EngineTests(unittest.TestCase):
 
     def test_documented_product_scoped_position_without_id_is_compared(self):
         self.venue.positions=[dict(product_id=84,product_symbol="BTCUSD",size=-33,entry_price="60000")]
-        self.venue.fast_override=dict(size=-33,entry_price="60000")
+        self.venue.fast_override=dict(size=-33,entry_price="60000.00000000")
         self.assertEqual(self.snapshot()["positions"][0]["size"],-33)
         self.venue.fast_override=dict(size=-33,entry_price="60000",product_id=85)
         with self.assertRaises(ValueError):self.snapshot()

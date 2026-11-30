@@ -69,7 +69,8 @@ def capture(transport, evidence, *, clock=time.time):
     # The documented product-scoped endpoint returns only size/entry_price.
     # Attach the verified request scope only to that object form; an explicitly
     # conflicting product ID/symbol must still be rejected, never overwritten.
-    fast = fast if isinstance(fast, list) else [dict(product_id=84,**fast)] if isinstance(fast, dict) and "product_id" not in fast else [fast] if isinstance(fast,dict) else None
+    if isinstance(fast,dict):fast=[{"product_id":84,**fast}]
+    elif not isinstance(fast,list):fast=None
     if not isinstance(broad, list) or fast is None:
         raise ValueError("invalid_positions")
     def active(rows):
@@ -84,7 +85,7 @@ def capture(transport, evidence, *, clock=time.time):
                 entry=number(row["entry_price"])
                 if entry <= 0:
                     raise ValueError("invalid_entry_price")
-                found.append(dict(product_id=84, symbol="BTCUSD", size=size, entry=str(entry)))
+                found.append(dict(product_id=84, symbol="BTCUSD", size=size, entry=format(entry.normalize(),"f")))
         if len(found)>1:
             raise ValueError("ambiguous_position")
         return found
