@@ -13,8 +13,19 @@ import sqlite3
 import subprocess
 import sys
 import secrets
+import time
+import urllib.request
+import urllib.error
 
 from btc_v2_research.demo_activation import secure_document, secure_parents, b64, digest, RP_ID, ORIGIN
+
+
+def configure_directory(directory, group='recoverbtcv3'):
+    # Both BTC UIDs need traversal to their separately group-readable public
+    # configurations. No group write; private env/ledger files remain root0600.
+    secure_parents(directory/'operator-passkeys.json')
+    os.chown(directory,0,grp.getgrnam(group).gr_gid)
+    os.chmod(directory,0o750)
 
 
 def write(path, document, group, mode=0o640):
@@ -71,6 +82,7 @@ def main():
     try:pwd.getpwnam('recoverbtcapproval')
     except KeyError:subprocess.run(['useradd','--system','--user-group','--home-dir','/nonexistent',
                                   '--no-create-home','--shell','/usr/sbin/nologin','recoverbtcapproval'],check=True,capture_output=True)
+    configure_directory(directory)
     write(public_path,dict(credentials=records,provenance=dict(source='existing_admin_registry_read_only',
         public_record_sha256=source_digest,operator_policy_match=True,rp_id=RP_ID,origin=ORIGIN)),'recoverbtcv3')
     identity=secure_document(directory/'account-evidence.json')
@@ -88,6 +100,17 @@ def main():
     subprocess.run(['systemctl','daemon-reload'],check=True,capture_output=True)
     subprocess.run(['systemctl','enable','recover-btc-v3-approval.service'],check=True,capture_output=True)
     subprocess.run(['systemctl','restart','recover-btc-v3-approval.service'],check=True,capture_output=True)
+    reachable=False
+    for _ in range(20):
+        try:
+            urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:18769/btc/approve',
+                headers={'Host':RP_ID}),timeout=2).close()
+            raise RuntimeError('unauthenticated_approval_access_not_denied')
+        except urllib.error.HTTPError as ex:
+            if ex.code!=403:raise RuntimeError('unexpected_approval_probe_status') from None
+            reachable=True;break
+        except urllib.error.URLError:time.sleep(0.25)
+    if not reachable:raise RuntimeError('approval_service_not_listening')
     print(json.dumps(dict(public_credentials_provisioned=len(records),source_registry_unchanged=True,
         public_verifier_mode='0640',approval_service='recover-btc-v3-approval.service',
         bind='127.0.0.1:18769',admin_modified=False,tunnel_modified=False,transmission_enabled=False)))

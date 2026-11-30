@@ -74,6 +74,11 @@ SQLite, matching the configured operator, RP, origin and Access subject. It does
 not copy API keys or mutate the Admin registry. Existing disabled BTC credentials
 remain disabled. Only the isolated BTC approval service is installed/restarted.
 No Admin gateway or tunnel is modified by this installer.
+The BTC configuration directory is root:recoverbtcv3 mode0750 so the two BTC UIDs
+can traverse to their separately group-readable public files. It is never group
+writable. API credentials and the issuance ledger remain root0600; the approval
+unit additionally makes those paths and the trading journal inaccessible. A real
+separate-UID Linux CI test verifies public reads and denial of private reads.
 
 Publication through the existing Admin tunnel is separately reviewed in
 `deploy/BTC_APPROVAL_ROUTE_REVIEW.md` and must be separately authorized. Until its
