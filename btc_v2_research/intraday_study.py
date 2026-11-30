@@ -26,6 +26,7 @@ def study(paths,start,end,with_flow=False,compare_exits=False,with_weighted=Fals
     results={}
     feature_evaluator=None
     coverage=None
+    exit_flow=None
     candidates=CANDIDATES+EXPERIMENTS
     if with_flow or with_weighted:
         from datetime import datetime,timezone
@@ -34,6 +35,9 @@ def study(paths,start,end,with_flow=False,compare_exits=False,with_weighted=Fals
             raise ValueError('flow study requires UTC day boundaries')
         indexes,coverage=assemble(*(datetime.fromtimestamp(t,timezone.utc).date().isoformat() for t in (start,end)))
         feature_evaluator=evaluator(indexes)
+        def exit_flow(asof):
+            row=indexes[0].at(asof,30)
+            return row['delta_ratio'] if row is not None else None
         candidates=('breakout_retest','flow_breakout') if with_flow else ('breakout_retest',)
         if with_weighted:
             from btc_v2_research.weighted_features import evaluate as weighted_evaluate
@@ -46,7 +50,7 @@ def study(paths,start,end,with_flow=False,compare_exits=False,with_weighted=Fals
         metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end,feature_evaluator=callback)
         results[candidate]={"metrics":metrics,"trades":trades}
         if compare_exits:
-            metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end,feature_evaluator=callback,adaptive_exits=True)
+            metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end,feature_evaluator=callback,adaptive_exits=True,exit_flow=exit_flow)
             results[candidate+"_adaptive"]={"metrics":metrics,"trades":trades}
     return {"mode":"research_only","start":start,"end_exclusive":end,"input_sha256":hashes,"feature_coverage":coverage,"feature_availability":"modeled_unverified" if with_flow or with_weighted else None,"results":results}
 
