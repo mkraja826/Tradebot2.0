@@ -18,3 +18,27 @@ def prepare_order(*,key,secret,timestamp,product_id,verified_product_id,side,siz
     stamp=str(timestamp)
     signature=hmac.new(secret.encode(),("POST"+stamp+path+body).encode(),hashlib.sha256).hexdigest()
     return Request(DEMO_HOST+path,data=body.encode(),method="POST",headers={"api-key":key,"timestamp":stamp,"signature":signature,"Content-Type":"application/json","Accept":"application/json"})
+
+
+def prepare_protection(*,key,secret,timestamp,product_id,verified_product_id,position_size,kind,trigger,mark,tick,client_order_id):
+    """Prepare a candidate protective request offline; venue schema not commissioned."""
+    from decimal import Decimal
+    if type(position_size) is not int or position_size==0 or kind not in ("stop","take_profit"):
+        raise ValueError("invalid protection intent")
+    trigger,mark,tick=map(lambda x:Decimal(str(x)),(trigger,mark,tick))
+    if not all(x.is_finite() and x>0 for x in (trigger,mark,tick)) or trigger%tick:
+        raise ValueError("invalid trigger or tick")
+    direction=1 if position_size>0 else -1
+    if direction*(trigger-mark)*(-1 if kind=="stop" else 1)<=0:
+        raise ValueError("trigger on wrong side of mark")
+    base=prepare_order(key=key,secret=secret,timestamp=timestamp,product_id=product_id,
+        verified_product_id=verified_product_id,side="sell" if direction==1 else "buy",
+        size=abs(position_size),client_order_id=client_order_id,reduce_only=True)
+    payload=json.loads(base.data)
+    payload.update(stop_order_type="stop_loss_order" if kind=="stop" else "take_profit_order",
+                   stop_price=format(trigger,"f"),stop_trigger_method="mark_price")
+    body=json.dumps(payload,separators=(",",":"),allow_nan=False)
+    stamp=str(timestamp)
+    signature=hmac.new(secret.encode(),("POST"+stamp+"/v2/orders"+body).encode(),hashlib.sha256).hexdigest()
+    return Request(DEMO_HOST+"/v2/orders",data=body.encode(),method="POST",
+        headers={"api-key":key,"timestamp":stamp,"signature":signature,"Content-Type":"application/json","Accept":"application/json"})
