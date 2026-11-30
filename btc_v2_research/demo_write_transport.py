@@ -67,3 +67,22 @@ def prepare_amend(*,key,secret,timestamp,product_id,verified_product_id,order,ow
     signature=hmac.new(secret.encode(),("PUT"+stamp+"/v2/orders"+body).encode(),hashlib.sha256).hexdigest()
     return Request(DEMO_HOST+"/v2/orders",data=body.encode(),method="PUT",
         headers={"api-key":key,"timestamp":stamp,"signature":signature,"Content-Type":"application/json","Accept":"application/json"})
+
+
+def prepare_cancel(*,key,secret,timestamp,product_id,verified_product_id,order,owned_ids,position_size):
+    """Offline cancellation candidate, restricted to a reconciled flat account."""
+    if type(position_size) is not int or position_size!=0:
+        raise ValueError("cancellation requires flat position")
+    if type(product_id) is not int or product_id<=0 or product_id!=verified_product_id:
+        raise ValueError("unverified product")
+    if order.get("product_id")!=product_id or not order.get("client_order_id") or order["client_order_id"] not in owned_ids:
+        raise ValueError("unowned order")
+    if type(order.get("id")) is not int or order["id"]<=0:
+        raise ValueError("invalid order id")
+    if not key or not secret or type(timestamp) is not int or timestamp<=0:
+        raise ValueError("invalid authentication inputs")
+    body=json.dumps(dict(id=order["id"],product_id=product_id),separators=(",",":"))
+    stamp=str(timestamp)
+    signature=hmac.new(secret.encode(),("DELETE"+stamp+"/v2/orders"+body).encode(),hashlib.sha256).hexdigest()
+    return Request(DEMO_HOST+"/v2/orders",data=body.encode(),method="DELETE",
+        headers={"api-key":key,"timestamp":stamp,"signature":signature,"Content-Type":"application/json","Accept":"application/json"})
