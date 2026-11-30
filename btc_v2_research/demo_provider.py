@@ -11,10 +11,10 @@ class DemoProvider:
     def __call__(self):
         identity=self.mapper.identity(self.transport.get("/v2/profile"))
         verify_identity(identity,self.expected_id,self.expected_parent,DEMO_HOST)
-        product=self.mapper.product(self.transport.get("/v2/products"),"BTCUSD")
+        product=self.mapper.product(self.transport.pages("/v2/products"),"BTCUSD")
         equity=self.mapper.equity(self.transport.get("/v2/wallet/balances"),product)
         positions=self.mapper.positions(self.transport.get("/v2/positions"))
-        orders=self.mapper.orders(self.transport.get("/v2/orders"))
+        orders=self.mapper.orders(self.transport.pages("/v2/orders",{"state":"open,pending"}))
         data=self.market()
         context=market_context(**data["observations"])
         snapshot=dict(identity=identity,expected_id=self.expected_id,expected_parent=self.expected_parent,
