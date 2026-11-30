@@ -1,10 +1,11 @@
 """Historical feature mapping; availability is modeled, not live verified."""
 from btc_v2_research.weighted_entry import score
+from btc_v2_research.context_scoring import macro_score,liquidation_score
 
 def clip(x):
     return max(-1.,min(1.,x))
 
-def evaluate(context,asof,flow,oi,funding,book):
+def evaluate(context,asof,flow,oi,funding,book,*,macro=None,liquidations=None):
     features={}
     if context.get("status")=="observed" and context.get("asof")==asof:
         trend=context["hour_trend"]
@@ -25,5 +26,7 @@ def evaluate(context,asof,flow,oi,funding,book):
         features["open_interest"]=features["flow"]*clip(max(0,o["change_pct"])/.5)
     if p is not None:
         features["positioning"]=clip(-p["funding_rate"]/.001)
+    features['macro']=macro_score(macro,asof)
+    features['liquidations']=liquidation_score(liquidations,asof)
     result=score(features)
     return dict(result,asof=asof,features=features,availability="modeled_unverified",execution_eligible=False)
