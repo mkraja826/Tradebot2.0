@@ -41,13 +41,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Restore fixed candle dataset
+        id: candles
+        uses: actions/cache@v4
+        with:
+          path: /tmp/intraday-candles
+          key: btc-v3-delta-candles-20260825-20261001-v1-${{ hashFiles('btc_v2_research/intraday_history.py') }}
       - name: Download fixed independent public history
+        if: steps.candles.outputs.cache-hit != 'true'
         run: |
-          mkdir -p /tmp/intraday
+          mkdir -p /tmp/intraday-candles
           start=$(date -u -d '2026-08-25' +%s)
           end=$(date -u -d '2026-10-01' +%s)
           for resolution in 5m 15m 1h; do
-            python -m btc_v2_research.intraday_history "$start" "$end" "$resolution" "/tmp/intraday/$resolution.json"
+            python -m btc_v2_research.intraday_history "$start" "$end" "$resolution" "/tmp/intraday-candles/$resolution.json"
+          done
+      - name: Prepare independent replay workspace
+        run: |
+          mkdir -p /tmp/intraday
+          for resolution in 5m 15m 1h; do
+            test -s "/tmp/intraday-candles/$resolution.json"
+            cp "/tmp/intraday-candles/$resolution.json" "/tmp/intraday/$resolution.json"
           done
       - name: Compare frozen candidates
         run: |
