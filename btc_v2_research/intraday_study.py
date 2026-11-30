@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 from btc_v2_research.intraday_history import validate,RESOLUTIONS
-from btc_v2_research.intraday_replay import simulate,CANDIDATES
+from btc_v2_research.intraday_replay import simulate,CANDIDATES,EXPERIMENTS
 
 def study(paths,start,end):
     inputs={}
@@ -24,7 +24,7 @@ def study(paths,start,end):
             raise ValueError("insufficient warmup or coverage")
     a,b,c=(inputs[k]["trade"] for k in ("5m","15m","1h"))
     results={}
-    for candidate in CANDIDATES:
+    for candidate in CANDIDATES+EXPERIMENTS:
         metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end)
         results[candidate]={"metrics":metrics,"trades":trades}
     return {"mode":"research_only","start":start,"end_exclusive":end,"input_sha256":hashes,"results":results}
