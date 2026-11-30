@@ -9,6 +9,7 @@ class TradeFlow:
         self.rows=deque(maxlen=capacity)
         self.ids=set()
         self.evicted=0
+        self.session_delta=0.0
     def ingest(self,message,now):
         if message.get("topic")!=TOPIC:
             return
@@ -24,6 +25,7 @@ class TradeFlow:
                 self.evicted+=1
             self.rows.append((ident,ts/1000,price,size,row["S"]))
             self.ids.add(ident)
+            self.session_delta+=size if row['S']=='Buy' else -size
     def summary(self,now):
         output={}
         for seconds in (60,300,900):
@@ -33,4 +35,7 @@ class TradeFlow:
             output[str(seconds)]={"buy_btc":buy,"sell_btc":sell,"volume_delta_btc":buy-sell,
                 "trade_count":len(rows),"large_trade_count":sum(r[2]*r[3]>=100000 for r in rows),
                 "price_change_pct":(rows[-1][2]/rows[0][2]-1)*100 if len(rows)>1 else None}
-        return {"windows":output,"capacity_evictions":self.evicted,"coverage":"observed_only"}
+        for window in output.values():
+            price,delta=window["price_change_pct"],window["volume_delta_btc"]
+            window["direction_disagreement"]=None if price is None or price==0 or delta==0 else (price>0)!=(delta>0)
+        return {"session_cvd_btc":self.session_delta,"windows":output,"capacity_evictions":self.evicted,"coverage":"observed_only"}
