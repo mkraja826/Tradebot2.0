@@ -25,14 +25,14 @@ jobs:
       - name: Download fixed independent public history
         run: |
           mkdir -p /tmp/intraday
-          start=$(date -u -d '2026-10-25' +%s)
-          end=$(date -u -d '2026-11-29' +%s)
+          start=$(date -u -d '2026-08-25' +%s)
+          end=$(date -u -d '2026-10-01' +%s)
           for resolution in 5m 15m 1h; do
             python -m btc_v2_research.intraday_history "$start" "$end" "$resolution" "/tmp/intraday/$resolution.json"
           done
       - name: Compare frozen candidates
         run: |
-          python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-11-01' +%s)" "$(date -u -d '2026-11-29' +%s)" > /tmp/intraday/report.json
+          python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" > /tmp/intraday/report.json
       - name: Generate cost and regime diagnostics
         run: |
           python -m btc_v2_research.intraday_diagnosis /tmp/intraday/report.json > /tmp/intraday/diagnosis.json
