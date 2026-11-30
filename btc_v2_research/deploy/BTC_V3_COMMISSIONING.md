@@ -21,6 +21,9 @@ of two authenticated snapshots at least ten seconds apart. Both must contain the
 same BTC position and unique full-size, reduce-only, mark-triggered stop. Any TP
 must match side, size and trigger constraints. Ownership and position state commit
 atomically. The VM commissioning service never automatically adopts positions.
+The fingerprint also binds any independently recovered original risk distance.
+If that historical risk is unavailable, adoption can preserve ownership but
+adaptive management remains blocked; a trailed stop is not invented as original risk.
 
 New parents carry SL and TP atomically. A signed parent re-read and unique exact
 child trigger/side/remaining-size matches establish bracket ownership; ambiguity

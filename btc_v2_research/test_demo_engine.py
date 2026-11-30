@@ -99,8 +99,8 @@ class EngineTests(unittest.TestCase):
         self.venue.positions=[dict(product_id=84,product_symbol="BTCUSD",size=-33,entry_price="60000")]
         self.venue.orders={10:protective()}
         first=self.snapshot();self.now+=10;second=self.snapshot()
-        fp=self.journal.adoption_fingerprint(second["positions"],second["orders"])
-        return self.engine.adopt(first,second,fp)
+        fp=self.journal.adoption_fingerprint(second["positions"],second["orders"],"1000")
+        return self.engine.adopt(first,second,fp,initial_risk="1000")
     def test_default_transmission_is_disabled(self):
         self.engine.authorize=lambda a,s:False
         self.assertEqual(self.entry()["status"],"disabled")
@@ -174,6 +174,11 @@ class EngineTests(unittest.TestCase):
         one=self.snapshot();self.now+=10;two=self.snapshot()
         with self.assertRaises(ValueError):self.engine.adopt(one,two,"wrong")
         self.assertIsNone(self.journal.state("position"))
+
+    def test_original_risk_is_not_invented_from_a_trailed_legacy_stop(self):
+        self.adopt();state=self.journal.state("position");state["initial_risk"]=None;self.journal.save_state("position",state)
+        self.assertEqual(self.engine.manage(self.snapshot(),atr=300,aligned=True)["reason"],"original_position_risk_requires_review")
+        self.assertFalse(self.venue.calls)
     def test_flat_position_lag_cannot_allow_new_entry(self):
         self.entry();self.venue.positions=[]
         self.assertEqual(self.engine.reconcile(self.snapshot())["reason"],"entry_position_not_observed")

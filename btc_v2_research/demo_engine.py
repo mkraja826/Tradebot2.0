@@ -121,7 +121,7 @@ class Engine:
         self.journal.qa(int(self.clock()), report)
         return report
 
-    def adopt(self, first, second, fingerprint):
+    def adopt(self, first, second, fingerprint, *, initial_risk=None):
         """Durably adopt an independently reviewed stable protected snapshot.
 
         Both snapshots come from authenticated capture; their stable position and
@@ -134,8 +134,11 @@ class Engine:
                 raise ValueError("identity_unverified")
         if not 10 <= second["captured_at"]-first["captured_at"] <= 30:
             raise ValueError("stable_recovery_window_required")
-        expected = self.journal.adoption_fingerprint(second["positions"], second["orders"])
-        if fingerprint != expected or self.journal.adoption_fingerprint(first["positions"], first["orders"]) != expected:
+        if initial_risk is not None:
+            if number(initial_risk)<=0:raise ValueError("invalid_original_risk")
+            initial_risk=str(number(initial_risk))
+        expected = self.journal.adoption_fingerprint(second["positions"], second["orders"],initial_risk)
+        if fingerprint != expected or self.journal.adoption_fingerprint(first["positions"], first["orders"],initial_risk) != expected:
             raise ValueError("adoption_snapshot_changed")
         if self.journal.pending():
             raise ValueError("unresolved_intents")
@@ -146,7 +149,7 @@ class Engine:
         if prior and prior.get("adoption_fingerprint") != expected:
             raise ValueError("existing_recovery_state_requires_review")
         self.journal.adopt_snapshot(second["orders"], dict(position=second["positions"],
-            adoption_fingerprint=expected, favorable=second["mark"], initial_risk=None,
+            adoption_fingerprint=expected, favorable=second["mark"], initial_risk=initial_risk,
             maximum_size=abs(second["positions"][0]["size"]) if second["positions"] else 0,
             direction=(1 if second["positions"][0]["size"]>0 else -1) if second["positions"] else 0))
         return self.qa("adoption", status="adopted", order_count=len(second["orders"]),
@@ -427,9 +430,10 @@ class Engine:
         if len(stops)!=1:
             return self.qa("management",status="blocked",reason="stop_repair_requires_review")
         stop=number(stops[0]["stop_price"])
-        risk=number(state["initial_risk"]) if state.get("initial_risk") else abs(entry-stop)
-        if risk<=0:
-            return self.qa("management",status="blocked",reason="initial_risk_unverified")
+        if not state.get("initial_risk"):
+            return self.qa("management",status="blocked",reason="original_position_risk_requires_review")
+        risk=number(state["initial_risk"])
+        if risk<=0:return self.qa("management",status="blocked",reason="initial_risk_unverified")
         target=number(targets[0]["stop_price"]) if targets else entry+(1 if size>0 else -1)*2*risk
         state.update(favorable=str(favorable),initial_risk=str(risk));self.journal.save_state("position",state)
         proposed=adaptive_plan(size=size,entry=entry,mark=mark,stop=stop,target=target,

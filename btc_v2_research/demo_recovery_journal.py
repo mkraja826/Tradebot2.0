@@ -82,5 +82,5 @@ class RecoveryJournal(OrderJournal):
         return [json.loads(x[0]) for x in self.db.execute(
             "SELECT payload FROM qa_events ORDER BY id DESC LIMIT ?", (limit,))]
 
-    def adoption_fingerprint(self, position, orders):
-        return hashlib.sha256(encoded([self.account, position, sorted(orders,key=lambda x:x['id'])]).encode()).hexdigest()
+    def adoption_fingerprint(self, position, orders, initial_risk=None):
+        return hashlib.sha256(encoded([self.account, position, sorted(orders,key=lambda x:x['id']),initial_risk]).encode()).hexdigest()

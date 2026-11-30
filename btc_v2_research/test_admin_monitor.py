@@ -34,11 +34,16 @@ class MonitorTests(unittest.TestCase):
             with self.assertRaises(ValueError):monitor.read_export(path,clock=lambda:281)
     def test_logs_are_aggregate_and_bounded(self):
         with patch.object(monitor.subprocess,"run",return_value=SimpleNamespace(
-            stdout='{"error_type":"TimeoutError","secret":"must not escape"}\n',returncode=0)):
+            stdout='{"error_type":"TimeoutError","secret":"must not escape"}\n',stderr="",returncode=0)):
             result=monitor.btc_v3_logs(30)
         self.assertEqual(result["failure_events"],1)
         self.assertNotIn("secret",json.dumps(result))
         with self.assertRaises(ValueError):monitor.btc_v3_logs(0)
+
+    def test_empty_journal_with_permission_warning_is_not_reported_readable(self):
+        with patch.object(monitor.subprocess,"run",return_value=SimpleNamespace(
+            stdout="",stderr="You are not seeing messages from other users",returncode=0)):
+            self.assertFalse(monitor.btc_v3_logs()["readable"])
 
     def test_admin_patch_preparation_is_reviewable_and_does_not_modify_source(self):
         from btc_v2_research.deploy.prepare_admin_monitor import prepare,ADMIN_BASE
