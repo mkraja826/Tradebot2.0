@@ -17,7 +17,7 @@ from btc_v2_research.liquidation_stream import RollingLiquidations
 from btc_v2_research.weighted_features import evaluate
 from btc_v2_research.intraday_signals import signal
 
-TOPICS=("publicTrade.BTCUSDT","orderbook.50.BTCUSDT","tickers.BTCUSDT","allLiquidation.BTCUSDT")
+TOPICS=("publicTrade.BTCUSDT","orderbook.1000.BTCUSDT","tickers.BTCUSDT","allLiquidation.BTCUSDT")
 
 
 class LiveObservation:
@@ -39,7 +39,7 @@ class Intelligence:
         self.disconnect()
     def disconnect(self):
         with self.lock:
-            self.started=None;self.last=None;self.flow=TradeFlow();self.book=BookState()
+            self.started=None;self.last=None;self.flow=TradeFlow();self.book=BookState(depth=1000)
             self.liquidations=RollingLiquidations();self.ticker={};self.oi=deque(maxlen=400)
             self.book_row=None;self.ticker_stamp=None;self.book_stamp=None
             self.error_type=None

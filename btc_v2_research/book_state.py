@@ -3,7 +3,9 @@ from decimal import Decimal
 from btc_v2_research.orderbook import analyze
 
 class BookState:
-    def __init__(self):
+    def __init__(self,depth=50):
+        if depth not in (50,200,1000):raise ValueError("unsupported book depth")
+        self.topic=f"orderbook.{depth}.BTCUSDT"
         self.reset()
     def reset(self):
         self.bids={}
@@ -12,7 +14,7 @@ class BookState:
         self.sequence=None
     def apply(self,message):
         try:
-            if message.get("topic")!="orderbook.50.BTCUSDT":
+            if message.get("topic")!=self.topic:
                 return None
             row=message["data"]
             if row["s"]!="BTCUSDT":

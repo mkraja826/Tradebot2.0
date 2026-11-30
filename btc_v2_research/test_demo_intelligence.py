@@ -84,5 +84,16 @@ class IntelligenceTests(unittest.TestCase):
         asyncio.run(stream(state,stop,connect=lambda *args,**kwargs:WS()))
         self.assertIsNotNone(state.observations(time.time())["funding"])
 
+    def test_deep_book_proves_requested_band_before_using_imbalance(self):
+        state=Intelligence();state.connect(100)
+        message=dict(topic=TOPICS[1],type="snapshot",ts=100000,cts=100000,
+            data=dict(s="BTCUSDT",u=1,seq=1,b=[["59999","1"],["59900","1"]],
+                      a=[["60001","1"],["60100","1"]]))
+        state.ingest(message,100)
+        self.assertIsNotNone(state.observations(100)["book"])
+        message["data"]["b"]=[["59999","1"]];message["data"]["a"]=[["60001","1"]]
+        state.ingest(message,100)
+        self.assertIsNone(state.observations(100)["book"])
+
 
 if __name__=="__main__":unittest.main()
