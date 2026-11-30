@@ -35,3 +35,26 @@ class DemoTransport:
         if (data.get("meta") or {}).get("after"):
             raise ValueError("incomplete paginated snapshot")
         return data["result"]
+
+    def pages(self,path,params=None,*,max_pages=40):
+        if path not in ("/v2/products","/v2/orders"):
+            raise ValueError("unsupported pagination path")
+        query=dict(params or {})
+        if "after" in query or "before" in query or not 1<=max_pages<=40:
+            raise ValueError("invalid pagination configuration")
+        query["page_size"]=100
+        seen=set()
+        rows=[]
+        for _ in range(max_pages):
+            page=self.get(path,query,envelope=True)
+            if not isinstance(page["result"],list) or not isinstance(page.get("meta"),dict) or "after" not in page["meta"]:
+                raise ValueError("invalid pagination envelope")
+            rows.extend(page["result"])
+            cursor=page["meta"]["after"]
+            if cursor is None:
+                return rows
+            if not isinstance(cursor,str) or not cursor or cursor in seen:
+                raise ValueError("invalid or repeated cursor")
+            seen.add(cursor)
+            query["after"]=cursor
+        raise ValueError("pagination limit exceeded")
