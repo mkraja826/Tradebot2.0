@@ -23,7 +23,7 @@ def candidate_side(context,candidate):
     raise ValueError("unknown candidate")
 
 
-def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,funding_8h=.0001,feature_evaluator=None,adaptive_exits=False):
+def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,funding_8h=.0001,feature_evaluator=None,adaptive_exits=False,exit_flow=None):
     if candidate not in CANDIDATES+EXPERIMENTS+("flow_breakout","weighted_regime") or start>=end or min(fee,slip,funding_8h)<0:
         raise ValueError("invalid scenario")
     if candidate in ("flow_breakout","weighted_regime") and feature_evaluator is None:
@@ -119,7 +119,10 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
                 pos["favorable"]=max(pos["favorable"],h) if s==1 else min(pos["favorable"],l)
                 stop_plan=intelligent_stop(s,e,pos["stop"],pos["favorable"],atr,pos["initial_risk"],cost_fraction=2*(fee+slip))
                 aligned=context.get("regime",{}).get("trend")==("bullish" if s==1 else "bearish")
-                profit=intelligent_profit(s,e,c,pos["initial_risk"],atr,aligned)
+                flow_ratio=exit_flow(t+300) if exit_flow is not None else None
+                flow_key='exit_flow_available' if flow_ratio is not None else 'exit_flow_unavailable'
+                exit_updates[flow_key]=exit_updates.get(flow_key,0)+1
+                profit=intelligent_profit(s,e,c,pos["initial_risk"],atr,aligned,opposing_flow=flow_ratio)
                 pos["stop"]=stop_plan["stop"]
                 if profit["target"] is not None:
                     pos["target"]=profit["target"]
