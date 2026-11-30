@@ -115,7 +115,7 @@ class Engine:
         self.sender = sender if sender is not None else DemoHTTPExecutor(enabled=False)
         # Live authorization must be supplied by the reviewed release integration.
         # No CLI enable switch and no environment-variable arm are provided.
-        self.authorize = authorize if authorize is not None else lambda action, snapshot: False
+        self.authorize = authorize if authorize is not None else lambda action, snapshot, transaction: False
 
     def snapshot(self):
         return capture(self.transport, self.evidence, clock=self.clock)
@@ -331,8 +331,6 @@ class Engine:
         if not all(snapshot["identity"].get(k) is True for k in (
                 "account_identity_verified","parent_membership_verified","gold_main_isolation_verified")):
             raise ValueError("identity_unverified")
-        if self.authorize(action,snapshot) is not True:
-            return self.qa("execution",status="disabled",action=action,execution_effect="none")
         previous=self.journal.db.execute("SELECT payload,state FROM intents WHERE event=?",(event,)).fetchone()
         if previous:
             stored=json.loads(previous[0])
@@ -391,6 +389,12 @@ class Engine:
                     raise ValueError("invalid_protection_trigger")
         payload=dict(symbol="BTCUSD",action=action,target=target,fields=fields,
                      prepared_at=snapshot["captured_at"])
+        reviewed=dict(account=self.journal.account,event=event,action=action,target=target,fields=fields,product_id=84)
+        reviewed=json.loads(json.dumps(reviewed,sort_keys=True,separators=(",",":"),allow_nan=False))
+        transaction=dict(payload=reviewed,fingerprint=hashlib.sha256(
+            json.dumps(reviewed,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest())
+        if self.authorize(action,snapshot,transaction) is not True:
+            return self.qa("execution",status="disabled",action=action,execution_effect="none")
         intent,state=self.journal.reserve(event,payload)
         if state!="reserved":
             return self.qa("execution",status=state,action=action,duplicate=True)
@@ -411,7 +415,7 @@ class Engine:
         self._fresh(snapshot)
         if not 0<=self.clock()-snapshot["quote_at"]<=10:
             raise ValueError("stale_execution_quote")
-        if self.authorize(action,snapshot) is not True or not self.journal.claim(intent):
+        if self.authorize(action,snapshot,transaction) is not True or not self.journal.claim(intent):
             return self.qa("execution",status="blocked_before_send",action=action)
         try:
             reply=self.sender.send(request)

@@ -91,7 +91,7 @@ class EngineTests(unittest.TestCase):
         self.now=NOW;self.venue=Venue();self.venue.clock=lambda:self.now;self.journal=RecoveryJournal(self.directory.name,"11")
         self.addCleanup(lambda:self.journal.close())
         self.engine=Engine(journal=self.journal,transport=self.venue,evidence=EVIDENCE,
-            key="fake-key",secret="fake-secret",clock=lambda:self.now,sender=self.venue,authorize=lambda a,s:True)
+            key="fake-key",secret="fake-secret",clock=lambda:self.now,sender=self.venue,authorize=lambda a,s,t:True)
     def snapshot(self):return self.engine.snapshot()
     def entry(self,event="entry-1"):
         s=self.snapshot()
@@ -103,7 +103,7 @@ class EngineTests(unittest.TestCase):
         fp=self.journal.adoption_fingerprint(second["positions"],second["orders"],"1000")
         return self.engine.adopt(first,second,fp,initial_risk="1000")
     def test_default_transmission_is_disabled(self):
-        self.engine.authorize=lambda a,s:False
+        self.engine.authorize=lambda a,s,t:False
         self.assertEqual(self.entry()["status"],"disabled")
         self.assertFalse(self.venue.calls)
     def test_authenticated_atomic_entry_and_partial_fill(self):
@@ -230,7 +230,7 @@ class EngineTests(unittest.TestCase):
 
     def test_permission_withdrawn_before_claim_never_sends(self):
         calls=[]
-        def permit(action,snapshot):
+        def permit(action,snapshot,transaction):
             calls.append(action);return len(calls)==1
         self.engine.authorize=permit
         self.assertEqual(self.entry()["status"],"blocked_before_send")
@@ -286,7 +286,7 @@ class EngineTests(unittest.TestCase):
         self.assertNotIn("fake-secret",json.dumps(row))
 
     def test_entry_qa_records_every_gate_without_enabling_transmission(self):
-        self.engine.authorize=lambda a,s:False
+        self.engine.authorize=lambda a,s,t:False
         context=dict(status="observed",asof=NOW,atr=300,hour_trend=1,
             regime=dict(trend="bullish",volatility="normal"),candidates=dict(continuation=1),checks={})
         weighted=dict(side=1,coverage=90,bullish=80,bearish=5,details={})
@@ -294,6 +294,16 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(result["status"],"disabled")
         conditions=next(x for x in self.journal.qa_recent() if x["event"]=="entry_conditions")
         self.assertTrue(all(conditions["conditions"].values()))
+        self.assertFalse(self.venue.calls)
+
+    def test_authorization_fingerprint_binds_exact_order_fields(self):
+        seen=[]
+        self.engine.authorize=lambda a,s,t:seen.append(t) or False
+        s=self.snapshot();size=s["sizing"]["quantity"]
+        for stop in ("59000","58900"):
+            self.engine.execute(s,event="approval",action="entry",side="buy",size=size,stop=stop,target="62000")
+        self.assertNotEqual(seen[0]["fingerprint"],seen[1]["fingerprint"])
+        self.assertEqual(seen[0]["payload"]["product_id"],84)
         self.assertFalse(self.venue.calls)
 
 

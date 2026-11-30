@@ -6,6 +6,11 @@ placement and in-place SL/TP amendments. Default authorization denies all action
 the default HTTP executor disables transmission. No service CLI flag or environment
 variable enables writes. Do not inject an enabled executor or authorization
 provider until a separate transaction-approved execution activation is complete.
+The provider receives `(action, snapshot, transaction)` and must verify the exact
+fingerprint binding account, product, event, target order and order fields. It is
+checked before durable preparation and again before the single journal claim;
+validation must not consume an approval twice. No provider or permit is provisioned
+by the commissioning service.
 Simulated acceptance is not live venue order acceptance.
 
 ## Recovery and ownership
