@@ -15,7 +15,7 @@ jobs:
   research:
     if: github.event_name != 'pull_request' || github.head_ref == 'btc-v2-market-intelligence'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,6 +33,10 @@ jobs:
       - name: Compare frozen candidates
         run: |
           python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" > /tmp/intraday/report.json
+      - name: Compare microstructure breakout candidates
+        run: |
+          python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" --with-flow > /tmp/intraday/flow-report.json
+          python -c 'import json; d=json.load(open("/tmp/intraday/flow-report.json")); print(json.dumps({k:v["metrics"] for k,v in d["results"].items()},indent=2))'
       - name: Generate cost and regime diagnostics
         run: |
           python -m btc_v2_research.intraday_diagnosis /tmp/intraday/report.json > /tmp/intraday/diagnosis.json
