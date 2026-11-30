@@ -1,0 +1,54 @@
+name: BTC V3 adaptive exit comparison
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [btc-v2-market-intelligence]
+    paths:
+      - '.github/workflows/btc-v3-adaptive-exits.yml'
+      - 'btc_v2_research/intraday_*.py'
+      - 'btc_v2_research/test_intraday*.py'
+      - 'btc_v2_research/adaptive_exits.py'
+      - 'btc_v2_research/test_adaptive_exits.py'
+      - 'btc_v2_research/flow_*.py'
+      - 'btc_v2_research/test_flow*.py'
+permissions:
+  contents: read
+jobs:
+  research:
+    if: github.event_name != 'pull_request' || github.head_ref == 'btc-v2-market-intelligence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v btc_v2_research.test_intraday btc_v2_research.test_intraday_regime btc_v2_research.test_flow_experiment btc_v2_research.test_adaptive_exits
+      - name: Download fixed independent public history
+        run: |
+          mkdir -p /tmp/intraday
+          start=$(date -u -d '2026-08-25' +%s)
+          end=$(date -u -d '2026-10-01' +%s)
+          for resolution in 5m 15m 1h; do
+            python -m btc_v2_research.intraday_history "$start" "$end" "$resolution" "/tmp/intraday/$resolution.json"
+          done
+      - name: Compare frozen candidates
+        run: |
+          python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" --compare-exits > /tmp/intraday/report.json
+          python -c 'import json; d=json.load(open("/tmp/intraday/report.json")); print(json.dumps({k:v["metrics"] for k,v in d["results"].items()},indent=2))'
+      - name: Compare microstructure breakout candidates
+        run: |
+          python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" --with-flow --compare-exits > /tmp/intraday/flow-report.json
+          python -c 'import json; d=json.load(open("/tmp/intraday/flow-report.json")); print(json.dumps({k:v["metrics"] for k,v in d["results"].items()},indent=2))'
+      - name: Generate cost and regime diagnostics
+        run: |
+          python -m btc_v2_research.intraday_diagnosis /tmp/intraday/report.json > /tmp/intraday/diagnosis.json
+          python -m btc_v2_research.intraday_regime_report /tmp/intraday/report.json > /tmp/intraday/regimes.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: btc-v3-adaptive-exit-evidence
+          path: /tmp/intraday/
+          retention-days: 7
