@@ -1,5 +1,6 @@
 """Historical research features; no verified live availability."""
 from datetime import date,timedelta
+from urllib.error import HTTPError
 from btc_v2_research.flow_history import fetch_day
 from btc_v2_research.derivatives_history import fetch_oi,fetch_funding
 from btc_v2_research.depth_history import fetch_depth
@@ -16,14 +17,22 @@ def assemble(start,end):
     day=start
     while day<end:
         d=day.isoformat()
-        f,o,b=fetch_day(d),fetch_oi(d),fetch_depth(d)
-        if not f or not o or not b:
+        f,o=fetch_day(d),fetch_oi(d)
+        depth_status='available'
+        try:
+            b=fetch_depth(d)
+        except HTTPError as exc:
+            if exc.code!=404:
+                raise
+            b=[]
+            depth_status='missing_http_404'
+        if not f or not o or (not b and depth_status=='available'):
             raise ValueError("empty source on "+d)
         flow.extend(f)
         oi.extend(o)
         book.extend(b)
         months.add(d[:7])
-        coverage.append(dict(day=d,flow=len(f),oi=len(o),depth=len(b),paired=sum(r["paired"] for r in b)))
+        coverage.append(dict(day=d,flow=len(f),oi=len(o),depth=len(b),paired=sum(r["paired"] for r in b),depth_status=depth_status))
         day+=timedelta(days=1)
     unique={}
     for month in sorted(months):
