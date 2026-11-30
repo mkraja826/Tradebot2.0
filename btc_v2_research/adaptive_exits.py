@@ -8,7 +8,7 @@ def initial_stop(entry, side, atr, structure=None):
         return plan
     stop=plan["stop"]
     if structure is not None:
-        if not math.isfinite(structure) or side*(entry-structure)<=0:
+        if not math.isfinite(structure) or structure<=0 or side*(entry-structure)<=0:
             raise ValueError("invalid protective structure")
         candidate=structure-side*.25*atr
         stop=max(stop,candidate) if side==1 else min(stop,candidate)
@@ -22,12 +22,14 @@ def intelligent_stop(side, entry, stop, favorable, atr, initial_risk, cost_fract
     reason="hold"
     if gain>=1.5:
         candidate=entry+side*entry*cost_fraction
-        proposed=max(proposed,candidate) if side==1 else min(proposed,candidate)
-        reason="cost_adjusted_profit_lock"
+        if candidate>0 and side*(favorable-candidate)>0 and side*(candidate-proposed)>0:
+            proposed=candidate
+            reason="cost_adjusted_profit_lock"
     if gain>=2:
         candidate=favorable-side*1.5*atr
-        proposed=max(proposed,candidate) if side==1 else min(proposed,candidate)
-        reason="atr_trail"
+        if candidate>0 and side*(candidate-proposed)>0:
+            proposed=candidate
+            reason="atr_trail"
     return dict(stop=proposed,reason=reason,execution_eligible=False)
 
 def intelligent_profit(side,entry,close,initial_risk,atr,trend_aligned,opposing_flow=None):
@@ -38,5 +40,7 @@ def intelligent_profit(side,entry,close,initial_risk,atr,trend_aligned,opposing_
     gain=side*(close-entry)/initial_risk
     reward=3 if trend_aligned else 2
     target=entry+side*max(reward*initial_risk,2*atr)
+    if not math.isfinite(target) or target<=0:
+        return dict(target=None,exit_requested=False,reason="invalid_target_hold",execution_eligible=False)
     exit_requested=gain>=1 and not trend_aligned and opposing_flow is not None and side*opposing_flow<=-.2
     return dict(target=target,exit_requested=exit_requested,reason="momentum_deterioration" if exit_requested else "adaptive_target",execution_eligible=False)
