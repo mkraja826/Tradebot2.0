@@ -1,0 +1,70 @@
+"""Research-only replay. Funding is a scenario, not observed settlement."""
+from btc_v2_research.intraday_signals import signal
+from btc_v2_research.intraday_risk import bracket
+from btc_v2_research.replay import summarize
+
+CANDIDATES=("continuation","breakout_retest","sweep_reversal")
+
+def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,funding_8h=.0001):
+    if candidate not in CANDIDATES or start>=end or min(fee,slip,funding_8h)<0:
+        raise ValueError("invalid scenario")
+    cash=1.
+    curve=[cash]
+    trades=[]
+    rejected=0
+    pos=None
+    mark={r["time"]:r for r in marks}
+    rows=[r for r in five if start<=r["time"]<end]
+    if [r["time"] for r in rows]!=list(range(start,end,300)):
+        raise ValueError("incomplete evaluation window")
+    for i,b in enumerate(rows):
+        t=b["time"]
+        m=mark[t]
+        o,h,l,c=(float(b[k]) for k in ("open","high","low","close"))
+        if pos is None and cash>0:
+            s=signal(five,fifteen,hour,t)
+            side=s.get("candidates",{}).get(candidate,0)
+            if side:
+                e=o*(1+side*slip)
+                risk=bracket(e,side,s["atr"])
+                if risk["research_eligible"]:
+                    margin=cash*.2
+                    q=margin*20/e
+                    pos=dict(side=side,entry=e,qty=q,margin=margin,before=cash,opened=t,stop=risk["stop"],target=risk["target"],funding=0.)
+                    cash-=q*e*fee
+                else:
+                    rejected+=1
+        if pos:
+            s,q,e=pos["side"],pos["qty"],pos["entry"]
+            liq=(s*q*e-pos["margin"]-pos["funding"])/(q*(s-.0025))
+            stop,target=pos["stop"],pos["target"]
+            adverse=float(m["low" if s==1 else "high"])
+            kind=None
+            if s*(float(m["open"])-liq)<=0:
+                kind="liquidation"
+            elif s*(o-stop)<=0:
+                kind,px="gap_stop",o
+            elif s*(adverse-liq)<=0:
+                kind="liquidation"
+            elif s*((l if s==1 else h)-stop)<=0:
+                kind,px="stop",stop
+            elif s*((h if s==1 else l)-target)>=0:
+                kind,px="target",target
+            elif i==len(rows)-1:
+                kind,px="end_of_window",c
+            if kind:
+                if kind=="liquidation":
+                    cash-=pos["margin"]+pos["funding"]
+                else:
+                    px*=1-s*slip
+                    cash+=s*q*(px-e)-q*px*fee
+                trades.append({"opened":pos["opened"],"closed":t,"exit":kind,"before":pos["before"],"net":cash-pos["before"]})
+                pos=None
+            elif (t+300)%28800==0:
+                payment=-q*float(m["close"])*funding_8h
+                pos["funding"]+=payment
+                cash+=payment
+        curve.append(cash if pos is None else cash+pos["side"]*pos["qty"]*(float(m["close"])-pos["entry"]))
+        if cash<=0 or curve[-1]<=0:
+            raise ValueError("scenario equity exhausted")
+    return {**summarize(curve,trades),"candidate":candidate,"risk_rejections":rejected,"funding_assumption":"adverse both sides","ambiguous_bar_policy":"liquidation then stop then target","sharpe_note":"daily_sharpe_zero_rf omitted for intraday data","daily_sharpe_zero_rf":None},trades
