@@ -18,3 +18,19 @@ def verify_product(row):
         raise ValueError("tick mismatch")
     return {"product_id": EXPECTED_PRODUCT_ID, "contract_size": EXPECTED_CONTRACT_SIZE,
             "tick_size": EXPECTED_TICK, "execution_eligible": False}
+
+
+def propose_quantity(*, row, binding, wallet_rows, verified_contract, verified_equity, price):
+    """Read-only sizing; normalized linear units and USD equity remain independent inputs."""
+    product = verify_product(row)
+    if verified_contract.get("product_id") != product["product_id"]:
+        raise ValueError("normalized product identity mismatch")
+    if Decimal(str(verified_contract.get("contract_value"))) != product["contract_size"]:
+        raise ValueError("normalized contract size mismatch")
+    lot = Decimal(str(verified_contract.get("lot_size")))
+    if not lot.is_finite() or lot <= 0 or lot != lot.to_integral_value():
+        raise ValueError("whole contract lot required")
+    from btc_v2_research.demo_schema import sizing_inputs
+    return sizing_inputs(binding=binding, wallet_rows=wallet_rows,
+                         verified_contract=verified_contract,
+                         verified_equity=verified_equity, price=price)
