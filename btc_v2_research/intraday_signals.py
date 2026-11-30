@@ -1,5 +1,6 @@
 """Three independent research hypotheses using completed UTC candles."""
 from bisect import bisect_right
+from btc_v2_research.intraday_regime import regime
 
 def ema(values,n):
     if len(values)<n:
@@ -32,6 +33,6 @@ def signal(five,fifteen,hour,asof):
     sweep_up=float(last["low"])<low<y[-1] and x[-1]>x[-2]
     sweep_down=float(last["high"])>high>y[-1] and x[-1]<x[-2]
     reversal=1 if sweep_up and not sweep_down else -1 if sweep_down and not sweep_up else 0
-    return {"status":"observed","execution_eligible":False,"asof":asof,"atr":atr,"hour_trend":trend,
+    return {"status":"observed","execution_eligible":False,"asof":asof,"atr":atr,"hour_trend":trend,"regime":regime(c),
             "candidates":{"continuation":continuation,"breakout_retest":retest,"sweep_reversal":reversal},
             "checks":{"ema9_15m":fast,"ema21_15m":slow,"prior_high":high,"prior_low":low,"sweep_up":sweep_up,"sweep_down":sweep_down}}
