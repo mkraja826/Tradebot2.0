@@ -22,13 +22,18 @@ def archive_rows(url):
 
 def normalize_oi(rows):
     out=[]
+    seen={}
     for row in rows:
         if row["symbol"]!="BTCUSDT":
             raise ValueError("wrong symbol")
         t=int(datetime.fromisoformat(row["create_time"]).replace(tzinfo=timezone.utc).timestamp())
         q=float(row["sum_open_interest"])
-        if not math.isfinite(q) or q<=0 or (out and t<=out[-1]["event_time"]):
-            raise ValueError("invalid OI sequence")
+        if not math.isfinite(q) or q<=0:
+            raise ValueError("invalid OI value")
+        if t in seen and seen[t]!=q:
+            raise ValueError("conflicting OI duplicate")
+        seen[t]=q
+    for t,q in sorted(seen.items()):
         prev=out[-1] if out else None
         change=100*(q/prev["open_interest_btc"]-1) if prev and t-prev["event_time"]==300 else None
         out.append(dict(event_time=t,available_at=t+300,open_interest_btc=q,change_pct=change,coverage_verified=False,source="binance_um_metrics",availability_basis="assumed_5m_delay"))
