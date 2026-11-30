@@ -67,7 +67,14 @@ jobs:
         run: |
           python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" --compare-exits > /tmp/intraday/report.json
           python -c 'import json; d=json.load(open("/tmp/intraday/report.json")); print(json.dumps({k:v["metrics"] for k,v in d["results"].items()},indent=2))'
+      - name: Restore normalized microstructure dataset
+        uses: actions/cache@v4
+        with:
+          path: /tmp/btc-v3-flow-cache
+          key: btc-v3-flow-20260901-20261001-v1-${{ hashFiles('btc_v2_research/flow_dataset.py', 'btc_v2_research/flow_history.py', 'btc_v2_research/flow_alignment.py', 'btc_v2_research/derivatives_history.py', 'btc_v2_research/depth_history.py') }}
       - name: Compare microstructure breakout candidates
+        env:
+          BTC_RESEARCH_FLOW_CACHE: /tmp/btc-v3-flow-cache
         run: |
           python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" --with-flow --with-weighted --compare-exits > /tmp/intraday/flow-report.json
           python -c 'import json; d=json.load(open("/tmp/intraday/flow-report.json")); print(json.dumps({k:v["metrics"] for k,v in d["results"].items()},indent=2))'
