@@ -24,9 +24,9 @@ def candidate_side(context,candidate):
 
 
 def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,funding_8h=.0001,feature_evaluator=None,adaptive_exits=False):
-    if candidate not in CANDIDATES+EXPERIMENTS+("flow_breakout",) or start>=end or min(fee,slip,funding_8h)<0:
+    if candidate not in CANDIDATES+EXPERIMENTS+("flow_breakout","weighted_regime") or start>=end or min(fee,slip,funding_8h)<0:
         raise ValueError("invalid scenario")
-    if candidate=="flow_breakout" and feature_evaluator is None:
+    if candidate in ("flow_breakout","weighted_regime") and feature_evaluator is None:
         raise ValueError("historical feature evaluator required")
     feature_rejections={}
     cash=1.
@@ -44,7 +44,7 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
         o,h,l,c=(float(b[k]) for k in ("open","high","low","close"))
         if pos is None and cash>0:
             s=signal(five,fifteen,hour,t)
-            if candidate=="flow_breakout":
+            if candidate in ("flow_breakout","weighted_regime"):
                 decision=feature_evaluator(s,t)
                 side=decision["side"]
                 s=dict(s,flow_decision=decision)
