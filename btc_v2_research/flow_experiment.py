@@ -7,6 +7,9 @@ def evaluate(context,asof,flow,oi,funding,book):
     if side not in (-1,1):
         return {"side":0,"reason":"no_breakout","execution_eligible":False}
     features=align(asof,flow,oi,funding,book)
+    # Historical 30-second snapshots plus modeled publication delay.
+    # Live freshness requirements remain unchanged.
+    features['book']=book.at(asof,35)
     checks={}
     for name,key in (("flow","delta_ratio"),("oi","change_pct"),("book","imbalance"),("funding","funding_rate")):
         row=features[name]
@@ -17,4 +20,4 @@ def evaluate(context,asof,flow,oi,funding,book):
     checks["oi"]=features["oi"]["change_pct"]>0
     checks["depth"]=side*features["book"]["imbalance"]>=.05
     checks["funding_not_crowded"]=side*features["funding"]["funding_rate"]<=.0005
-    return {"side":side if all(checks.values()) else 0,"checks":checks,"features":features,"availability":"modeled_unverified","execution_eligible":False}
+    return {"side":side if all(checks.values()) else 0,"checks":checks,"features":features,"availability":"modeled_unverified","historical_depth_max_age_seconds":35,"execution_eligible":False}
