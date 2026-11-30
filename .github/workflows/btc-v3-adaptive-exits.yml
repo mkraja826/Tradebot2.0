@@ -9,6 +9,9 @@ on:
       - '.github/workflows/btc-v3-adaptive-exits.yml'
       - 'btc_v2_research/intraday_*.py'
       - 'btc_v2_research/test_intraday*.py'
+      - 'btc_v2_research/weighted_*.py'
+      - 'btc_v2_research/test_weighted*.py'
+      - 'btc_v2_research/regime_selector.py'
       - 'btc_v2_research/adaptive_exits.py'
       - 'btc_v2_research/test_adaptive_exits.py'
       - 'btc_v2_research/flow_*.py'
@@ -25,7 +28,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest -v btc_v2_research.test_intraday btc_v2_research.test_intraday_regime btc_v2_research.test_flow_experiment btc_v2_research.test_adaptive_exits
+      - run: python -m unittest -v btc_v2_research.test_intraday btc_v2_research.test_intraday_regime btc_v2_research.test_flow_experiment btc_v2_research.test_adaptive_exits btc_v2_research.test_weighted_entry btc_v2_research.test_weighted_integration
       - name: Download fixed independent public history
         run: |
           mkdir -p /tmp/intraday
@@ -40,7 +43,7 @@ jobs:
           python -c 'import json; d=json.load(open("/tmp/intraday/report.json")); print(json.dumps({k:v["metrics"] for k,v in d["results"].items()},indent=2))'
       - name: Compare microstructure breakout candidates
         run: |
-          python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" --with-flow --compare-exits > /tmp/intraday/flow-report.json
+          python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" --with-flow --with-weighted --compare-exits > /tmp/intraday/flow-report.json
           python -c 'import json; d=json.load(open("/tmp/intraday/flow-report.json")); print(json.dumps({k:v["metrics"] for k,v in d["results"].items()},indent=2))'
       - name: Generate cost and regime diagnostics
         run: |
