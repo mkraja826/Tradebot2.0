@@ -22,9 +22,12 @@ def candidate_side(context,candidate):
     raise ValueError("unknown candidate")
 
 
-def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,funding_8h=.0001):
-    if candidate not in CANDIDATES+EXPERIMENTS or start>=end or min(fee,slip,funding_8h)<0:
+def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,funding_8h=.0001,feature_evaluator=None):
+    if candidate not in CANDIDATES+EXPERIMENTS+("flow_breakout",) or start>=end or min(fee,slip,funding_8h)<0:
         raise ValueError("invalid scenario")
+    if candidate=="flow_breakout" and feature_evaluator is None:
+        raise ValueError("historical feature evaluator required")
+    feature_rejections={}
     cash=1.
     curve=[cash]
     trades=[]
@@ -40,7 +43,15 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
         o,h,l,c=(float(b[k]) for k in ("open","high","low","close"))
         if pos is None and cash>0:
             s=signal(five,fifteen,hour,t)
-            side=candidate_side(s,candidate)
+            if candidate=="flow_breakout":
+                decision=feature_evaluator(s,t)
+                side=decision["side"]
+                s=dict(s,flow_decision=decision)
+                if not side:
+                    reason=decision.get("reason","confirmation_failed")
+                    feature_rejections[reason]=feature_rejections.get(reason,0)+1
+            else:
+                side=candidate_side(s,candidate)
             if side:
                 e=o*(1+side*slip)
                 risk=bracket(e,side,s["atr"])
@@ -91,4 +102,4 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
         curve.append(cash if pos is None else cash+pos["side"]*pos["qty"]*(float(m["close"])-pos["entry"]))
         if cash<=0 or curve[-1]<=0:
             raise ValueError("scenario equity exhausted")
-    return {**summarize(curve,trades),"candidate":candidate,"risk_rejections":rejected,"funding_assumption":"adverse both sides","ambiguous_bar_policy":"liquidation then stop then target","sharpe_note":"daily_sharpe_zero_rf omitted for intraday data","daily_sharpe_zero_rf":None},trades
+    return {**summarize(curve,trades),"candidate":candidate,"risk_rejections":rejected,"feature_rejections":feature_rejections,"funding_assumption":"adverse both sides","ambiguous_bar_policy":"liquidation then stop then target","sharpe_note":"daily_sharpe_zero_rf omitted for intraday data","daily_sharpe_zero_rf":None},trades
