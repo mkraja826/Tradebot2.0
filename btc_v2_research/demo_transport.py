@@ -16,7 +16,7 @@ class DemoTransport:
         self._key,self._secret=key,secret.encode()
         self._clock=clock
         self._opener=opener or build_opener(NoRedirect())
-    def get(self,path,params=None):
+    def get(self,path,params=None,*,envelope=False):
         if path not in self.PATHS:
             raise ValueError("unapproved read path")
         query=("?"+urlencode(params)) if params else ""
@@ -30,4 +30,8 @@ class DemoTransport:
         data=json.loads(raw)
         if not isinstance(data,dict) or data.get("success") is not True or "result" not in data:
             raise ValueError("demo API response rejected")
+        if envelope:
+            return data
+        if (data.get("meta") or {}).get("after"):
+            raise ValueError("incomplete paginated snapshot")
         return data["result"]
