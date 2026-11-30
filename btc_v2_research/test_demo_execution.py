@@ -76,5 +76,23 @@ class ExecutionTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             DemoHTTPExecutor().send(None)
 
+    def test_wallet_commissioning_redacted(self):
+        from unittest.mock import patch
+        from btc_v2_research.demo_read_commission import commission_wallet
+        with patch("btc_v2_research.demo_read_commission.DemoTransport") as transport:
+            transport.return_value.get.return_value=[{"user_id":11,"balance":"12345"}]
+            report=commission_wallet(key="fake",secret="fake",btc_id="11",parent_id="22",gold_id="33")
+            self.assertEqual(report,{"wallet_identity_verified":True,"parent_membership_verified":False,"execution_eligible":False})
+            transport.return_value.get.assert_called_once_with("/v2/wallet/balances")
+    def test_wallet_commissioning_rejects_foreign(self):
+        from unittest.mock import patch
+        from btc_v2_research.demo_read_commission import commission_wallet
+        with patch("btc_v2_research.demo_read_commission.DemoTransport") as transport:
+            for uid in (22,33,44):
+                transport.return_value.get.return_value=[{"user_id":uid}]
+                report=commission_wallet(key="fake",secret="fake",btc_id="11",parent_id="22",gold_id="33")
+                self.assertFalse(report["wallet_identity_verified"])
+                self.assertFalse(report["execution_eligible"])
+
 if __name__=="__main__":
     unittest.main()
