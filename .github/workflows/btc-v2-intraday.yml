@@ -8,7 +8,7 @@ on:
     paths:
       - '.github/workflows/btc-v2-intraday.yml'
       - 'btc_v2_research/intraday_*.py'
-      - 'btc_v2_research/test_intraday.py'
+      - 'btc_v2_research/test_intraday*.py'
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest -v btc_v2_research.test_intraday
+      - run: python -m unittest -v btc_v2_research.test_intraday btc_v2_research.test_intraday_regime
       - name: Download fixed independent public history
         run: |
           mkdir -p /tmp/intraday
