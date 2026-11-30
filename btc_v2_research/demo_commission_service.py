@@ -119,7 +119,7 @@ def cycle(transport, *, candle_collector=collect, evidence=None):
         leverage_ok = Decimal(str(leverage["leverage"])) == 20 and leverage["product_id"] == 84
         ticker = transport.get("/v2/tickers/BTCUSD")
         positions = transport.get("/v2/positions/margined")
-        orders = transport.pages("/v2/orders", {"state": "open,pending"})
+        orders = transport.pages("/v2/orders", {"states": "open,pending"})
         wallet = transport.get("/v2/wallet/balances")
         if not isinstance(wallet, list) or not wallet:
             raise ValueError("missing wallet identity")

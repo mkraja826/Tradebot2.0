@@ -89,6 +89,8 @@ class CommissionServiceTests(unittest.TestCase):
                     "/v2/wallet/balances": [dict(user_id="private-account")],
                 }[path]
             def pages(self, path, params):
+                if params != {"states": "open,pending"}:
+                    raise ValueError("active order state filter required")
                 return []
         def fail():
             raise ValueError("private raw response")
