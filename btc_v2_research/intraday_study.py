@@ -6,7 +6,7 @@ from pathlib import Path
 from btc_v2_research.intraday_history import validate,RESOLUTIONS
 from btc_v2_research.intraday_replay import simulate,CANDIDATES,EXPERIMENTS
 
-def study(paths,start,end):
+def study(paths,start,end,with_flow=False):
     inputs={}
     hashes={}
     for resolution,path in zip(("5m","15m","1h"),paths):
@@ -24,10 +24,21 @@ def study(paths,start,end):
             raise ValueError("insufficient warmup or coverage")
     a,b,c=(inputs[k]["trade"] for k in ("5m","15m","1h"))
     results={}
-    for candidate in CANDIDATES+EXPERIMENTS:
-        metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end)
+    feature_evaluator=None
+    coverage=None
+    candidates=CANDIDATES+EXPERIMENTS
+    if with_flow:
+        from datetime import datetime,timezone
+        from btc_v2_research.flow_dataset import assemble,evaluator
+        if start%86400 or end%86400:
+            raise ValueError('flow study requires UTC day boundaries')
+        indexes,coverage=assemble(*(datetime.fromtimestamp(t,timezone.utc).date().isoformat() for t in (start,end)))
+        feature_evaluator=evaluator(indexes)
+        candidates=('breakout_retest','flow_breakout')
+    for candidate in candidates:
+        metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end,feature_evaluator=feature_evaluator)
         results[candidate]={"metrics":metrics,"trades":trades}
-    return {"mode":"research_only","start":start,"end_exclusive":end,"input_sha256":hashes,"results":results}
+    return {"mode":"research_only","start":start,"end_exclusive":end,"input_sha256":hashes,"feature_coverage":coverage,"feature_availability":"modeled_unverified" if with_flow else None,"results":results}
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
@@ -36,5 +47,6 @@ if __name__=="__main__":
     p.add_argument("hour")
     p.add_argument("start",type=int)
     p.add_argument("end",type=int)
+    p.add_argument('--with-flow',action='store_true')
     a=p.parse_args()
-    print(json.dumps(study((a.five,a.fifteen,a.hour),a.start,a.end),allow_nan=False,indent=2))
+    print(json.dumps(study((a.five,a.fifteen,a.hour),a.start,a.end,a.with_flow),allow_nan=False,indent=2))
