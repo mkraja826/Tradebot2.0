@@ -105,5 +105,26 @@ class ExecutionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_product(dict(row,**{field:value}))
 
+    def test_commissioned_sizing(self):
+        from btc_v2_research.demo_product_commission import propose_quantity
+        from btc_v2_research.demo_account_binding import Binding
+        row=dict(id=84,symbol="BTCUSD",state="live",trading_status="operational",
+                 contract_type="perpetual_futures",contract_value="0.001",tick_size="0.1")
+        contract=dict(product_id=84,symbol="BTCUSD",linear=True,contract_unit="BTC",
+                      active=True,quote_currency="USD",max_leverage=20,contract_value="0.001",lot_size=1)
+        equity=dict(account_id="11",currency="USD",equity="1000",available="200")
+        args=dict(row=row,binding=Binding("11","22","33"),wallet_rows=[{"user_id":11}],
+                  verified_contract=contract,verified_equity=equity,price="90000")
+        result=propose_quantity(**args)
+        self.assertEqual(result["quantity"],"44")
+        self.assertFalse(result["execution_eligible"])
+        for changes in ({"verified_contract":dict(contract,product_id=85)},
+                        {"verified_contract":dict(contract,lot_size="0.5")},
+                        {"verified_equity":dict(equity,available="199")},
+                        {"verified_equity":dict(equity,currency="INR")},
+                        {"wallet_rows":[{"user_id":33}]}):
+            with self.assertRaises(ValueError):
+                propose_quantity(**dict(args,**changes))
+
 if __name__=="__main__":
     unittest.main()
