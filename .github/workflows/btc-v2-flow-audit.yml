@@ -16,7 +16,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Historical flow regression tests
-        run: python -m unittest -v btc_v2_research.test_flow_history
+        run: python -m unittest -v btc_v2_research.test_flow_history btc_v2_research.test_depth_history
       - name: Probe historical sources
         run: |
           python - <<'PY' | tee flow-audit.json
@@ -46,6 +46,13 @@ jobs:
               results['depth_schema']={'count':len(rows),'columns':list(rows[0]) if rows else [],'sample':rows[:3]}
           except Exception as e:
               results['depth_schema']={'status':'failed','error':str(e)}
+          try:
+              from btc_v2_research.depth_history import normalize_depth
+              depth=normalize_depth(rows)
+              paired=[r for r in depth if r['paired']]
+              results['depth_normalized']={'count':len(depth),'paired':len(paired),'first':paired[0] if paired else None,'last':paired[-1] if paired else None}
+          except Exception as e:
+              results['depth_normalized']={'status':'failed','error':str(e)}
           print(json.dumps(results,indent=2,allow_nan=False))
           PY
       - uses: actions/upload-artifact@v4
