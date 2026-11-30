@@ -1,6 +1,12 @@
 name: BTC V2 intraday validation
 on:
   workflow_dispatch:
+  push:
+    branches: [btc-v2-market-intelligence]
+    paths:
+      - '.github/workflows/btc-v2-intraday.yml'
+      - 'btc_v2_research/intraday_*.py'
+      - 'btc_v2_research/test_intraday.py'
 permissions:
   contents: read
 jobs:
