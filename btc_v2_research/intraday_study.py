@@ -6,7 +6,7 @@ from pathlib import Path
 from btc_v2_research.intraday_history import validate,RESOLUTIONS
 from btc_v2_research.intraday_replay import simulate,CANDIDATES,EXPERIMENTS
 
-def study(paths,start,end,with_flow=False,compare_exits=False):
+def study(paths,start,end,with_flow=False,compare_exits=False,with_weighted=False):
     inputs={}
     hashes={}
     for resolution,path in zip(("5m","15m","1h"),paths):
@@ -27,21 +27,28 @@ def study(paths,start,end,with_flow=False,compare_exits=False):
     feature_evaluator=None
     coverage=None
     candidates=CANDIDATES+EXPERIMENTS
-    if with_flow:
+    if with_flow or with_weighted:
         from datetime import datetime,timezone
         from btc_v2_research.flow_dataset import assemble,evaluator
         if start%86400 or end%86400:
             raise ValueError('flow study requires UTC day boundaries')
         indexes,coverage=assemble(*(datetime.fromtimestamp(t,timezone.utc).date().isoformat() for t in (start,end)))
         feature_evaluator=evaluator(indexes)
-        candidates=('breakout_retest','flow_breakout')
+        candidates=('breakout_retest','flow_breakout') if with_flow else ('breakout_retest',)
+        if with_weighted:
+            from btc_v2_research.weighted_features import evaluate as weighted_evaluate
+            from btc_v2_research.regime_selector import select
+            def weighted_callback(context,asof):
+                return select(context,weighted_evaluate(context,asof,*indexes))
+            candidates+=('weighted_regime',)
     for candidate in candidates:
-        metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end,feature_evaluator=feature_evaluator)
+        callback=weighted_callback if candidate=='weighted_regime' else feature_evaluator
+        metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end,feature_evaluator=callback)
         results[candidate]={"metrics":metrics,"trades":trades}
         if compare_exits:
-            metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end,feature_evaluator=feature_evaluator,adaptive_exits=True)
+            metrics,trades=simulate(a,b,c,inputs["5m"]["mark"],candidate,start,end,feature_evaluator=callback,adaptive_exits=True)
             results[candidate+"_adaptive"]={"metrics":metrics,"trades":trades}
-    return {"mode":"research_only","start":start,"end_exclusive":end,"input_sha256":hashes,"feature_coverage":coverage,"feature_availability":"modeled_unverified" if with_flow else None,"results":results}
+    return {"mode":"research_only","start":start,"end_exclusive":end,"input_sha256":hashes,"feature_coverage":coverage,"feature_availability":"modeled_unverified" if with_flow or with_weighted else None,"results":results}
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
@@ -52,5 +59,6 @@ if __name__=="__main__":
     p.add_argument("end",type=int)
     p.add_argument('--with-flow',action='store_true')
     p.add_argument('--compare-exits',action='store_true')
+    p.add_argument('--with-weighted',action='store_true')
     a=p.parse_args()
-    print(json.dumps(study((a.five,a.fifteen,a.hour),a.start,a.end,a.with_flow,a.compare_exits),allow_nan=False,indent=2))
+    print(json.dumps(study((a.five,a.fifteen,a.hour),a.start,a.end,a.with_flow,a.compare_exits,a.with_weighted),allow_nan=False,indent=2))
