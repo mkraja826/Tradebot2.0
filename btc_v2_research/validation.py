@@ -6,6 +6,7 @@ import json
 import random
 from datetime import date
 from pathlib import Path
+from btc_v2_research.qa import inspect_decision
 from btc_v2_research.history import candles, unpack
 from btc_v2_research.replay import Costs, simulate, summarize
 from btc_v2_research.technicals import Bar,features,disagreement
@@ -40,7 +41,23 @@ def study(bars,marks,rates,oi,start_year,audit=None):
     if not indices:
         raise ValueError("no eligible out-of-sample observations")
     first,last=indices[0],indices[-1]
-    result,curve,_=simulate(bars,f,marks,rates,first,last,audit=audit)
+    result,curve,trades=simulate(bars,f,marks,rates,first,last,audit=audit)
+    # Tag session exposure using only the preceding 90 completed daily returns.
+    environment={}
+    counts={}
+    for i in indices:
+        trailing=bars[i-1].close/bars[i-91].close-1
+        label="bull" if trailing>.15 else "bear" if trailing<-.15 else "sideways"
+        environment[str(bars[i].day)]=label
+        counts[label]=counts.get(label,0)+1
+    attribution={label:{"observed_days":n,"trades":0,"wins":0,"liquidations":0,
+                        "net_pnl_in_initial_equity":0.} for label,n in counts.items()}
+    for trade in trades:
+        bucket=attribution[environment[trade["opened"]]]
+        bucket["trades"]+=1
+        bucket["wins"]+=int(trade["net"]>0)
+        bucket["liquidations"]+=int(trade["exit"]=="liquidation")
+        bucket["net_pnl_in_initial_equity"]+=trade["net"]
     folds={}
     for year in sorted({bars[i].day.year for i in indices}):
         group=[i for i in indices if bars[i].day.year==year]
@@ -55,7 +72,7 @@ def study(bars,marks,rates,oi,start_year,audit=None):
                                  ("stop_first",Costs(liquidation_first=False),25)):
         sensitivity[label]=simulate(bars,f,marks,rates,first,last,cost=cost,threshold=threshold)[0]
     return {"start":str(bars[first].day),"end":str(bars[last].day),"days":len(indices),"adaptive":result,
-            "annual_forward_folds":folds,"baselines":benchmarks,"sensitivity":sensitivity,"bootstrap":bootstrap(curve)}
+            "market_environment":attribution,"annual_forward_folds":folds,"baselines":benchmarks,"sensitivity":sensitivity,"bootstrap":bootstrap(curve)}
 
 def load(path,kind):
     if kind=="delta":
@@ -83,6 +100,6 @@ if __name__=="__main__":
     from contextlib import nullcontext
     with (args.journal.open("x") if args.journal else nullcontext()) as fp:
         result=study(*load(args.path,args.kind),args.start_year,
-                     audit=(lambda event: fp.write(json.dumps(event,allow_nan=False)+"\n")) if fp else None)
+                     audit=(lambda event: fp.write(json.dumps({**event,"qa_issues":inspect_decision(event)["issues"]},allow_nan=False)+"\n")) if fp else None)
     print(json.dumps({"source":args.kind,"sha256":hashlib.sha256(args.path.read_bytes()).hexdigest(),**result},
                      allow_nan=False,indent=2))

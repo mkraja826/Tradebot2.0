@@ -16,6 +16,29 @@
     "liquidation_pct": 40.0,
     "daily_sharpe_zero_rf": 0.2376949593150662
   },
+  "market_environment": {
+    "bull": {
+      "observed_days": 886,
+      "trades": 7,
+      "wins": 3,
+      "liquidations": 4,
+      "net_pnl_in_initial_equity": -0.08223171444472299
+    },
+    "sideways": {
+      "observed_days": 669,
+      "trades": 3,
+      "wins": 3,
+      "liquidations": 0,
+      "net_pnl_in_initial_equity": 0.2735686856632621
+    },
+    "bear": {
+      "observed_days": 655,
+      "trades": 0,
+      "wins": 0,
+      "liquidations": 0,
+      "net_pnl_in_initial_equity": 0.0
+    }
+  },
   "annual_forward_folds": {
     "2018": {
       "return_pct": 0.0,

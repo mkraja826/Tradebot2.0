@@ -41,7 +41,17 @@ def collect(opener=None):
                 raw=response.read(262145)
             if len(raw)>262144:
                 raise ValueError("response exceeds limit")
-            return kind,{"status":"schema_valid","data":normalize(kind,json.loads(raw))}
+            row=normalize(kind,json.loads(raw))
+            primary={"oi":"open_interest","premium":"funding_rate","positioning":"long_short_account_ratio"}[kind]
+            if row[primary] is None:
+                raise ValueError("required observation missing")
+            from time import time
+            stamp=row["source_timestamp_ms"]
+            age=None if stamp is None else time()-stamp/1000
+            row["age_seconds"]=age
+            row["freshness"]=("unverified" if age is None else "future" if age < -5 else
+                              "recent" if age <= (600 if kind=="positioning" else 60) else "stale")
+            return kind,{"status":"schema_valid","data":row}
         except (OSError,ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
             return kind,{"status":"failed","error":type(exc).__name__}
     with ThreadPoolExecutor(max_workers=3) as pool:

@@ -33,6 +33,18 @@ class ResearchStore:
         with self.db:
             self.db.execute("DELETE FROM research_snapshots WHERE captured < ?", (now-RETENTION,))
         with self.db:
+            # A full SQLite file can still reuse freed pages. Evict oldest rows
+            # before the ceiling, leaving room for one maximum-size insert.
+            page = self.db.execute("PRAGMA page_size").fetchone()[0]
+            while True:
+                pages = self.db.execute("PRAGMA page_count").fetchone()[0]
+                free = self.db.execute("PRAGMA freelist_count").fetchone()[0]
+                if (pages-free)*page < MAX_BYTES-4*MAX_RECORD:
+                    break
+                removed = self.db.execute("DELETE FROM research_snapshots WHERE id IN "
+                                          "(SELECT id FROM research_snapshots ORDER BY id LIMIT 128)")
+                if not removed.rowcount:
+                    break
             self.db.execute("INSERT INTO research_snapshots(captured,payload) VALUES (?,?)",(now,payload))
 
     def health(self, now=None, window=3600):

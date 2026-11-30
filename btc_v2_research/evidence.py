@@ -10,8 +10,11 @@ from urllib.request import Request, build_opener
 
 from btc_v2_research import binance_derivatives, macro, public_probe
 
+from btc_v2_research import context_sources
+
 CM = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?"
 SOURCES = {
+    **context_sources.URLS,
     **{name: spec[0] for name, spec in public_probe.ENDPOINTS.items()},
     **binance_derivatives.ENDPOINTS,
     **{series: "https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + series
@@ -21,7 +24,7 @@ SOURCES = {
     "stablecoins": "https://stablecoins.llama.fi/stablecoincharts/all",
     "sentiment": "https://api.alternative.me/fng/?limit=2",
     "cme_positioning": "https://publicreporting.cftc.gov/resource/gpe5-46if.json?"
-                       "$where=cftc_contract_market_code%3D%27133741%27&$order=report_date_as_yyyy_mm_dd%20DESC&$limit=2",
+                       "cftc_contract_market_code=133741&$order=report_date_as_yyyy_mm_dd%20DESC&$limit=2",
 }
 
 def finite(value):
@@ -30,6 +33,8 @@ def finite(value):
     return float(value)
 
 def decode(name, raw, now):
+    if name in context_sources.URLS:
+        return context_sources.decode(name,raw,now)
     if name in macro.SERIES.values():
         row = macro.parse(raw, name, now.date())
         dates = [r["observation_date"] for r in csv.DictReader(io.StringIO(raw))
