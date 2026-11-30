@@ -12,6 +12,7 @@ import signal
 import threading
 import time
 from decimal import Decimal
+from datetime import datetime, timezone
 
 from btc_v2_research.demo_transport import DemoTransport
 from btc_v2_research.demo_product_commission import verify_product
@@ -20,6 +21,7 @@ from btc_v2_research.demo_market_context import market_context
 from btc_v2_research.regime_selector import select
 from btc_v2_research.demo_takeover import inspect_protection
 from btc_v2_research.demo_worker_lock import exclusive_worker
+from btc_v2_research.demo_account_binding import Binding
 
 
 def credentials(path):
@@ -66,7 +68,31 @@ def protection_snapshot(positions, orders, mark):
                 account_identity_verified=False, orders_adopted=False)
 
 
-def cycle(transport, *, candle_collector=collect):
+def check_evidence(evidence, wallet, *, now=None):
+    """Compare current wallet with operator-provisioned independent UI evidence.
+
+    Caller must supply the immutable systemd credential copied from the root-only
+    operator record. A wallet observation is never used to invent expected IDs.
+    """
+    now = time.time() if now is None else now
+    if evidence.get("source") != "https://demo.delta.exchange/app/account/subaccounts":
+        raise ValueError("independent evidence source required")
+    observed = datetime.fromisoformat(evidence["observed_utc"].replace("Z", "+00:00"))
+    if observed.tzinfo is None or not 0 <= now-observed.timestamp() <= 86400:
+        raise ValueError("independent evidence expired")
+    if (evidence.get("independent_ui_membership_observed") is not True
+            or evidence.get("selected_account") != "Btc"
+            or evidence.get("btc_margin_mode") != "isolated"
+            or evidence.get("gold_margin_mode") != "isolated"):
+        raise ValueError("incomplete independent evidence")
+    binding = Binding(evidence["btc_id"], evidence["parent_id"], evidence["gold_id"])
+    binding.check_wallet(wallet)
+    return dict(account_identity_verified=True, parent_membership_verified=True,
+                gold_main_isolation_verified=True,
+                identity_evidence_source="independent_demo_ui_and_current_btc_wallet")
+
+
+def cycle(transport, *, candle_collector=collect, evidence=None):
     report = dict(mode="read_only_commissioning", execution_eligible=False,
                   symbol="BTCUSD", required_leverage=20, allocation_per_entry="0.20",
                   account_identity_verified=False, parent_membership_verified=False,
@@ -101,13 +127,20 @@ def cycle(transport, *, candle_collector=collect):
         report.update(product_verified=True, leverage_verified=leverage_ok,
                       wallet_read_succeeded=True, single_wallet_account=len(identifiers) == 1,
                       **protection_snapshot(positions, orders, ticker["mark_price"]))
+        if evidence is not None:
+            try:
+                report.update(check_evidence(evidence, wallet))
+            except Exception as exc:
+                report["identity_evidence_error_type"] = type(exc).__name__
     except Exception as exc:
         report.update(account_snapshot_status="failed", account_error_type=type(exc).__name__)
     else:
         report["account_snapshot_status"] = "observed"
-    report["blockers"] = ["independent_account_identity_and_parent_evidence_required",
-                          "gold_main_account_isolation_unverified",
-                          "production_execution_acceptance_incomplete"]
+    report["blockers"] = ["production_execution_acceptance_incomplete"]
+    if not report["account_identity_verified"]:
+        report["blockers"].append("independent_account_identity_and_parent_evidence_required")
+    if not report["gold_main_isolation_verified"]:
+        report["blockers"].append("gold_main_account_isolation_unverified")
     return report
 
 
@@ -145,14 +178,17 @@ def main():
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--credentials", type=Path, required=True)
     parser.add_argument("--interval", type=int, default=60)
+    parser.add_argument("--account-evidence", type=Path)
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     key, secret = credentials(args.credentials)
+    evidence = json.loads(args.account_evidence.read_text()) if args.account_evidence else None
     run(DemoTransport(key, secret), args.directory, interval=args.interval,
-        stop=stop, max_cycles=1 if args.once else None)
+        stop=stop, max_cycles=1 if args.once else None,
+        runner=lambda transport: cycle(transport, evidence=evidence))
 
 
 if __name__ == "__main__":

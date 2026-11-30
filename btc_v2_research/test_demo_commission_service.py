@@ -23,6 +23,26 @@ class CommissionServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.service.credentials(path)
 
+    def test_independent_identity_evidence_and_foreign_wallet_rejection(self):
+        evidence = dict(source="https://demo.delta.exchange/app/account/subaccounts",
+                        observed_utc="2026-11-30T00:00:00Z", selected_account="Btc",
+                        btc_id="11", parent_id="22", gold_id="33",
+                        btc_margin_mode="isolated", gold_margin_mode="isolated",
+                        independent_ui_membership_observed=True)
+        from datetime import datetime
+        now = datetime.fromisoformat(evidence["observed_utc"]).timestamp()
+        result = self.service.check_evidence(evidence, [dict(user_id="11")], now=now+60)
+        self.assertTrue(result["parent_membership_verified"])
+        for rows in ([dict(user_id="22")], [dict(user_id="33")], []):
+            with self.assertRaises(ValueError):
+                self.service.check_evidence(evidence, rows, now=now+60)
+        for timestamp in (now-1, now+86401):
+            with self.assertRaises(ValueError):
+                self.service.check_evidence(evidence, [dict(user_id="11")], now=timestamp)
+        evidence["gold_id"] = "11"
+        with self.assertRaises(ValueError):
+            self.service.check_evidence(evidence, [dict(user_id="11")], now=now+60)
+
     def test_protection_is_inspected_without_identity_claim_or_adoption(self):
         positions = [dict(product_id=84, product_symbol="BTCUSD", size=-33)]
         order = dict(id=1, product_id=84, product_symbol="BTCUSD", size=33,
