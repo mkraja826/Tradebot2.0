@@ -1,0 +1,32 @@
+name: BTC V3 execution acceptance
+on:
+  push:
+    branches: [btc-v2-market-intelligence]
+    paths:
+      - 'btc_v2_research/demo_*.py'
+      - 'btc_v2_research/test_demo*.py'
+      - '.github/workflows/btc-v3-execution.yml'
+  pull_request:
+    paths:
+      - 'btc_v2_research/demo_*.py'
+      - 'btc_v2_research/test_demo*.py'
+      - '.github/workflows/btc-v3-execution.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: btc-v3-execution-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile execution modules
+        run: python -m compileall -q btc_v2_research
+      - name: Run execution acceptance tests
+        run: python -m unittest -v btc_v2_research.test_demo_execution
