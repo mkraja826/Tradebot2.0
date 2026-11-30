@@ -94,5 +94,16 @@ class ExecutionTests(unittest.TestCase):
                 self.assertFalse(report["wallet_identity_verified"])
                 self.assertFalse(report["execution_eligible"])
 
+    def test_commissioned_product(self):
+        from btc_v2_research.demo_product_commission import verify_product
+        row=dict(id=84,symbol="BTCUSD",state="live",trading_status="operational",
+                 contract_type="perpetual_futures",contract_value="0.001",tick_size="0.1")
+        self.assertEqual(verify_product(row)["product_id"],84)
+        self.assertFalse(verify_product(row)["execution_eligible"])
+        for field,value in (("id",85),("symbol","XAUTUSD"),("state","expired"),
+                            ("trading_status","halted"),("contract_value","0.01"),("tick_size","1")):
+            with self.assertRaises(ValueError):
+                verify_product(dict(row,**{field:value}))
+
 if __name__=="__main__":
     unittest.main()
