@@ -10,6 +10,10 @@ def plan(*,size,entry,mark,stop,target,favorable,atr,initial_risk,tick,aligned,f
     base=dict(symbol="BTCUSD",side="sell" if side==1 else "buy",size=str(abs(q)),reduce_only=True)
     if side*(m-old)<=0:
         return dict(action="exit",reason="stop_crossed",orders=[dict(base,kind="market")])
+    if side*(tp-m)<=0:
+        return dict(action="exit",reason="target_crossed",orders=[dict(base,kind="market")])
+    if q!=q.to_integral_value() or old%t or tp%t:
+        raise ValueError("invalid contract lot or existing trigger tick")
     sl=intelligent_stop(side,float(e),float(old),float(f),float(a),float(r),cost_fraction=cost_fraction)
     profit=intelligent_profit(side,float(e),float(m),float(r),float(a),aligned,opposing_flow=flow)
     candidate=Decimal(str(sl["stop"]))
