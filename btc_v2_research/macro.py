@@ -7,6 +7,11 @@ from urllib.request import Request,build_opener,HTTPRedirectHandler
 from concurrent.futures import ThreadPoolExecutor
 
 SERIES={"broad_dollar":"DTWEXBGS","treasury_10y":"DGS10","real_yield_10y":"DFII10","fed_effective_rate":"DFF","sp500":"SP500","vix":"VIXCLS"}
+SERIES.update(fed_assets="WALCL", cpi="CPIAUCSL", producer_prices="PPIACO",
+              pce_prices="PCEPI", payrolls="PAYEMS", unemployment="UNRATE")
+FREQUENCY = {"WALCL": "weekly", **dict.fromkeys(
+    ("CPIAUCSL", "PPIACO", "PCEPI", "PAYEMS", "UNRATE"), "monthly")}
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
@@ -26,7 +31,7 @@ def parse(raw,series,today):
         raise ValueError("no valid observations")
     day,value=rows[-1]
     return {"observation_date":day.isoformat(),"value":value,"previous_value":rows[-2][1] if len(rows)>1 else None,
-            "calendar_age_days":(today-day).days,"publication_time_verified":False,"frequency":"daily"}
+            "calendar_age_days":(today-day).days,"publication_time_verified":False,"frequency":FREQUENCY.get(series,"daily")}
 
 def fetch(series):
     url="https://fred.stlouisfed.org/graph/fredgraph.csv?id="+series

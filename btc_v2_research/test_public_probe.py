@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import MagicMock as Mock
 from urllib.error import HTTPError
 from btc_v2_research.public_probe import validate, probe, freshness
 
