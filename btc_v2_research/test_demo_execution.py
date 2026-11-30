@@ -145,5 +145,23 @@ class ExecutionTests(unittest.TestCase):
         self.assertTrue(assess(**dict(args,positions=[dict(p,size="-5")],
                                      orders=[dict(o,side="buy",trigger="91000")]))["takeover_candidate"])
 
+    def test_adaptive_protection(self):
+        from btc_v2_research.demo_protection import plan
+        args=dict(size=5,entry=90000,mark=91500,stop=89000,target=92000,
+                  favorable=91500,atr=500,initial_risk=1000,tick="0.1",aligned=True)
+        result=plan(**args)
+        self.assertEqual(result["action"],"protect")
+        self.assertGreater(float(result["orders"][0]["trigger"]),90000)
+        self.assertTrue(all(o["reduce_only"] for o in result["orders"]))
+        self.assertEqual(plan(**dict(args,mark=92000))["reason"],"target_crossed")
+        self.assertEqual(plan(**dict(args,mark=89000))["reason"],"stop_crossed")
+        short=dict(args,size=-5,mark=88500,stop=91000,target=88000,favorable=88500)
+        self.assertLess(float(plan(**short)["orders"][0]["trigger"]),90000)
+        self.assertEqual(plan(**dict(short,mark=88000))["reason"],"target_crossed")
+        with self.assertRaises(ValueError):
+            plan(**dict(args,size="1.5"))
+        with self.assertRaises(ValueError):
+            plan(**dict(args,stop="89000.01"))
+
 if __name__=="__main__":
     unittest.main()
