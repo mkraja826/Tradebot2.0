@@ -33,6 +33,10 @@ jobs:
       - name: Compare frozen candidates
         run: |
           python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-11-01' +%s)" "$(date -u -d '2026-11-29' +%s)" > /tmp/intraday/report.json
+      - name: Generate cost and regime diagnostics
+        run: |
+          python -m btc_v2_research.intraday_diagnosis /tmp/intraday/report.json > /tmp/intraday/diagnosis.json
+          python -m btc_v2_research.intraday_regime_report /tmp/intraday/report.json > /tmp/intraday/regimes.json
       - uses: actions/upload-artifact@v4
         with:
           name: btc-v2-intraday-evidence
