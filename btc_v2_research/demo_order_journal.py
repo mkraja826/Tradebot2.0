@@ -38,6 +38,8 @@ class OrderJournal:
         with self.db:
             if self.db.execute("UPDATE intents SET state=? WHERE id=? AND state='uncertain'",(state,oid)).rowcount!=1:
                 raise ValueError("intent not awaiting reconciliation")
+    def owned_ids(self):
+        return {row[0] for row in self.db.execute("SELECT id FROM intents WHERE state IN ('uncertain','confirmed')")}
     def pending(self):
         return self.db.execute("SELECT id,event,payload,state FROM intents WHERE state IN ('reserved','uncertain') ORDER BY rowid").fetchall()
     def close(self):
