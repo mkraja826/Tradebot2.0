@@ -4,9 +4,26 @@ from btc_v2_research.intraday_risk import bracket
 from btc_v2_research.replay import summarize
 
 CANDIDATES=("continuation","breakout_retest","sweep_reversal")
+EXPERIMENTS=("v2_a","v2_b","v2_c")
+
+def candidate_side(context,candidate):
+    signals=context.get("candidates",{})
+    if candidate in CANDIDATES:
+        return signals.get(candidate,0)
+    r=context.get("regime",{})
+    trend=r.get("trend")
+    side=signals.get("continuation",0)
+    if candidate=="v2_a":
+        return side if (side==1 and trend=="bullish") or (side==-1 and trend=="bearish") else 0
+    if candidate=="v2_b":
+        return -1 if side==-1 and trend=="bearish" else 0
+    if candidate=="v2_c":
+        return signals.get("sweep_reversal",0) if trend=="range_or_weak" and r.get("volatility")=="low" else 0
+    raise ValueError("unknown candidate")
+
 
 def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,funding_8h=.0001):
-    if candidate not in CANDIDATES or start>=end or min(fee,slip,funding_8h)<0:
+    if candidate not in CANDIDATES+EXPERIMENTS or start>=end or min(fee,slip,funding_8h)<0:
         raise ValueError("invalid scenario")
     cash=1.
     curve=[cash]
@@ -23,7 +40,7 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
         o,h,l,c=(float(b[k]) for k in ("open","high","low","close"))
         if pos is None and cash>0:
             s=signal(five,fifteen,hour,t)
-            side=s.get("candidates",{}).get(candidate,0)
+            side=candidate_side(s,candidate)
             if side:
                 e=o*(1+side*slip)
                 risk=bracket(e,side,s["atr"])
