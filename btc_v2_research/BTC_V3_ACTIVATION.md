@@ -58,6 +58,28 @@ Four root-controlled artifacts (`execution_acceptance.json`,
 `passed: true`, the exact `revision`, and actual verification evidence. Their
 hashes bind the review; a hash is not evidence that a check passed.
 
+The isolated browser service is now implemented in `demo_approval_web.py` and its
+actual browser asset has a separate Node regression suite. The service binds only
+127.0.0.1:18769 as recoverbtcapproval and holds no exchange credentials. It verifies
+Cloudflare Access signatures and enrolled operator subject before serving even
+static assets. It validates the exact root review and UV-required assertion, then
+spools one bounded assertion in its private directory. HTTP cannot publish grants.
+The root verifier independently consumes the nonce and publishes the scoped grant
+only after the final operator ceremony. A single grant supports multiple distinct
+transactions until expiry/revocation; the journal still prevents duplicate sends.
+
+`python -m btc_v2_research.deploy.install_approval --expected-revision EXACT_SHA`
+provisions the public verifier from the existing Admin registry using read-only
+SQLite, matching the configured operator, RP, origin and Access subject. It does
+not copy API keys or mutate the Admin registry. Existing disabled BTC credentials
+remain disabled. Only the isolated BTC approval service is installed/restarted.
+No Admin gateway or tunnel is modified by this installer.
+
+Publication through the existing Admin tunnel is separately reviewed in
+`deploy/BTC_APPROVAL_ROUTE_REVIEW.md` and must be separately authorized. Until its
+identity policy, ingress and external behavior are verified, the public approval
+URL is proposed, not ready.
+
 Prepare, without activating:
 
 ```sh
@@ -65,7 +87,12 @@ sudo /opt/recover-btc-v3/venv/bin/python -B -m btc_v2_research.demo_activation p
   --revision EXACT_TESTED_SHA --artifacts /etc/recover-btc-v3/acceptance --duration 3600
 ```
 
-The browser must display the full request and obtain `navigator.credentials.get`
+The root review file must be owned root, group recoverbtcapproval, mode0640. The
+installer adjusts the existing review's read permissions; root must preserve these
+permissions when replacing it with a newly issued request. The exact URL includes
+the canonical request SHA256 in `?request=`. The browser independently verifies
+the displayed request hash and domain-separated challenge before enabling its
+passkey button. It must display the full request and obtain `navigator.credentials.get`
 at `https://tradingbot.micirql.com`, RP `tradingbot.micirql.com`, with the returned
 challenge, expected credential and `userVerification: required`. **Preparing a
 request does not provide a browser endpoint.** An approved protected approval UI
