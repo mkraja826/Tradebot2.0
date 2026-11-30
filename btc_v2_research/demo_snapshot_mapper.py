@@ -22,3 +22,14 @@ def map_snapshot(*, binding, wallet_rows, product_rows, position_rows, order_row
     o=orders(order_rows,products)
     return dict(wallet=wallet,product=product,positions=p,orders=o,
                 execution_eligible=False)
+
+
+def collect_snapshot(*, transport, binding):
+    """Retrieve complete snapshots; fail on any unavailable or invalid response."""
+    wallet=transport.get("/v2/wallet/balances")
+    binding.check_wallet(wallet)
+    products=transport.pages("/v2/products")
+    position_rows=transport.get("/v2/positions")
+    order_rows=transport.pages("/v2/orders", {"state":"open,pending"})
+    return map_snapshot(binding=binding,wallet_rows=wallet,product_rows=products,
+                        position_rows=position_rows,order_rows=order_rows)
