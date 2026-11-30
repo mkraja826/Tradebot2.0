@@ -1,5 +1,5 @@
 """Research-only replay. Funding is a scenario, not observed settlement."""
-from btc_v2_research.intraday_signals import signal
+from btc_v2_research.intraday_signals import SignalCache
 from btc_v2_research.intraday_risk import bracket
 from btc_v2_research.replay import summarize
 from btc_v2_research.adaptive_exits import initial_stop,intelligent_stop,intelligent_profit
@@ -32,6 +32,7 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
     qa=WeightedQA() if candidate=='weighted_regime' else None
     exit_updates={}
     feature_rejections={}
+    signals=SignalCache(five,fifteen,hour)
     cash=1.
     curve=[cash]
     trades=[]
@@ -46,7 +47,7 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
         m=mark[t]
         o,h,l,c=(float(b[k]) for k in ("open","high","low","close"))
         if pos is None and cash>0:
-            s=signal(five,fifteen,hour,t)
+            s=signals.signal(t)
             if candidate in ("flow_breakout","weighted_regime"):
                 decision=feature_evaluator(s,t)
                 if qa is not None:
@@ -113,7 +114,7 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
                 pos["funding"]+=payment
                 cash+=payment
         if adaptive_exits and pos is not None:
-            context=signal(five,fifteen,hour,t+300)
+            context=signals.signal(t+300)
             atr=context.get("atr")
             if atr is not None and atr>0:
                 pos["favorable"]=max(pos["favorable"],h) if s==1 else min(pos["favorable"],l)
