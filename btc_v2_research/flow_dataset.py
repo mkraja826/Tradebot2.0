@@ -17,7 +17,8 @@ def assemble(start,end):
     day=start
     while day<end:
         d=day.isoformat()
-        f,o=fetch_day(d),fetch_oi(d)
+        rejected_oi=[]
+        f,o=fetch_day(d),fetch_oi(d,quarantine=rejected_oi)
         depth_status='available'
         try:
             b=fetch_depth(d)
@@ -32,7 +33,7 @@ def assemble(start,end):
         oi.extend(o)
         book.extend(b)
         months.add(d[:7])
-        coverage.append(dict(day=d,flow=len(f),oi=len(o),depth=len(b),paired=sum(r["paired"] for r in b),depth_status=depth_status))
+        coverage.append(dict(day=d,flow=len(f),oi=len(o),depth=len(b),paired=sum(r["paired"] for r in b),depth_status=depth_status,oi_quarantine=rejected_oi))
         day+=timedelta(days=1)
     unique={}
     for month in sorted(months):
