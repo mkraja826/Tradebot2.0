@@ -1,5 +1,7 @@
 """Historical research features; no verified live availability."""
 from datetime import date,timedelta
+import json,os
+from pathlib import Path
 from urllib.error import HTTPError
 from btc_v2_research.flow_history import fetch_day
 from btc_v2_research.derivatives_history import fetch_oi,fetch_funding
@@ -11,6 +13,15 @@ def assemble(start,end):
     start,end=date.fromisoformat(start),date.fromisoformat(end)
     if not 0<(end-start).days<=31:
         raise ValueError("require 1 to 31 days")
+    cache=os.environ.get('BTC_RESEARCH_FLOW_CACHE')
+    target=Path(cache)/f'{start}_{end}.json' if cache else None
+    if target is not None and target.is_file():
+        if target.stat().st_size>128*1024*1024:
+            raise ValueError('cached dataset exceeds limit')
+        data=json.loads(target.read_text())
+        if data['window']!=[str(start),str(end)]:
+            raise ValueError('cache window mismatch')
+        return tuple(AsOf(rows) for rows in data['rows']),data['coverage']
     flow,oi,book,funding=[],[],[],[]
     months=set()
     coverage=[]
@@ -43,7 +54,15 @@ def assemble(start,end):
                 raise ValueError("conflicting funding observation")
             unique[t]=r
     funding=[unique[t] for t in sorted(unique)]
-    indexes=(AsOf(reconstruct(flow)),AsOf(oi),AsOf(funding),AsOf(book))
+    rows=[reconstruct(flow),oi,funding,book]
+    indexes=tuple(AsOf(r) for r in rows)
+    if target is not None and all(r['depth_status']=='available' and not r['oi_quarantine'] for r in coverage):
+        raw=json.dumps(dict(window=[str(start),str(end)],rows=rows,coverage=coverage),allow_nan=False,separators=(',',':'))
+        if len(raw.encode())<=128*1024*1024:
+            target.parent.mkdir(parents=True,exist_ok=True)
+            temp=target.with_suffix('.tmp')
+            temp.write_text(raw)
+            temp.replace(target)
     return indexes,coverage
 
 def evaluator(indexes):
