@@ -231,6 +231,15 @@ class EngineTests(unittest.TestCase):
         self.assertIsNotNone(self.journal.owned_order(200))
         self.assertIsNotNone(self.journal.owned_order(201))
 
+    def test_restart_retains_original_entry_time_for_bracket_ownership(self):
+        self.venue.mode="timeout_after";self.entry();self.venue.mode=None;self.now+=60
+        size=self.venue.positions[0]["size"]
+        stop=protective(200,trigger="59000",size=size);stop["side"]="sell"
+        target=protective(201,kind="take_profit_order",trigger="62000",size=size);target["side"]="sell"
+        self.venue.orders.update({200:stop,201:target})
+        self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
+        self.assertEqual(self.journal.state("position")["entry_started_at"],NOW)
+
     def test_mismatched_atomic_child_is_not_claimed(self):
         self.entry();size=self.venue.positions[0]["size"]
         stop=protective(200,trigger="58999",size=size);stop["side"]="sell"

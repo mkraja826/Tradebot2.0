@@ -205,7 +205,8 @@ class Engine:
             except (ValueError,KeyError,TypeError,ArithmeticError):
                 matched=False
             if matched:
-                position_state=self._entry_state(payload["fields"],snapshot,intent) if action=="entry" else None
+                position_state=self._entry_state(payload["fields"],snapshot,intent,
+                    started_at=payload["prepared_at"]) if action=="entry" else None
                 self.journal.acknowledge(intent,row,position_state)
         saved=self.journal.state("position")
         position=snapshot["positions"]
@@ -248,11 +249,12 @@ class Engine:
         self.journal.save_state("position",None)
         return self.qa("recovery",status="flat",reason="authenticated_flat")
 
-    def _entry_state(self,fields,snapshot,intent):
+    def _entry_state(self,fields,snapshot,intent,*,started_at=None):
         return dict(position=[],entry_intent=intent,favorable=snapshot["mark"],
             initial_risk=str(abs(number(snapshot["mark"])-number(fields["stop"]))),
             maximum_size=fields["size"],direction=1 if fields["side"]=="buy" else -1,
-            position_seen=False,entry_fields=fields,entry_started_at=snapshot["captured_at"])
+            position_seen=False,entry_fields=fields,
+            entry_started_at=snapshot["captured_at"] if started_at is None else started_at)
 
     def _discover_brackets(self,snapshot,saved):
         """Bind unique children to the positively acknowledged atomic bracket.
@@ -378,7 +380,8 @@ class Engine:
                 trigger=number(fields["trigger"]);mark=number(snapshot["mark"])
                 if trigger<=0 or trigger%Decimal("0.1") or (trigger-mark)*size*(-1 if kind=="stop_loss_order" else 1)<=0:
                     raise ValueError("invalid_protection_trigger")
-        payload=dict(symbol="BTCUSD",action=action,target=target,fields=fields)
+        payload=dict(symbol="BTCUSD",action=action,target=target,fields=fields,
+                     prepared_at=snapshot["captured_at"])
         intent,state=self.journal.reserve(event,payload)
         if state!="reserved":
             return self.qa("execution",status=state,action=action,duplicate=True)
