@@ -26,7 +26,18 @@ def market_context(*,five,fifteen,hour,asof,flow=None,oi=None,funding=None,book=
         raise ValueError("invalid evaluation time")
     # Caller supplies validated, ordered BTC candle histories.
     for rows,step in ((five,300),(fifteen,900),(hour,3600)):
+        if not isinstance(rows,list) or not rows:
+            raise ValueError("missing candle history")
+        for row in rows:
+            o,h,l,c=(float(row[k]) for k in ("open","high","low","close"))
+            if not all(math.isfinite(v) and v>0 for v in (o,h,l,c)) or l>min(o,c) or h<max(o,c):
+                raise ValueError("invalid candle prices")
         times=[r["time"] for r in rows]
+        if any(type(t) is not int or t<=0 for t in times):
+            raise ValueError("invalid candle timestamps")
+        completed=[t for t in times if t+step<=asof]
+        if not completed or asof-(completed[-1]+step)>=step:
+            raise ValueError("stale completed candles")
         if any(t%step for t in times) or any(b-a!=step for a,b in zip(times,times[1:])):
             raise ValueError("invalid candle continuity")
     context=signal(five,fifteen,hour,asof)
