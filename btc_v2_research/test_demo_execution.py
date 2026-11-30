@@ -185,5 +185,26 @@ class ExecutionTests(unittest.TestCase):
             with exclusive_worker(directory):
                 pass
 
+    def test_authenticated_snapshot_collection(self):
+        from unittest.mock import Mock
+        from btc_v2_research.demo_snapshot_mapper import collect_snapshot
+        from btc_v2_research.demo_account_binding import Binding
+        transport=Mock()
+        product=dict(id=84,symbol="BTCUSD",state="live",trading_status="operational",
+                     contract_type="perpetual_futures",contract_value="0.001",tick_size="0.1")
+        transport.get.side_effect=[[{"user_id":11}],[{"product_id":84,"size":"5"}]]
+        transport.pages.side_effect=[[product],[dict(id=123,product_id=84,side="sell",
+            reduce_only=True,size=5,unfilled_size=5,stop_order_type="stop_loss_order",client_order_id="legacy")]]
+        report=collect_snapshot(transport=transport,binding=Binding("11","22","33"))
+        self.assertEqual(report["positions"][0]["size"],"5")
+        self.assertEqual(report["orders"][0]["kind"],"stop")
+        self.assertFalse(report["execution_eligible"])
+        self.assertFalse(report["wallet"]["parent_membership_verified"])
+        transport.reset_mock()
+        transport.get.side_effect=[[{"user_id":33}]]
+        with self.assertRaises(ValueError):
+            collect_snapshot(transport=transport,binding=Binding("11","22","33"))
+        transport.pages.assert_not_called()
+
 if __name__=="__main__":
     unittest.main()
