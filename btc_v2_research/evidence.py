@@ -5,6 +5,7 @@ import io
 import json
 import math
 from datetime import datetime, timezone
+from xml.etree.ElementTree import ParseError
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 
@@ -87,7 +88,7 @@ def inspect(name):
         if len(raw)>2**21:
             raise ValueError("size bound exceeded")
         report.update(status="observed", observation=decode(name,raw.decode("utf-8-sig"),now))
-    except (OSError,ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
+    except (OSError,ValueError,TypeError,KeyError,IndexError,OverflowError,ParseError) as exc:
         report.update(status="unavailable", error=type(exc).__name__)
         if isinstance(exc,HTTPError):
             report.update(http=exc.code,retry_after=exc.headers.get("Retry-After"))

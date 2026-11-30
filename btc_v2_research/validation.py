@@ -103,7 +103,12 @@ if __name__=="__main__":
     args=p.parse_args()
     from contextlib import nullcontext
     with (args.journal.open("x") if args.journal else nullcontext()) as fp:
-        result=study(*load(args.path,args.kind),args.start_year,
-                     audit=(lambda event: fp.write(json.dumps({**event,"qa_issues":inspect_decision(event)["issues"]},allow_nan=False)+"\n")) if fp else None)
+        try:
+            result=study(*load(args.path,args.kind),args.start_year,
+                         audit=(lambda event: fp.write(json.dumps({**event,"qa_issues":inspect_decision(event)["issues"]},allow_nan=False)+"\n")) if fp else None)
+        except (ValueError, OSError, KeyError, TypeError, ArithmeticError) as exc:
+            if fp:
+                fp.write(json.dumps({"status":"research_error","error":type(exc).__name__,"detail":str(exc)})+"\n")
+            raise
     print(json.dumps({"source":args.kind,"sha256":hashlib.sha256(source_bytes(args.path)).hexdigest(),**result},
                      allow_nan=False,indent=2))

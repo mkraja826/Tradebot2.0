@@ -1,0 +1,80 @@
+[
+  {
+    "status": "observed",
+    "channel": "ob_updates",
+    "age_seconds": 0.42789125442504883,
+    "sequence": 13007933,
+    "ask": 60505.5,
+    "bid": 60505.0,
+    "checksum_verified": true,
+    "source_us": 1796010465211679,
+    "last_update_changes": null
+  },
+  {
+    "status": "observed",
+    "channel": "trades",
+    "age_seconds": 0.2767033576965332,
+    "session_cvd_contracts": -30.0,
+    "session_trade_messages": 1,
+    "source_us": 1796010465363486,
+    "coverage": "observed messages; no unique trade ID"
+  },
+  {
+    "status": "observed",
+    "channel": "ob_updates",
+    "age_seconds": 0.08233070373535156,
+    "sequence": 13007988,
+    "ask": 60528.5,
+    "bid": 60528.0,
+    "checksum_verified": true,
+    "source_us": 1796010480651381,
+    "last_update_changes": {
+      "a": {
+        "added_contracts": 1350187.0,
+        "removed_contracts": 1350189.0
+      },
+      "b": {
+        "added_contracts": 1853650.0,
+        "removed_contracts": 1853650.0
+      }
+    }
+  },
+  {
+    "status": "observed",
+    "channel": "trades",
+    "age_seconds": 0.29436254501342773,
+    "session_cvd_contracts": -121.0,
+    "session_trade_messages": 46,
+    "source_us": 1796010480798481,
+    "coverage": "observed messages; no unique trade ID"
+  },
+  {
+    "status": "observed",
+    "channel": "ob_updates",
+    "age_seconds": 0.07873773574829102,
+    "sequence": 13008043,
+    "ask": 60538.5,
+    "bid": 60538.0,
+    "checksum_verified": true,
+    "source_us": 1796010495868904,
+    "last_update_changes": {
+      "a": {
+        "added_contracts": 1318642.0,
+        "removed_contracts": 1318642.0
+      },
+      "b": {
+        "added_contracts": 1851475.0,
+        "removed_contracts": 1851588.0
+      }
+    }
+  },
+  {
+    "status": "observed",
+    "channel": "trades",
+    "age_seconds": 0.49172115325927734,
+    "session_cvd_contracts": -536.0,
+    "session_trade_messages": 86,
+    "source_us": 1796010496087975,
+    "coverage": "observed messages; no unique trade ID"
+  }
+]

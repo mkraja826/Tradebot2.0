@@ -55,7 +55,7 @@ def health(directory):
         for name,stamp,body in db.execute("SELECT source,ts,body FROM events WHERE id IN "
                     "(SELECT MAX(id) FROM events GROUP BY source)"):
             states[name]={"age_seconds":time.time()-stamp,"status":json.loads(body).get("status")}
-        limits={"market":180,"book":90,"flow":90,"liquidations":90,"context":8*3600,"decision":8*3600}
+        limits={"market":180,"book":90,"flow":90,"liquidations":90,"context":8*3600,"decision":8*3600,"delta/ob_updates":90,"delta/trades":90}
         ok=all(name in states and 0<=states[name]["age_seconds"]<=limit and
                states[name]["status"] in ("complete","observed","message_received")
                for name,limit in limits.items())

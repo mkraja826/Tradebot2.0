@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from pathlib import Path
-from btc_v2_research import book_stream,trade_stream,liquidation_stream,evidence,daily
+from btc_v2_research import book_stream,trade_stream,liquidation_stream,evidence,daily,delta_stream
 from btc_v2_research.qa import Journal,health
 from btc_v2_research.runner import cycle
 from btc_v2_research.storage import ResearchStore
@@ -45,6 +45,7 @@ async def run(path):
             group.create_task(periodic("market",15,lambda:snapshot(path)))
             group.create_task(periodic("context",6*3600,evidence.audit))
             group.create_task(periodic("decision",6*3600,daily.collect))
+            group.create_task(delta_stream.run(lambda r:emit("delta/"+r.get("channel","connection"),r)))
             for name,module in (("book",book_stream),("flow",trade_stream),("liquidations",liquidation_stream)):
                 group.create_task(module.run(lambda row,n=name:emit(n,row)))
     finally:
