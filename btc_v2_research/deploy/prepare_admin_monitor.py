@@ -13,7 +13,8 @@ def prepare(source,output):
     if head!=ADMIN_BASE:raise ValueError("review_exact_admin_base_first")
     relative="admin_mcp/tb2_admin.py"
     committed=subprocess.check_output(["git","-C",str(source),"show",head+":"+relative])
-    if (source/relative).read_bytes()!=committed:raise ValueError("admin_worktree_modified")
+    if (source/relative).read_bytes().replace(b"\r\n",b"\n")!=committed.replace(b"\r\n",b"\n"):
+        raise ValueError("admin_worktree_modified")
     text=committed.decode()
     anchor="def register(server, release_manager=None, operation_manager=None):\n"
     if text.count(anchor)!=1:raise ValueError("unexpected_registration_function")
