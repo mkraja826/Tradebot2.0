@@ -16,8 +16,13 @@ def main():
         directory=Path(d);public=directory/'public.json';private=directory/'btc-demo.env'
         public.write_text(json.dumps({'test_public_verifier':True}));os.chown(public,0,gid);os.chmod(public,0o640)
         private.write_text('TEST_ONLY_NO_CREDENTIALS');os.chmod(private,0o600)
-        code='from btc_v2_research.demo_activation import secure_document;import sys;assert secure_document(sys.argv[1])["test_public_verifier"]'
-        command=['setpriv','--reuid=65534','--regid='+str(gid),'--clear-groups',sys.executable,'-c',code,str(public)]
+        # A private developer checkout/venv must not itself determine this test's
+        # result. Copy the exact stdlib-only verifier module into the root-owned
+        # sandbox and use the public base interpreter for the unprivileged child.
+        module=directory/'demo_activation.py'
+        module.write_bytes(Path(__file__).resolve().parents[1].joinpath('demo_activation.py').read_bytes());os.chmod(module,0o644)
+        code='import sys;sys.path.insert(0,sys.argv[2]);from demo_activation import secure_document;assert secure_document(sys.argv[1])["test_public_verifier"]'
+        command=['setpriv','--reuid=65534','--regid='+str(gid),'--clear-groups',os.path.realpath(sys._base_executable),'-c',code,str(public),str(directory)]
         assert subprocess.run(command,capture_output=True).returncode!=0
         configure_directory(directory,group='nogroup')
         assert directory.stat().st_mode&0o777==0o750
