@@ -163,5 +163,27 @@ class ExecutionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan(**dict(args,stop="89000.01"))
 
+    def test_runtime_readiness(self):
+        from btc_v2_research.demo_runtime_readiness import ReadinessEvidence, assess
+        from dataclasses import replace
+        evidence=ReadinessEvidence()
+        self.assertFalse(assess(evidence)["commissioning_ready"])
+        complete=ReadinessEvidence(**{k:True for k in evidence.__dataclass_fields__})
+        self.assertTrue(assess(complete)["commissioning_ready"])
+        self.assertFalse(assess(complete)["execution_eligible"])
+        for key in evidence.__dataclass_fields__:
+            self.assertFalse(assess(replace(complete,**{key:False}))["commissioning_ready"])
+
+    def test_exclusive_worker_lock(self):
+        from btc_v2_research.demo_worker_lock import exclusive_worker
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            with exclusive_worker(directory):
+                with self.assertRaises(RuntimeError):
+                    with exclusive_worker(directory):
+                        self.fail("duplicate worker acquired lock")
+            with exclusive_worker(directory):
+                pass
+
 if __name__=="__main__":
     unittest.main()
