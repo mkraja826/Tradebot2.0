@@ -31,7 +31,7 @@ class OrderJournal:
     def claim(self,oid):
         # Commit uncertain state BEFORE any network submission.
         with self.db:
-            return self.db.execute("UPDATE intents SET state='uncertain' WHERE id=? AND state='reserved'",(oid,)).rowcount==1
+            return self.db.execute("UPDATE intents SET state='uncertain' WHERE id=? AND state='reserved' AND NOT EXISTS (SELECT 1 FROM intents WHERE state='uncertain')",(oid,)).rowcount==1
     def resolve(self,oid,state):
         if state not in ("confirmed","rejected"):
             raise ValueError("invalid terminal state")
