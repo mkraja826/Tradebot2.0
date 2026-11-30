@@ -1,0 +1,59 @@
+import tempfile,unittest,json
+from btc_v2_research.demo_account_binding import Binding
+from btc_v2_research.demo_execution_contract import AccountIdentity,DEMO_HOST
+from btc_v2_research.demo_gateway import DemoGateway
+from btc_v2_research.demo_order_journal import OrderJournal
+from btc_v2_research.demo_execution_pipeline import execute_simulated,SimulatedTransport
+
+class ExecutionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.binding=Binding("11","22","33")
+        self.journal=OrderJournal(self.tmp.name,"11")
+        self.addCleanup(lambda:self.journal.close())
+        self.gateway=DemoGateway(key="fake",secret="fake",binding=self.binding,
+            identity=AccountIdentity("11","22","demo"),product_id=27,clock=lambda:123456)
+    def execute(self,transport,event="entry-1"):
+        return execute_simulated(gateway=self.gateway,journal=self.journal,transport=transport,
+            event=event,action="entry",wallet_rows=[{"user_id":11}],fields={"side":"buy","size":2})
+    def test_wrong_wallet(self):
+        for uid in (22,33,44):
+            with self.assertRaises(ValueError):
+                self.binding.check_wallet([{"user_id":uid}])
+    def test_distinct_accounts(self):
+        with self.assertRaises(ValueError):
+            Binding("11","11","33")
+    def test_timeout_no_retry(self):
+        t=SimulatedTransport(TimeoutError())
+        self.assertEqual(self.execute(t)["state"],"uncertain")
+        self.assertEqual(self.execute(t)["state"],"uncertain")
+        self.assertEqual(t.calls,1)
+    def test_restart_no_retry(self):
+        t=SimulatedTransport(TimeoutError())
+        self.execute(t)
+        self.journal.close()
+        self.journal=OrderJournal(self.tmp.name,"11")
+        self.assertEqual(self.execute(t)["state"],"uncertain")
+        self.assertEqual(t.calls,1)
+    def test_matching_ack(self):
+        from btc_v2_research.demo_gateway_journal import prepare_intent
+        p=prepare_intent(gateway=self.gateway,journal=self.journal,event="entry-1",
+            action="entry",wallet_rows=[{"user_id":11}],fields={"side":"buy","size":2})
+        t=SimulatedTransport({"success":True,"result":{"id":1,"product_id":27,
+            "client_order_id":p["intent_id"],"state":"open"}})
+        self.assertEqual(self.execute(t)["state"],"confirmed")
+        self.assertEqual(self.execute(t)["state"],"confirmed")
+        self.assertEqual(t.calls,1)
+    def test_reduce_only_stop(self):
+        req=self.gateway.prepare("protect",wallet_rows=[{"user_id":11}],position_size=2,
+            kind="stop",trigger="95",mark="100",tick="0.5",client_order_id="rv3"+"a"*24)
+        self.assertTrue(json.loads(req.data)["reduce_only"])
+        self.assertEqual(json.loads(req.data)["side"],"sell")
+    def test_wrong_trigger(self):
+        with self.assertRaises(ValueError):
+            self.gateway.prepare("protect",wallet_rows=[{"user_id":11}],position_size=2,
+                kind="stop",trigger="105",mark="100",tick="0.5",client_order_id="rv3"+"a"*24)
+
+if __name__=="__main__":
+    unittest.main()
