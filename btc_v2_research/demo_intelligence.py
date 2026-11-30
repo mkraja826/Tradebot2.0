@@ -138,11 +138,22 @@ async def stream(state,stop,*,connect=None):
         try:
             async with connect("wss://stream.bybit.com/v5/public/linear",open_timeout=10,
                                ping_interval=15,ping_timeout=10,max_size=2_000_000,max_queue=64) as ws:
+                subscribed_at=time.time()
                 await ws.send(json.dumps({"op":"subscribe","args":list(TOPICS)}))
-                ack=json.loads(await asyncio.wait_for(ws.recv(),10))
-                if ack.get("op")!="subscribe" or ack.get("success") is not True:
-                    raise ValueError("subscription_not_confirmed")
-                state.connect(time.time());delay=1
+                buffered=[]
+                while True:
+                    remaining=10-(time.time()-subscribed_at)
+                    if remaining<=0:raise ValueError("subscription_timeout")
+                    ack=json.loads(await asyncio.wait_for(ws.recv(),remaining))
+                    received=time.time()
+                    if ack.get("op")=="subscribe":
+                        if ack.get("success") is not True:raise ValueError("subscription_not_confirmed")
+                        break
+                    if ack.get("topic") not in TOPICS or len(buffered)>=64:
+                        raise ValueError("unexpected_or_excessive_pre_ack_data")
+                    buffered.append((ack,received))
+                state.connect(subscribed_at);delay=1
+                for message,received in buffered:state.ingest(message,received)
                 while not stop.is_set():
                     message=json.loads(await asyncio.wait_for(ws.recv(),20))
                     if message.get("op") in ("pong","ping"):continue

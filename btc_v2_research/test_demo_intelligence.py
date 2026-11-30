@@ -1,6 +1,10 @@
 import unittest
+import asyncio
+import json
+import threading
+import time
 from unittest.mock import patch
-from btc_v2_research.demo_intelligence import Intelligence,LiveObservation,TOPICS
+from btc_v2_research.demo_intelligence import Intelligence,LiveObservation,TOPICS,stream
 
 
 class IntelligenceTests(unittest.TestCase):
@@ -63,6 +67,22 @@ class IntelligenceTests(unittest.TestCase):
         self.assertFalse(report["weighted"]["exchange_completeness_verified"])
         self.assertEqual(report["weighted"]["details"]["flow"]["status"],"available")
         with self.assertRaises(ValueError):state.evaluate(dict(asof=1),clock=lambda:400)
+
+    def test_initial_data_before_subscription_ack_is_buffered(self):
+        stop=threading.Event();state=Intelligence();now=time.time()
+        data=dict(topic=TOPICS[2],type="snapshot",ts=int(now*1000),
+            data=dict(symbol="BTCUSDT",openInterest="100",fundingRate="0.0001",fundingIntervalHour="8"))
+        class WS:
+            def __init__(self):self.messages=[data,dict(op="subscribe",success=True)]
+            async def __aenter__(self):return self
+            async def __aexit__(self,*args):return False
+            async def send(self,payload):pass
+            async def recv(self):
+                message=self.messages.pop(0)
+                if not self.messages:stop.set()
+                return json.dumps(message)
+        asyncio.run(stream(state,stop,connect=lambda *args,**kwargs:WS()))
+        self.assertIsNotNone(state.observations(time.time())["funding"])
 
 
 if __name__=="__main__":unittest.main()
