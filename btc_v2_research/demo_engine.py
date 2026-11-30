@@ -292,7 +292,8 @@ class Engine:
             if row["id"]!=target or row["state"] not in ("open","pending","closed"):
                 return False
             return (row["reduce_only"] is True and number(row["stop_price"])==number(fields["trigger"])
-                    and row["unfilled_size"]==fields["size"])
+                    and row["unfilled_size"]==fields["size"] and row["side"]==fields["side"]
+                    and row["stop_order_type"]==fields["kind"])
         if row["client_order_id"]!=intent or row["side"]!=fields["side"] or row["size"]!=fields["size"]:
             return False
         if row["state"] not in ("open","pending","closed") or row["reduce_only"] is not (action!="entry"):
@@ -345,6 +346,9 @@ class Engine:
             return self.qa("execution",status="blocked",action=action,reason=recovery["reason"])
         position=snapshot["positions"]
         target=None
+        if action=="exit" and any(o["reduce_only"] is True and o["stop_order_type"] is None
+                                 and o["unfilled_size"]>0 for o in snapshot["orders"]):
+            return self.qa("execution",status="blocked",action=action,reason="exit_fill_in_progress")
         if action=="entry":
             if recovery["status"]!="flat" or fields["size"]!=snapshot["sizing"]["quantity"] or fields["size"]<=0:
                 raise ValueError("entry_state_or_sizing_mismatch")
@@ -377,6 +381,7 @@ class Engine:
                     raise ValueError("unsafe_amendment")
                 if row["stop_order_type"] not in ("stop_loss_order","take_profit_order"):
                     raise ValueError("unrecognized_protection")
+                fields["kind"]=row["stop_order_type"];fields["side"]=row["side"]
                 if row["stop_order_type"]=="stop_loss_order" and (number(fields["trigger"])-number(row["stop_price"]))*size<0:
                     raise ValueError("stop_widening_prohibited")
             if action in ("protect","amend"):

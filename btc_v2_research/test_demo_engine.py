@@ -73,9 +73,10 @@ class Venue:
                 row.update(unfilled_size=data["size"]-filled,state="open" if self.mode=="partial" else "closed")
                 self.positions=[dict(product_id=84,product_symbol="BTCUSD",size=filled if data["side"]=="buy" else -filled,entry_price="60000")]
             elif data.get("stop_order_type") is None:
-                row.update(state="closed",unfilled_size=0)
+                filled=data["size"]//2 if self.mode=="partial" else data["size"]
+                row.update(state="open" if self.mode=="partial" else "closed",unfilled_size=data["size"]-filled)
                 old=self.positions[0]["size"]
-                new=old-data["size"] if old>0 else old+data["size"]
+                new=old-filled if old>0 else old+filled
                 self.positions=[] if new==0 else [dict(self.positions[0],size=new)]
             self.orders[row["id"]]=row
         if self.mode=="timeout_after":raise TimeoutError("secret upstream response")
@@ -163,6 +164,13 @@ class EngineTests(unittest.TestCase):
         result=self.engine.execute(self.snapshot(),event="resize",action="amend",order_id=10,trigger="60500")
         self.assertEqual(result["status"],"confirmed")
         self.assertEqual(self.venue.orders[10]["unfilled_size"],20)
+
+    def test_partial_exit_cannot_create_another_exit_intent(self):
+        self.adopt();self.venue.mode="partial"
+        self.assertTrue(self.engine.execute(self.snapshot(),event="exit-first",action="exit",side="buy",size=33)["partial_fill"])
+        result=self.engine.execute(self.snapshot(),event="exit-next",action="exit",side="buy",size=17)
+        self.assertEqual(result["reason"],"exit_fill_in_progress")
+        self.assertEqual(len(self.venue.calls),1)
     def test_unowned_order_and_position_increase_block(self):
         self.adopt();self.venue.orders[20]=protective(20)
         self.assertEqual(self.engine.reconcile(self.snapshot())["reason"],"unowned_orders")
