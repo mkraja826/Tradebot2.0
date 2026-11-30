@@ -1,7 +1,6 @@
 """BTCUSD Demo execution/recovery controller. Transmission defaults to disabled.
 
-The commissioning service never instantiates this writer. Live use additionally
-requires an independently provisioned authorization callback and all fresh gates.
+Live use requires an independently provisioned authorization callback and fresh gates.
 No ambiguous operation is retried; recovery uses authenticated GET-by-ID/client ID.
 """
 import hashlib
@@ -154,6 +153,7 @@ class Engine:
             raise ValueError("existing_recovery_state_requires_review")
         self.journal.adopt_snapshot(second["orders"], dict(position=second["positions"],
             adoption_fingerprint=expected, favorable=second["mark"], initial_risk=initial_risk,
+            legacy_recovery_policy="preserve_until_flat" if initial_risk is None and second["positions"] else None,
             maximum_size=abs(second["positions"][0]["size"]) if second["positions"] else 0,
             direction=(1 if second["positions"][0]["size"]>0 else -1) if second["positions"] else 0))
         return self.qa("adoption", status="adopted", order_count=len(second["orders"]),
@@ -163,6 +163,34 @@ class Engine:
         age=self.clock()-snapshot["captured_at"]
         if not 0 <= age <= 30 or snapshot["binding"].btc_id != self.journal.account:
             raise ValueError("stale_or_wrong_account_snapshot")
+
+    def attest_legacy_risk(self, first, second, fingerprint, *, order, fills, client_id,
+                           reserved_stop, reserved_created):
+        """Read-only risk attestation, after stable authenticated production adoption."""
+        from btc_v2_research.demo_legacy_risk import establish
+        for snapshot in (first,second):
+            self._fresh(snapshot)
+            if not all(snapshot["identity"].get(k) is True for k in (
+                    "account_identity_verified","parent_membership_verified","gold_main_isolation_verified")):
+                raise ValueError("identity_unverified")
+        if not 10<=second["captured_at"]-first["captured_at"]<=30:
+            raise ValueError("stable_recovery_window_required")
+        if (self.journal.adoption_fingerprint(first["positions"],first["orders"])!=fingerprint
+                or self.journal.adoption_fingerprint(second["positions"],second["orders"])!=fingerprint
+                or self.journal.pending() or len(second["positions"])!=1
+                or not self._protection(second)["takeover_candidate"]):
+            raise ValueError("risk_attestation_snapshot_changed")
+        saved=self.journal.state("position")
+        if not saved or saved.get("entry_intent") or saved["position"]!=second["positions"]:
+            raise ValueError("legacy_adoption_required")
+        proof=establish(order=order,fills=fills,position=second["positions"][0],
+                        protection=second["orders"],client_id=client_id,account=self.journal.account,
+                        reserved_stop=reserved_stop,reserved_created=reserved_created)
+        if saved.get("initial_risk") is not None and number(saved["initial_risk"])!=number(proof["initial_risk"]):
+            raise ValueError("conflicting_original_risk")
+        saved.update(initial_risk=proof["initial_risk"],original_risk_evidence=proof,legacy_recovery_policy=None)
+        self.journal.save_state("position",saved)
+        return self.qa("original_risk_attestation",status="verified",evidence=proof,execution_effect="none")
 
     def _protection(self, snapshot):
         orders=[]
@@ -226,6 +254,9 @@ class Engine:
         if position and saved is None:
             return self.qa("recovery",status="blocked",reason="position_adoption_required")
         if position:
+            # Upgrade old read-only adoptions without inventing their entry risk.
+            if not saved.get("entry_intent") and saved.get("initial_risk") is None:
+                saved["legacy_recovery_policy"]="preserve_until_flat"
             current=position[0]["size"]
             if abs(current)>saved["maximum_size"] or current*saved["direction"]<=0:
                 return self.qa("recovery",status="blocked",reason="unexpected_position_change")
@@ -343,6 +374,10 @@ class Engine:
         if recovery["status"]=="blocked":
             return self.qa("execution",status="blocked",action=action,reason=recovery["reason"])
         position=snapshot["positions"]
+        saved=self.journal.state("position")
+        if position and saved and saved.get("legacy_recovery_policy")=="preserve_until_flat":
+            return self.qa("execution",status="blocked",action=action,
+                           reason="legacy_position_preserve_until_flat",execution_effect="none")
         target=None
         if action=="exit" and any(o["reduce_only"] is True and o["stop_order_type"] is None
                                  and o["unfilled_size"]>0 for o in snapshot["orders"]):
@@ -447,7 +482,8 @@ class Engine:
             return self.qa("management",status="blocked",reason="stop_repair_requires_review")
         stop=number(stops[0]["stop_price"])
         if not state.get("initial_risk"):
-            return self.qa("management",status="blocked",reason="original_position_risk_requires_review")
+            return self.qa("management",status="blocked",reason="original_position_risk_requires_review",
+                           legacy_recovery_policy="preserve_until_flat",execution_effect="none")
         risk=number(state["initial_risk"])
         if risk<=0:return self.qa("management",status="blocked",reason="initial_risk_unverified")
         target=number(targets[0]["stop_price"]) if targets else entry+(1 if size>0 else -1)*2*risk
@@ -487,7 +523,9 @@ class Engine:
             strategy=decision.get("strategy"),regime=market["context"].get("regime"),
             feature_details=weighted["details"],decision=decision["reason"],
             price_condition_checks=market["context"].get("checks",{}),
-            recovery_status=recovery["status"],execution_eligible=False)
+            recovery_status=recovery["status"],execution_eligible=bool(
+                all(v is True for v in conditions.values()) and
+                getattr(self,"activation_provider",None) is not None and self.activation_provider.active()))
         if snapshot["positions"]:
             if market["context"].get("status")!="observed":return report
             return self.manage(snapshot,atr=market["context"]["atr"],

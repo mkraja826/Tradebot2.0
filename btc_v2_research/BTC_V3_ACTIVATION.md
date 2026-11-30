@@ -1,0 +1,93 @@
+# BTC V3 activation and legacy recovery
+
+The commissioning service defaults to read-only. This deployment does not place,
+amend, cancel or close orders. Gold, Admin, dashboard and feed services are outside
+its installation and runtime scope. No main-account credentials are used.
+
+## Durable recovery
+
+Before a BTC-only restart, back up the production SQLite journal with SQLite's
+backup API while the BTC worker is stopped. Record absence if no journal existed;
+never call an empty file a historical backup. Retain the old unit and revision.
+Adoption requires two authenticated, account-bound snapshots at least ten seconds
+apart with unchanged position/order fingerprint and verified exchange protection.
+Reopen the same production journal and reconcile before starting the worker.
+
+Original risk requires the exact retained legacy client ID, a closed broker entry
+with its original attached stop, and linked fills whose total size and weighted
+entry equal the current position. Current stop distance alone is insufficient.
+`demo_legacy_risk.establish` verifies these facts. `Engine.attest_legacy_risk`
+records the proof hashes and original risk only after stable production adoption.
+History/fill pages must be complete, BTC84-only and read using the BTC Demo key.
+Keep raw broker evidence in a root-only backup, never in GitHub or chat.
+
+If proof is unavailable, the durable `preserve_until_flat` policy blocks **all**
+mutations of the legacy position, including exits and additions of TP, even with
+an otherwise valid activation grant. Existing broker protection remains intact.
+Missing or ambiguous protection is a blocker requiring separate operator review.
+No historical risk is inferred or reset. After two authenticated flat snapshots
+at least ten seconds apart and zero remaining orders, recovery clears this legacy
+state. Only then may a separately activated engine consider new entries.
+
+## Autonomous authorization
+
+`demo_activation.AuthorizationProvider` is wired into the production runtime and
+the final HTTP boundary. It verifies a transaction-bound, UV-required WebAuthn
+assertion over an exact autonomous policy, revision, account hash, evidence hashes,
+nonce and expiry. Root-controlled `/etc/recover-btc-v3/activation.json` and
+`operator-passkeys.json` are required. No environment variable or enable flag can
+substitute for approval. Missing verifier dependencies also fail closed.
+
+Only public operator credential material is provisioned. No passkey private key
+is copied or created. Existing Admin enrollment must be inspected and any public
+credential export reviewed; do not modify its service, registry, routes or tunnel.
+The BTC ledger tracks its own monotonically increasing counters and atomically
+consumes each nonce, including authenticators with zero signature counters.
+An assertion rejected for signature, origin, RP, UV, scope or expiry leaves the
+request unconsumed. If publication fails after approval, `export` republishes the
+same durable grant without reapproval or extending its original expiry.
+
+Root provisions the existing public COSE credential ID/key, enabled status and
+counter under `credentials` in `operator-passkeys.json`. Use mode0640, owner root,
+group recoverbtcv3 and root-controlled parents. Keep the issuance ledger0600.
+Never supply test credentials in production. The installed passkey dependencies
+are separately hash-locked in `requirements-auth.txt`.
+
+Four root-controlled artifacts (`execution_acceptance.json`,
+`account_isolation.json`, `position_recovery.json`, `sizing.json`) must each contain
+`passed: true`, the exact `revision`, and actual verification evidence. Their
+hashes bind the review; a hash is not evidence that a check passed.
+
+Prepare, without activating:
+
+```sh
+sudo /opt/recover-btc-v3/venv/bin/python -B -m btc_v2_research.demo_activation prepare \
+  --revision EXACT_TESTED_SHA --artifacts /etc/recover-btc-v3/acceptance --duration 3600
+```
+
+The browser must display the full request and obtain `navigator.credentials.get`
+at `https://tradingbot.micirql.com`, RP `tradingbot.micirql.com`, with the returned
+challenge, expected credential and `userVerification: required`. **Preparing a
+request does not provide a browser endpoint.** An approved protected approval UI
+supporting this BTC action must exist before asking the operator to approve.
+Do not reuse the unrelated Admin upgrade action or bypass passkey verification.
+
+Only after separate activation approval, root imports the operator's assertion:
+
+```sh
+sudo /opt/recover-btc-v3/venv/bin/python -B -m btc_v2_research.demo_activation approve \
+  --revision EXACT_TESTED_SHA --nonce EXACT_REVIEWED_NONCE --assertion /root/btc-assertion.json
+```
+
+The assertion file must also be root-controlled. The grant lasts at most24hours
+(default1hour); approval itself expires after5minutes. Provider verification runs
+again before each operation and at the HTTP boundary. Expiry or revocation blocks
+transmission; a claimed ambiguous operation is reconciled, never blindly retried.
+Deleting/revoking a grant is an operator action; grants cannot authorize cancellation.
+
+The review explicitly covers BTCUSD product84, verified BTC Demo account only,
+20× leverage,20% equity margin allocation (with available margin/fees checked),
+adaptive SL/TP and the legacy policy above. Every new entry still requires fresh
+identity/evidence, sizing, quote, strategy, coverage and recovery gates. Public
+feed observation does not prove exchange-wide completeness. Macro/positioning
+features unavailable from the current feed must be reported as unavailable.

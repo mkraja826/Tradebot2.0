@@ -1,7 +1,7 @@
-"""Deployable BTC V3 observation service. No order transmission capability.
+"""BTC V3 runtime. Read-only unless a root-provisioned passkey grant is valid.
 
-Do not turn this service into an execution service by adding an enable flag.
-The venue execution and independent identity acceptance gates remain separate.
+No CLI enable flag or environment-variable arm exists. A grant binds revision,
+account, acceptance artifacts, policy and expiry; fresh engine gates still apply.
 """
 import argparse
 import json
@@ -145,12 +145,24 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
         report["exchange_completeness_verified"]=False
     if engine is not None:
         try:
+            provider=getattr(engine,"activation_provider",None)
+            approved=provider is not None and provider.active()
+            report["activation_status"]="approved" if approved else "approval_required"
+            report["mode"]="authorized_demo_execution" if approved else "read_only_commissioning"
             snapshot=engine.snapshot()
             report.update(entry_sizing_verified=snapshot["sizing"]["entry_sizing_verified"],
                           settlement_verified=snapshot["sizing"]["settlement"]=="USD",
                           available_margin_verified=snapshot["sizing"]["quantity"]>0)
             outcome=engine.cycle(snapshot,context) if report.get("market_status")=="observed" else engine.reconcile(snapshot)
             report["engine_status"]=outcome.get("status",outcome.get("event"))
+            report["execution_eligible"]=bool(approved and outcome.get("execution_eligible") is True)
+            saved=engine.journal.state("position")
+            report["orders_adopted"]=bool(saved and saved.get("adoption_fingerprint"))
+            report["legacy_recovery_policy"]=saved.get("legacy_recovery_policy") if saved else None
+            report["original_position_risk_verified"]=bool(saved and saved.get("initial_risk"))
+            report["blockers"]=["activation_approval_required"] if not approved else []
+            if saved and saved.get("legacy_recovery_policy")=="preserve_until_flat":
+                report["blockers"].append("legacy_position_preserve_until_flat")
         except Exception as exc:
             report["engine_error_type"]=type(exc).__name__
             report["engine_status"]="blocked"
@@ -214,7 +226,14 @@ def main():
     transport=DemoTransport(key,secret)
     journal=RecoveryJournal(args.directory,evidence["btc_id"]) if evidence else None
     engine=Engine(journal=journal,transport=transport,evidence=evidence,key=key,secret=secret) if journal else None
-    # Default Engine authorization and HTTP transmission are both disabled.
+    if engine is not None:
+        from btc_v2_research.demo_activation import AuthorizationProvider,AuthorizedSender
+        revision=json.loads((Path(__file__).resolve().parent.parent/"revision.json").read_text())["commit"]
+        provider=AuthorizationProvider(revision=revision,account=evidence["btc_id"])
+        engine.activation_provider=provider
+        engine.authorize=provider
+        engine.sender=AuthorizedSender(provider)
+    # Absent/invalid grant disables both authorization and actual HTTP boundary.
     def writer(directory,report):
         publish(directory,report)
         if args.monitor_directory:
