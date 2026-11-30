@@ -55,5 +55,26 @@ class ExecutionTests(unittest.TestCase):
             self.gateway.prepare("protect",wallet_rows=[{"user_id":11}],position_size=2,
                 kind="stop",trigger="105",mark="100",tick="0.5",client_order_id="rv3"+"a"*24)
 
+    def test_atomic_claim_across_connections(self):
+        a,_=self.journal.reserve("a",{"symbol":"BTCUSD"})
+        b,_=self.journal.reserve("b",{"symbol":"BTCUSD"})
+        other=OrderJournal(self.tmp.name,"11")
+        try:
+            self.assertTrue(self.journal.claim(a))
+            self.assertFalse(other.claim(b))
+            self.journal.resolve(a,"confirmed")
+            self.assertTrue(other.claim(b))
+        finally:
+            other.close()
+    def test_reserved_intents_do_not_deadlock(self):
+        self.journal.reserve("other",{"symbol":"BTCUSD"})
+        t=SimulatedTransport(TimeoutError())
+        self.assertEqual(self.execute(t)["state"],"uncertain")
+        self.assertEqual(t.calls,1)
+    def test_disabled_http_transport(self):
+        from btc_v2_research.demo_http_executor import DemoHTTPExecutor
+        with self.assertRaises(PermissionError):
+            DemoHTTPExecutor().send(None)
+
 if __name__=="__main__":
     unittest.main()
