@@ -28,6 +28,9 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
         raise ValueError("invalid scenario")
     if candidate in ("flow_breakout","weighted_regime") and feature_evaluator is None:
         raise ValueError("historical feature evaluator required")
+    from btc_v2_research.weighted_qa import WeightedQA
+    qa=WeightedQA() if candidate=='weighted_regime' else None
+    exit_updates={}
     feature_rejections={}
     cash=1.
     curve=[cash]
@@ -46,6 +49,8 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
             s=signal(five,fifteen,hour,t)
             if candidate in ("flow_breakout","weighted_regime"):
                 decision=feature_evaluator(s,t)
+                if qa is not None:
+                    qa.record(decision)
                 side=decision["side"]
                 s=dict(s,flow_decision=decision)
                 if not side:
@@ -116,7 +121,9 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
                 pos["target"]=profit["target"]
                 pos["exit_pending"]=profit["exit_requested"]
                 pos["exit_updates"]+=1
+                for reason in (stop_plan["reason"],profit["reason"]):
+                    exit_updates[reason]=exit_updates.get(reason,0)+1
         curve.append(cash if pos is None else cash+pos["side"]*pos["qty"]*(float(m["close"])-pos["entry"]))
         if cash<=0 or curve[-1]<=0:
             raise ValueError("scenario equity exhausted")
-    return {**summarize(curve,trades),"candidate":candidate,"adaptive_exits":adaptive_exits,"risk_rejections":rejected,"feature_rejections":feature_rejections,"funding_assumption":"adverse both sides","ambiguous_bar_policy":"liquidation then stop then target","sharpe_note":"daily_sharpe_zero_rf omitted for intraday data","daily_sharpe_zero_rf":None},trades
+    return {**summarize(curve,trades),"candidate":candidate,"adaptive_exits":adaptive_exits,"entry_qa":qa.report() if qa is not None else None,"exit_update_counts":exit_updates,"risk_rejections":rejected,"feature_rejections":feature_rejections,"funding_assumption":"adverse both sides","ambiguous_bar_policy":"liquidation then stop then target","sharpe_note":"daily_sharpe_zero_rf omitted for intraday data","daily_sharpe_zero_rf":None},trades
