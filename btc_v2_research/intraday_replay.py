@@ -118,7 +118,8 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
                 aligned=context.get("regime",{}).get("trend")==("bullish" if s==1 else "bearish")
                 profit=intelligent_profit(s,e,c,pos["initial_risk"],atr,aligned)
                 pos["stop"]=stop_plan["stop"]
-                pos["target"]=profit["target"]
+                if profit["target"] is not None:
+                    pos["target"]=profit["target"]
                 pos["exit_pending"]=profit["exit_requested"]
                 pos["exit_updates"]+=1
                 for reason in (stop_plan["reason"],profit["reason"]):
