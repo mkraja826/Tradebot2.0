@@ -1,8 +1,6 @@
 name: BTC V3 adaptive exit comparison
 on:
   workflow_dispatch:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
     branches: [btc-v2-market-intelligence]
     paths:
@@ -18,11 +16,13 @@ on:
       - 'btc_v2_research/test_adaptive_exits.py'
       - 'btc_v2_research/flow_*.py'
       - 'btc_v2_research/test_flow*.py'
+concurrency:
+  group: btc-v3-adaptive-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   research:
-    if: github.event_name != 'pull_request' || github.head_ref == 'btc-v2-market-intelligence'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
