@@ -17,3 +17,13 @@ def collect(*, clock=time.time, fetcher=fetch, bars=240):
     if finished<asof or finished-asof>90 or finished//300!=asof//300:
         raise ValueError("snapshot collection exceeded freshness window")
     return result
+
+
+def evaluate_live(*, observations=None, clock=time.time, fetcher=fetch):
+    from btc_v2_research.demo_market_context import market_context
+    candles=collect(clock=clock,fetcher=fetcher)
+    extra={} if observations is None else observations(candles["asof"])
+    allowed={"flow","oi","funding","book","macro","liquidations"}
+    if not isinstance(extra,dict) or set(extra)-allowed:
+        raise ValueError("unexpected observation fields")
+    return market_context(**candles,**extra)
