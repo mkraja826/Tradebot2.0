@@ -22,7 +22,18 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v btc_v2_research.test_intraday btc_v2_research.test_intraday_regime btc_v2_research.test_flow_experiment btc_v2_research.test_adaptive_exits btc_v2_research.test_weighted_entry btc_v2_research.test_weighted_integration btc_v2_research.test_context_scoring
   research:
+    needs: regression
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -30,7 +41,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest -v btc_v2_research.test_intraday btc_v2_research.test_intraday_regime btc_v2_research.test_flow_experiment btc_v2_research.test_adaptive_exits btc_v2_research.test_weighted_entry btc_v2_research.test_weighted_integration btc_v2_research.test_context_scoring
       - name: Download fixed independent public history
         run: |
           mkdir -p /tmp/intraday
