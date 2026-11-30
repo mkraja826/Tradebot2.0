@@ -1,0 +1,36 @@
+[Unit]
+Description=Recover BTC V3 Demo read-only commissioning scanner
+Wants=network-online.target
+After=network-online.target
+Conflicts=recover-demo.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=recoverbtcv3
+Group=recoverbtcv3
+WorkingDirectory=/opt/recover-btc-v3/current
+LoadCredential=btc.env:/etc/recover-btc-v3/btc-demo.env
+ExecStart=/opt/recover-btc-v3/venv/bin/python -B -m btc_v2_research.demo_commission_service --directory /var/lib/recover-btc-v3/commissioning --credentials ${CREDENTIALS_DIRECTORY}/btc.env --interval 60
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=90
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/recover-btc-v3/commissioning
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+MemoryMax=256M
+CPUQuota=20%
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

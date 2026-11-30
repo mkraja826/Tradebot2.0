@@ -9,7 +9,9 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 class DemoTransport:
-    PATHS=frozenset(("/v2/profile","/v2/wallet/balances","/v2/positions","/v2/orders","/v2/products"))
+    PATHS=frozenset(("/v2/profile","/v2/wallet/balances","/v2/positions","/v2/orders","/v2/products",
+                    "/v2/positions/margined","/v2/products/BTCUSD",
+                    "/v2/products/84/orders/leverage","/v2/tickers/BTCUSD"))
     def __init__(self,key,secret,endpoint=DEMO_HOST,clock=time.time,opener=None):
         if endpoint!=DEMO_HOST or not key or not secret:
             raise ValueError("explicit demo credentials required")
