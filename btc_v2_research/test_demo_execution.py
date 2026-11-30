@@ -126,5 +126,24 @@ class ExecutionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 propose_quantity(**dict(args,**changes))
 
+    def test_legacy_takeover(self):
+        from btc_v2_research.demo_takeover import assess
+        p=dict(symbol="BTCUSD",product_id=84,size="5")
+        o=dict(symbol="BTCUSD",product_id=84,id=123,reduce_only=True,side="sell",
+               kind="stop",trigger_method="mark_price",size="5",trigger="89000")
+        args=dict(positions=[p],orders=[o],legacy_stopped=True,identity_verified=True,mark="90000")
+        result=assess(**args)
+        self.assertTrue(result["takeover_candidate"])
+        self.assertFalse(result["execution_eligible"])
+        for changes in ({"legacy_stopped":False},{"identity_verified":False},
+                        {"orders":[]},{"orders":[dict(o,reduce_only=False)]},
+                        {"orders":[dict(o,trigger="91000")]},
+                        {"orders":[dict(o,size="4")]},
+                        {"positions":[dict(p,product_id=85)]}):
+            self.assertFalse(assess(**dict(args,**changes))["takeover_candidate"])
+        self.assertTrue(assess(**dict(args,positions=[],orders=[]))["takeover_candidate"])
+        self.assertTrue(assess(**dict(args,positions=[dict(p,size="-5")],
+                                     orders=[dict(o,side="buy",trigger="91000")]))["takeover_candidate"])
+
 if __name__=="__main__":
     unittest.main()
