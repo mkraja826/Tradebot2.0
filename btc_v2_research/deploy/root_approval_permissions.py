@@ -12,7 +12,9 @@ from btc_v2_research.deploy.install_approval import configure_directory
 def main():
     if os.geteuid()!=0:raise PermissionError('isolated_permissions_test_requires_root')
     gid=grp.getgrnam('nogroup').gr_gid
-    with tempfile.TemporaryDirectory(prefix='recover-btc-permissions-',dir='/opt') as d:
+    # Hosted CI intentionally makes /opt writable for tool-cache installation;
+    # production's verifier must reject it. Use a root-controlled parent instead.
+    with tempfile.TemporaryDirectory(prefix='recover-btc-permissions-',dir='/var/lib') as d:
         directory=Path(d);public=directory/'public.json';private=directory/'btc-demo.env'
         public.write_text(json.dumps({'test_public_verifier':True}));os.chown(public,0,gid);os.chmod(public,0o640)
         private.write_text('TEST_ONLY_NO_CREDENTIALS');os.chmod(private,0o600)
