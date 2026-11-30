@@ -1,0 +1,30 @@
+[Unit]
+Description=Recover BTC V2 isolated public research
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=recover-btc-v2-research
+LogsDirectory=recover-btc-v2-research
+WorkingDirectory=/opt/recover-btc-v2-research/current
+ExecStart=/usr/bin/python3 -I /opt/recover-btc-v2-research/current/collector.pyz collect --directory /var/lib/recover-btc-v2-research
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=256M
+TasksMax=48
+LimitFSIZE=96M
+StandardOutput=append:/var/log/recover-btc-v2-research/service.log
+StandardError=inherit
+
+[Install]
+WantedBy=multi-user.target

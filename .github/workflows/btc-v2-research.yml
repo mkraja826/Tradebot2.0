@@ -1,0 +1,32 @@
+name: BTC V2 research
+on:
+  push:
+    branches: [btc-v2-market-intelligence]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch hash-locked pure Python wheel
+        run: |
+          python -m pip download --no-deps --platform any --only-binary=:all: --require-hashes -r btc_v2_research/requirements-stream.txt -d /tmp/wheels
+      - run: python -m pip install --no-index --no-deps /tmp/wheels/*.whl
+      - run: python -m unittest discover -v -s btc_v2_research
+      - name: Build isolated public research package
+        run: python btc_v2_research/deploy/build.py /tmp/wheels/*.whl /tmp/recover-btc-v2.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recover-btc-v2-research
+          path: /tmp/recover-btc-v2.zip
+          retention-days: 7
+      - name: Reproduce target-venue research metrics from frozen observations
+        run: |
+          python -m btc_v2_research.validation delta btc_v2_research/fixtures/delta-daily.json.gz --start-year 2025 > /tmp/replayed.json
+          diff -u btc_v2_research/reports/delta-replay.json /tmp/replayed.json

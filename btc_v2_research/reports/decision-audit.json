@@ -1,0 +1,292 @@
+{
+  "decision_days": 697,
+  "qa_issues": {
+    "stop_beyond_liquidation": 2
+  },
+  "opened": [
+    {
+      "day": "2025-04-24",
+      "decision_day": "2025-04-23",
+      "signal": {
+        "side": -1,
+        "reason": "range high sweep",
+        "checks": {
+          "trend_strength": false,
+          "long_alignment": false,
+          "short_alignment": false,
+          "weekly_up": false,
+          "weekly_down": true,
+          "retest_up": false,
+          "retest_down": false,
+          "sweep_high": true,
+          "sweep_low": false,
+          "range_oversold": false,
+          "range_overbought": true,
+          "regime": "range",
+          "positive_atr": true
+        },
+        "execution_eligible": false,
+        "stop_distance": 3398.482950936269,
+        "reward_multiple": 1.25,
+        "missing_inputs": [
+          "cvd_divergence"
+        ]
+      },
+      "opened": {
+        "side": -1,
+        "entry": 93603.91040000001,
+        "qty": 4.273325743450991e-05,
+        "margin": 0.2,
+        "before": 1.0,
+        "stop": 97002.39335093628,
+        "target": 89355.80671132967,
+        "funding": 0.0,
+        "opened": "2025-04-24",
+        "fee": 0.00236
+      },
+      "liquidation_mark": 98039.0083990025,
+      "stop": 97002.39335093628,
+      "target": 89355.80671132967,
+      "next_stop": 97002.39335093628,
+      "qa_issues": []
+    },
+    {
+      "day": "2026-06-07",
+      "decision_day": "2026-06-06",
+      "signal": {
+        "side": -1,
+        "reason": "trend breakout retest",
+        "checks": {
+          "trend_strength": true,
+          "long_alignment": false,
+          "short_alignment": true,
+          "weekly_up": false,
+          "weekly_down": true,
+          "retest_up": false,
+          "retest_down": true,
+          "sweep_high": false,
+          "sweep_low": false,
+          "range_oversold": true,
+          "range_overbought": false,
+          "regime": "trend",
+          "positive_atr": true
+        },
+        "execution_eligible": false,
+        "stop_distance": 3751.0356514856066,
+        "reward_multiple": 2.5,
+        "missing_inputs": [
+          "cvd_divergence"
+        ]
+      },
+      "opened": {
+        "side": -1,
+        "entry": 60827.24635,
+        "qty": 5.576442873388086e-05,
+        "margin": 0.16959983220813948,
+        "before": 0.8479991610406974,
+        "stop": 64578.28200148561,
+        "target": 51449.65722128598,
+        "funding": 0.0,
+        "opened": "2026-06-07",
+        "fee": 0.002001278020056046
+      },
+      "liquidation_mark": 63709.33532917706,
+      "stop": 64578.28200148561,
+      "target": 51449.65722128598,
+      "closed": {
+        "opened": "2026-06-07",
+        "closed": "2026-06-07",
+        "exit": "liquidation",
+        "before": 0.8479991610406974,
+        "net": -0.17160111022819546
+      },
+      "qa_issues": [
+        "stop_beyond_liquidation"
+      ]
+    },
+    {
+      "day": "2026-11-21",
+      "decision_day": "2026-11-20",
+      "signal": {
+        "side": -1,
+        "reason": "trend breakout retest",
+        "checks": {
+          "trend_strength": true,
+          "long_alignment": false,
+          "short_alignment": true,
+          "weekly_up": false,
+          "weekly_down": true,
+          "retest_up": false,
+          "retest_down": true,
+          "sweep_high": false,
+          "sweep_low": false,
+          "range_oversold": true,
+          "range_overbought": false,
+          "regime": "breakout",
+          "positive_atr": true
+        },
+        "execution_eligible": false,
+        "stop_distance": 4223.7120101428645,
+        "reward_multiple": 2.5,
+        "missing_inputs": [
+          "cvd_divergence"
+        ]
+      },
+      "opened": {
+        "side": -1,
+        "entry": 58897.3255,
+        "qty": 4.5937437401126275e-05,
+        "margin": 0.1352796101625004,
+        "before": 0.6763980508125019,
+        "stop": 63121.037510142865,
+        "target": 48338.04547464284,
+        "funding": 0.0,
+        "opened": "2026-11-21",
+        "fee": 0.001596299399917505
+      },
+      "liquidation_mark": 61687.971845386535,
+      "stop": 63121.037510142865,
+      "target": 48338.04547464284,
+      "next_stop": 63121.037510142865,
+      "qa_issues": [
+        "stop_beyond_liquidation"
+      ]
+    }
+  ],
+  "closed": [
+    {
+      "day": "2025-05-01",
+      "decision_day": "2025-04-30",
+      "signal": {
+        "side": 0,
+        "reason": "no matching setup",
+        "checks": {
+          "trend_strength": true,
+          "long_alignment": true,
+          "short_alignment": false,
+          "weekly_up": true,
+          "weekly_down": false,
+          "retest_up": false,
+          "retest_down": false,
+          "sweep_high": false,
+          "sweep_low": false,
+          "range_oversold": false,
+          "range_overbought": true,
+          "regime": "trend",
+          "positive_atr": true
+        },
+        "execution_eligible": false,
+        "stop_distance": 4356.251688474866,
+        "reward_multiple": 2.5,
+        "missing_inputs": [
+          "cvd_divergence"
+        ]
+      },
+      "liquidation_mark": 98022.14089766622,
+      "stop": 97002.39335093628,
+      "target": 89355.80671132967,
+      "closed": {
+        "opened": "2025-04-24",
+        "closed": "2025-05-01",
+        "exit": "stop",
+        "before": 1.0,
+        "net": -0.1520008389593026
+      },
+      "qa_issues": []
+    },
+    {
+      "day": "2026-06-07",
+      "decision_day": "2026-06-06",
+      "signal": {
+        "side": -1,
+        "reason": "trend breakout retest",
+        "checks": {
+          "trend_strength": true,
+          "long_alignment": false,
+          "short_alignment": true,
+          "weekly_up": false,
+          "weekly_down": true,
+          "retest_up": false,
+          "retest_down": true,
+          "sweep_high": false,
+          "sweep_low": false,
+          "range_oversold": true,
+          "range_overbought": false,
+          "regime": "trend",
+          "positive_atr": true
+        },
+        "execution_eligible": false,
+        "stop_distance": 3751.0356514856066,
+        "reward_multiple": 2.5,
+        "missing_inputs": [
+          "cvd_divergence"
+        ]
+      },
+      "opened": {
+        "side": -1,
+        "entry": 60827.24635,
+        "qty": 5.576442873388086e-05,
+        "margin": 0.16959983220813948,
+        "before": 0.8479991610406974,
+        "stop": 64578.28200148561,
+        "target": 51449.65722128598,
+        "funding": 0.0,
+        "opened": "2026-06-07",
+        "fee": 0.002001278020056046
+      },
+      "liquidation_mark": 63709.33532917706,
+      "stop": 64578.28200148561,
+      "target": 51449.65722128598,
+      "closed": {
+        "opened": "2026-06-07",
+        "closed": "2026-06-07",
+        "exit": "liquidation",
+        "before": 0.8479991610406974,
+        "net": -0.17160111022819546
+      },
+      "qa_issues": [
+        "stop_beyond_liquidation"
+      ]
+    },
+    {
+      "day": "2026-11-23",
+      "decision_day": "2026-11-22",
+      "signal": {
+        "side": 0,
+        "reason": "no matching setup",
+        "checks": {
+          "trend_strength": true,
+          "long_alignment": false,
+          "short_alignment": true,
+          "weekly_up": false,
+          "weekly_down": true,
+          "retest_up": false,
+          "retest_down": false,
+          "sweep_high": false,
+          "sweep_low": false,
+          "range_oversold": true,
+          "range_overbought": false,
+          "regime": "trend",
+          "positive_atr": true
+        },
+        "execution_eligible": false,
+        "stop_distance": 4531.50423323543,
+        "reward_multiple": 2.5,
+        "missing_inputs": [
+          "cvd_divergence"
+        ]
+      },
+      "liquidation_mark": 61693.27955304112,
+      "stop": 63121.037510142865,
+      "target": 48338.04547464284,
+      "closed": {
+        "opened": "2026-11-21",
+        "closed": "2026-11-23",
+        "exit": "liquidation",
+        "before": 0.6763980508125019,
+        "net": -0.1368759095624179
+      },
+      "qa_issues": []
+    }
+  ]
+}

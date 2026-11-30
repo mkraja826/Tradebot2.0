@@ -1,0 +1,90 @@
+name: BTC V3 adaptive exit comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [btc-v2-market-intelligence]
+    paths:
+      - '.github/workflows/btc-v3-adaptive-exits.yml'
+      - 'btc_v2_research/intraday_*.py'
+      - 'btc_v2_research/test_intraday*.py'
+      - 'btc_v2_research/weighted_*.py'
+      - 'btc_v2_research/test_weighted*.py'
+      - 'btc_v2_research/regime_selector.py'
+      - 'btc_v2_research/context_scoring.py'
+      - 'btc_v2_research/test_context_scoring.py'
+      - 'btc_v2_research/adaptive_exits.py'
+      - 'btc_v2_research/test_adaptive_exits.py'
+      - 'btc_v2_research/flow_*.py'
+      - 'btc_v2_research/test_flow*.py'
+concurrency:
+  group: btc-v3-adaptive-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v btc_v2_research.test_intraday btc_v2_research.test_intraday_regime btc_v2_research.test_flow_experiment btc_v2_research.test_adaptive_exits btc_v2_research.test_weighted_entry btc_v2_research.test_weighted_integration btc_v2_research.test_context_scoring
+  research:
+    needs: regression
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore fixed candle dataset
+        id: candles
+        uses: actions/cache@v4
+        with:
+          path: /tmp/intraday-candles
+          key: btc-v3-delta-candles-20260825-20261001-v1-${{ hashFiles('btc_v2_research/intraday_history.py') }}
+      - name: Download fixed independent public history
+        if: steps.candles.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/intraday-candles
+          start=$(date -u -d '2026-08-25' +%s)
+          end=$(date -u -d '2026-10-01' +%s)
+          for resolution in 5m 15m 1h; do
+            python -m btc_v2_research.intraday_history "$start" "$end" "$resolution" "/tmp/intraday-candles/$resolution.json"
+          done
+      - name: Prepare independent replay workspace
+        run: |
+          mkdir -p /tmp/intraday
+          for resolution in 5m 15m 1h; do
+            test -s "/tmp/intraday-candles/$resolution.json"
+            cp "/tmp/intraday-candles/$resolution.json" "/tmp/intraday/$resolution.json"
+          done
+      - name: Compare frozen candidates
+        run: |
+          python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" --compare-exits > /tmp/intraday/report.json
+          python -c 'import json; d=json.load(open("/tmp/intraday/report.json")); print(json.dumps({k:v["metrics"] for k,v in d["results"].items()},indent=2))'
+      - name: Restore normalized microstructure dataset
+        uses: actions/cache@v4
+        with:
+          path: /tmp/btc-v3-flow-cache
+          key: btc-v3-flow-20260901-20261001-v1-${{ hashFiles('btc_v2_research/flow_dataset.py', 'btc_v2_research/flow_history.py', 'btc_v2_research/flow_alignment.py', 'btc_v2_research/derivatives_history.py', 'btc_v2_research/depth_history.py') }}
+      - name: Compare microstructure breakout candidates
+        env:
+          BTC_RESEARCH_FLOW_CACHE: /tmp/btc-v3-flow-cache
+        run: |
+          python -m btc_v2_research.intraday_study /tmp/intraday/5m.json /tmp/intraday/15m.json /tmp/intraday/1h.json "$(date -u -d '2026-09-01' +%s)" "$(date -u -d '2026-10-01' +%s)" --with-flow --with-weighted --compare-exits > /tmp/intraday/flow-report.json
+          python -c 'import json; d=json.load(open("/tmp/intraday/flow-report.json")); print(json.dumps({k:v["metrics"] for k,v in d["results"].items()},indent=2))'
+      - name: Generate cost and regime diagnostics
+        run: |
+          python -m btc_v2_research.intraday_diagnosis /tmp/intraday/report.json > /tmp/intraday/diagnosis.json
+          python -m btc_v2_research.intraday_regime_report /tmp/intraday/report.json > /tmp/intraday/regimes.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: btc-v3-adaptive-exit-evidence
+          path: /tmp/intraday/
+          retention-days: 7

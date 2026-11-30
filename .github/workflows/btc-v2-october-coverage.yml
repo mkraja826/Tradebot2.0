@@ -1,0 +1,46 @@
+name: BTC V2 October archive coverage
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+concurrency:
+  group: btc-v2-october-coverage-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  coverage:
+    if: github.event_name != 'pull_request' || github.head_ref == 'btc-v2-market-intelligence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Audit archive availability
+        run: |
+          python - <<'PY' | tee coverage.json
+          import json
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          from concurrent.futures import ThreadPoolExecutor
+          def probe(item):
+              kind,day=item
+              url=f'https://data.binance.vision/data/futures/um/daily/{kind}/BTCUSDT/BTCUSDT-{kind}-{day}.zip'
+              try:
+                  with urlopen(Request(url,method='HEAD'),timeout=20) as r:
+                      status=r.status
+              except HTTPError as e:
+                  status=e.code
+              except OSError as e:
+                  status=type(e).__name__
+              return dict(source=kind,day=day,status=status)
+          items=[(k,f'2026-10-{d:02d}') for d in range(1,32) for k in ('aggTrades','metrics','bookDepth')]
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              rows=list(pool.map(probe,items))
+          print(json.dumps(dict(rows=rows,unavailable=[r for r in rows if r['status']!=200]),indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: october-archive-coverage
+          path: coverage.json

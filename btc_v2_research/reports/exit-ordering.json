@@ -1,0 +1,29 @@
+[
+  {
+    "day": "2025-05-01",
+    "daily_exit": "stop",
+    "first_minute_utc": "2025-05-01T15:10:00+00:00",
+    "candidates": [
+      "stop"
+    ],
+    "status": "resolved"
+  },
+  {
+    "day": "2026-06-07",
+    "daily_exit": "liquidation",
+    "first_minute_utc": "2026-06-07T22:14:00+00:00",
+    "candidates": [
+      "liquidation"
+    ],
+    "status": "resolved"
+  },
+  {
+    "day": "2026-11-23",
+    "daily_exit": "liquidation",
+    "first_minute_utc": "2026-11-23T03:21:00+00:00",
+    "candidates": [
+      "liquidation"
+    ],
+    "status": "resolved"
+  }
+]

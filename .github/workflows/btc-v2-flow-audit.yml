@@ -1,0 +1,64 @@
+name: BTC V2 historical flow audit
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+concurrency:
+  group: btc-v2-flow-audit-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.event_name != 'pull_request' || github.head_ref == 'btc-v2-market-intelligence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Historical flow regression tests
+        run: python -m unittest -v btc_v2_research.test_flow_history btc_v2_research.test_depth_history
+      - name: Probe historical sources
+        run: |
+          python - <<'PY' | tee flow-audit.json
+          import json
+          from urllib.request import Request,urlopen
+          from btc_v2_research.flow_history import fetch_day
+          from btc_v2_research.derivatives_history import fetch_oi,fetch_funding
+          from btc_v2_research.flow_alignment import reconstruct
+          results={}
+          for name,fn in [('flow',lambda:reconstruct(fetch_day('2026-09-01'))),('oi',lambda:fetch_oi('2026-09-01')),('funding',lambda:fetch_funding('2026-09'))]:
+              try:
+                  rows=fn()
+                  results[name]={'status':'parsed' if rows else 'empty','count':len(rows),'first':rows[0] if rows else None,'last':rows[-1] if rows else None}
+              except Exception as e:
+                  results[name]={'status':'failed','error':str(e)}
+          root='https://data.binance.vision/data/futures/um/daily'
+          for kind in ('bookDepth','liquidationSnapshot'):
+              url=f'{root}/{kind}/BTCUSDT/BTCUSDT-{kind}-2026-09-01.zip'
+              try:
+                  with urlopen(Request(url,method='HEAD'),timeout=20) as r:
+                      results[kind]={'status':'reachable','http':r.status,'size':r.headers.get('Content-Length'),'schema_verified':False}
+              except Exception as e:
+                  results[kind]={'status':'unverified','error':str(e)}
+          try:
+              from btc_v2_research.derivatives_history import archive_rows
+              rows=archive_rows(f'{root}/bookDepth/BTCUSDT/BTCUSDT-bookDepth-2026-09-01.zip')
+              results['depth_schema']={'count':len(rows),'columns':list(rows[0]) if rows else [],'sample':rows[:3]}
+          except Exception as e:
+              results['depth_schema']={'status':'failed','error':str(e)}
+          try:
+              from btc_v2_research.depth_history import normalize_depth
+              depth=normalize_depth(rows)
+              paired=[r for r in depth if r['paired']]
+              results['depth_normalized']={'count':len(depth),'paired':len(paired),'first':paired[0] if paired else None,'last':paired[-1] if paired else None}
+          except Exception as e:
+              results['depth_normalized']={'status':'failed','error':str(e)}
+          print(json.dumps(results,indent=2,allow_nan=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: btc-v2-flow-audit
+          path: flow-audit.json
