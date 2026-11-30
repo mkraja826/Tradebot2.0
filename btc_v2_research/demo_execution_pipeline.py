@@ -1,4 +1,4 @@
-"""Commissioning pipeline; simulated transport only, no HTTP writes."""
+"""Shared submission state machine; public entry point remains simulation-only."""
 from btc_v2_research.demo_gateway_journal import prepare_intent
 from btc_v2_research.demo_acknowledgement import classify
 
@@ -15,6 +15,11 @@ class SimulatedTransport:
 def execute_simulated(*,gateway,journal,transport,event,action,wallet_rows,fields):
     if type(transport) is not SimulatedTransport:
         raise ValueError("only simulated transport permitted")
+    return _execute(gateway=gateway,journal=journal,transport=transport,event=event,
+                    action=action,wallet_rows=wallet_rows,fields=fields)
+
+def _execute(*,gateway,journal,transport,event,action,wallet_rows,fields):
+    """Internal state machine; not a runtime authorization boundary."""
     if action not in ("entry","exit","protect"):
         raise ValueError("amendment and cancellation reconciliation not implemented")
     intent=prepare_intent(gateway=gateway,journal=journal,event=event,action=action,wallet_rows=wallet_rows,fields=fields)
