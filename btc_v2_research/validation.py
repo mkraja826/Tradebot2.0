@@ -2,6 +2,7 @@
 import argparse
 import csv
 import hashlib
+import gzip
 import json
 import random
 from datetime import date
@@ -74,9 +75,12 @@ def study(bars,marks,rates,oi,start_year,audit=None):
     return {"start":str(bars[first].day),"end":str(bars[last].day),"days":len(indices),"adaptive":result,
             "market_environment":attribution,"annual_forward_folds":folds,"baselines":benchmarks,"sensitivity":sensitivity,"bootstrap":bootstrap(curve)}
 
+def source_bytes(path):
+    return gzip.decompress(path.read_bytes()) if path.suffix==".gz" else path.read_bytes()
+
 def load(path,kind):
     if kind=="delta":
-        days=unpack(json.loads(path.read_bytes()))
+        days=unpack(json.loads(source_bytes(path)))
         bars=candles(days["trade"])
         marks=days["mark"]
         rates={d:r["close"]/100 for d,r in days["funding"].items()}
@@ -101,5 +105,5 @@ if __name__=="__main__":
     with (args.journal.open("x") if args.journal else nullcontext()) as fp:
         result=study(*load(args.path,args.kind),args.start_year,
                      audit=(lambda event: fp.write(json.dumps({**event,"qa_issues":inspect_decision(event)["issues"]},allow_nan=False)+"\n")) if fp else None)
-    print(json.dumps({"source":args.kind,"sha256":hashlib.sha256(args.path.read_bytes()).hexdigest(),**result},
+    print(json.dumps({"source":args.kind,"sha256":hashlib.sha256(source_bytes(args.path)).hexdigest(),**result},
                      allow_nan=False,indent=2))
