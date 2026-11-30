@@ -60,7 +60,10 @@ def simulate(five,fifteen,hour,marks,candidate,start,end,fee=.00059,slip=.0003,f
                 side=candidate_side(s,candidate)
             if side:
                 e=o*(1+side*slip)
-                risk=initial_stop(e,side,s["atr"]) if adaptive_exits else bracket(e,side,s["atr"])
+                structure=s.get("checks",{}).get("prior_low" if side==1 else "prior_high")
+                if structure is not None and (structure<=0 or side*(e-structure)<=0):
+                    structure=None
+                risk=initial_stop(e,side,s["atr"],structure=structure) if adaptive_exits else bracket(e,side,s["atr"])
                 if risk["research_eligible"]:
                     margin=cash*.2
                     q=margin*20/e
