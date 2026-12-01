@@ -143,11 +143,17 @@ class Host:
                 return dict(status='not_claimed',execution_effect='none',root_claim_recorded=False)
             columns={row[1] for row in db.execute('PRAGMA table_info(claims)')}
             if 'operator' not in columns:
-                return dict(status='legacy_receipt_unattributed',execution_effect='unknown',root_claim_recorded=False,
+                legacy=db.execute('SELECT 1 FROM claims WHERE request_id=? AND fingerprint=?',(request_id,fingerprint)).fetchone()
+                if not legacy:return dict(status='not_claimed',execution_effect='none',root_claim_recorded=False)
+                return dict(status='legacy_receipt_unattributed',execution_effect='unknown',root_claim_recorded=True,
                             evidence_gap='root_ledger_has_no_operator_column')
             completed='completed_at' if 'completed_at' in columns else 'NULL'
             row=db.execute('SELECT result,claimed_at,'+completed+' FROM claims WHERE request_id=? AND fingerprint=? AND operator=?',
                 (request_id,fingerprint,self.operator)).fetchone()
+            if not row and db.execute('SELECT 1 FROM claims WHERE request_id=? AND fingerprint=? AND operator IS NULL',
+                    (request_id,fingerprint)).fetchone():
+                return dict(status='legacy_receipt_unattributed',execution_effect='unknown',root_claim_recorded=True,
+                            evidence_gap='legacy_claim_operator_not_recorded')
         if not row:return dict(status='not_claimed',execution_effect='none',root_claim_recorded=False)
         if row[0] is None:return dict(status='unknown',execution_effect='unknown',root_claim_recorded=True,request_id=request_id,
                                      root_claimed_at=row[1],root_completed_at=row[2])

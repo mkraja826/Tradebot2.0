@@ -97,6 +97,22 @@ class HostTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):self.host.execute(**request)
             self.assertEqual(run.call_count,1)
 
+    def test_legacy_claim_migration_preserves_history_and_never_invents_operator(self):
+        request=self.request('host_service',dict(service='recover-btc-v3-demo.service',action='stop'))
+        path=self.root/'receipts.sqlite'
+        with closing(sqlite3.connect(path)) as db:
+            db.execute('CREATE TABLE claims(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,operation TEXT NOT NULL,claimed_at INTEGER NOT NULL,result TEXT)')
+            db.execute('INSERT INTO claims VALUES (?,?,?,?,?)',(request['request_id'],request['fingerprint'],'host_service',1,None));db.commit()
+        self.assertEqual(self.host.status(request['request_id'],request['fingerprint'])['status'],'legacy_receipt_unattributed')
+        self.assertEqual(self.host.status('0'*64,'1'*64)['status'],'not_claimed')
+        with patch.object(self.host,'effect') as effect:
+            with self.assertRaises(sqlite3.IntegrityError):self.host.execute(**request)
+            effect.assert_not_called()
+        observed=self.host.status(request['request_id'],request['fingerprint'])
+        self.assertEqual(observed['status'],'legacy_receipt_unattributed');self.assertTrue(observed['root_claim_recorded'])
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute('SELECT operator,completed_at,result FROM claims').fetchall(),[(None,None,None)])
+
     @unittest.skipUnless(os.name=='posix','POSIX atomic root configuration publication')
     def test_configuration_backup_preserves_unrelated_values_without_exposure(self):
         path=self.root/'config.json';path.write_text(json.dumps(dict(interval=60,unrelated='preserve-me')));os.chmod(path,0o600)
