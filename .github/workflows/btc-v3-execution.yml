@@ -1,0 +1,38 @@
+name: BTC V3 execution acceptance
+on:
+  push:
+    branches: [btc-v2-market-intelligence]
+    paths:
+      - 'btc_v2_research/**'
+      - '.github/workflows/btc-v3-execution.yml'
+  pull_request:
+    paths:
+      - 'btc_v2_research/**'
+      - '.github/workflows/btc-v3-execution.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: btc-v3-execution-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile execution modules
+        run: python -m compileall -q btc_v2_research
+      - name: Install locked public stream dependency
+        run: python -m pip install --require-hashes --no-binary=websockets -r btc_v2_research/requirements-stream.txt
+      - name: Install locked passkey verification dependencies
+        run: python -m pip install --require-hashes -r btc_v2_research/requirements-auth.txt
+      - name: Run execution acceptance tests
+        run: python -m unittest discover -s btc_v2_research -p 'test_*.py' -v
+      - name: Test actual protected approval browser asset
+        run: node --test btc_v2_research/test_demo_approval_browser.cjs
+      - name: Verify real isolated Linux UID configuration permissions
+        run: sudo "$(command -v python)" -m btc_v2_research.deploy.root_approval_permissions

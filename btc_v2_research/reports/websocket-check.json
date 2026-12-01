@@ -1,0 +1,50 @@
+{
+  "book": {
+    "events": 7,
+    "states": {
+      "resynchronizing": 7
+    },
+    "retry_seconds": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      60
+    ],
+    "last_error": "InvalidStatus"
+  },
+  "flow": {
+    "events": 7,
+    "states": {
+      "reconnecting": 7
+    },
+    "retry_seconds": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      60
+    ],
+    "last_error": "InvalidStatus"
+  },
+  "liquidations": {
+    "events": 7,
+    "states": {
+      "disconnected": 7
+    },
+    "retry_seconds": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      60
+    ],
+    "last_error": "InvalidStatus"
+  }
+}

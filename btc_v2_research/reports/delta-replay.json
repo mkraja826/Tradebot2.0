@@ -1,0 +1,163 @@
+{
+  "source": "delta",
+  "sha256": "c9e2ea0dc31c51afd22f9f5f86eda6f0677056432687cf7015993d2e8e0db057",
+  "start": "2025-01-01",
+  "end": "2026-11-28",
+  "days": 697,
+  "adaptive": {
+    "return_pct": -46.0477858749916,
+    "trades": 3,
+    "drawdown_pct": 46.0477858749916,
+    "profit_factor": 0.0,
+    "expectancy_pct_of_entry_equity": -18.557361298643418,
+    "win_pct": 0.0,
+    "max_consecutive_losses": 3,
+    "liquidations": 2,
+    "liquidation_pct": 66.66666666666667,
+    "daily_sharpe_zero_rf": -1.4536749226249635
+  },
+  "market_environment": {
+    "bull": {
+      "observed_days": 200,
+      "trades": 0,
+      "wins": 0,
+      "liquidations": 0,
+      "net_pnl_in_initial_equity": 0.0
+    },
+    "sideways": {
+      "observed_days": 283,
+      "trades": 2,
+      "wins": 0,
+      "liquidations": 1,
+      "net_pnl_in_initial_equity": -0.3236019491874981
+    },
+    "bear": {
+      "observed_days": 214,
+      "trades": 1,
+      "wins": 0,
+      "liquidations": 1,
+      "net_pnl_in_initial_equity": -0.1368759095624179
+    }
+  },
+  "annual_forward_folds": {
+    "2025": {
+      "return_pct": -15.20008389593026,
+      "trades": 1,
+      "drawdown_pct": 15.20008389593026,
+      "profit_factor": 0.0,
+      "expectancy_pct_of_entry_equity": -15.20008389593026,
+      "win_pct": 0.0,
+      "max_consecutive_losses": 1,
+      "liquidations": 0,
+      "liquidation_pct": 0.0,
+      "daily_sharpe_zero_rf": -0.9861981894042638
+    },
+    "2026": {
+      "return_pct": -36.37704304000001,
+      "trades": 2,
+      "drawdown_pct": 36.37704304000001,
+      "profit_factor": 0.0,
+      "expectancy_pct_of_entry_equity": -20.23600000000001,
+      "win_pct": 0.0,
+      "max_consecutive_losses": 2,
+      "liquidations": 2,
+      "liquidation_pct": 100.0,
+      "daily_sharpe_zero_rf": -1.839475089555388
+    }
+  },
+  "baselines": {
+    "cash": {
+      "return_pct": 0.0,
+      "trades": 0,
+      "drawdown_pct": 0,
+      "profit_factor": null,
+      "expectancy_pct_of_entry_equity": null,
+      "win_pct": null,
+      "max_consecutive_losses": 0,
+      "liquidations": 0,
+      "liquidation_pct": null,
+      "daily_sharpe_zero_rf": null
+    },
+    "ema_bracket": {
+      "return_pct": -88.34734462406469,
+      "trades": 103,
+      "drawdown_pct": 97.30757498943262,
+      "profit_factor": 0.7588298243138012,
+      "expectancy_pct_of_entry_equity": 0.21003506248365258,
+      "win_pct": 47.57281553398058,
+      "max_consecutive_losses": 6,
+      "liquidations": 38,
+      "liquidation_pct": 36.89320388349515,
+      "daily_sharpe_zero_rf": 0.03139395070106384
+    },
+    "unlevered_buy_hold_gross": {
+      "return_pct": -36.56659379893852,
+      "trades": 0,
+      "drawdown_pct": 52.97084122348108,
+      "profit_factor": null,
+      "expectancy_pct_of_entry_equity": null,
+      "win_pct": null,
+      "max_consecutive_losses": 0,
+      "liquidations": 0,
+      "liquidation_pct": null,
+      "daily_sharpe_zero_rf": -0.33524892752696933
+    }
+  },
+  "sensitivity": {
+    "adx20": {
+      "return_pct": -54.7634836083139,
+      "trades": 4,
+      "drawdown_pct": 54.7634836083139,
+      "profit_factor": 0.0,
+      "expectancy_pct_of_entry_equity": -17.956640090302724,
+      "win_pct": 0.0,
+      "max_consecutive_losses": 4,
+      "liquidations": 2,
+      "liquidation_pct": 50.0,
+      "daily_sharpe_zero_rf": -1.582419943169155
+    },
+    "adx30": {
+      "return_pct": -46.0477858749916,
+      "trades": 3,
+      "drawdown_pct": 46.0477858749916,
+      "profit_factor": 0.0,
+      "expectancy_pct_of_entry_equity": -18.557361298643418,
+      "win_pct": 0.0,
+      "max_consecutive_losses": 3,
+      "liquidations": 2,
+      "liquidation_pct": 66.66666666666667,
+      "daily_sharpe_zero_rf": -1.4536749226249635
+    },
+    "double_costs": {
+      "return_pct": -46.75208580883128,
+      "trades": 3,
+      "drawdown_pct": 46.75208580883128,
+      "profit_factor": 0.0,
+      "expectancy_pct_of_entry_equity": -18.917872746234902,
+      "win_pct": 0.0,
+      "max_consecutive_losses": 3,
+      "liquidations": 2,
+      "liquidation_pct": 66.66666666666667,
+      "daily_sharpe_zero_rf": -1.4606960166267624
+    },
+    "stop_first": {
+      "return_pct": -52.15614964931954,
+      "trades": 3,
+      "drawdown_pct": 52.15614964931954,
+      "profit_factor": 0.0,
+      "expectancy_pct_of_entry_equity": -21.56760246604993,
+      "win_pct": 0.0,
+      "max_consecutive_losses": 3,
+      "liquidations": 1,
+      "liquidation_pct": 33.333333333333336,
+      "daily_sharpe_zero_rf": -1.5318630491843683
+    }
+  },
+  "bootstrap": {
+    "seed": 826,
+    "draws": 1000,
+    "block_days": 7,
+    "return_p05_pct": -69.96985677394235,
+    "drawdown_p95_pct": 70.60575273187935
+  }
+}

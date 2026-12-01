@@ -1,0 +1,39 @@
+[Unit]
+Description=Recover BTC V3 Demo read-only commissioning scanner
+Wants=network-online.target
+After=network-online.target
+Conflicts=recover-demo.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=recoverbtcv3
+Group=recoverbtcv3
+WorkingDirectory=/opt/recover-btc-v3/current
+LoadCredential=btc.env:/etc/recover-btc-v3/btc-demo.env
+LoadCredential=account-evidence.json:/etc/recover-btc-v3/account-evidence.json
+ExecStart=/opt/recover-btc-v3/venv/bin/python -B -m btc_v2_research.demo_commission_service --directory /var/lib/recover-btc-v3-commissioning --credentials ${CREDENTIALS_DIRECTORY}/btc.env --account-evidence ${CREDENTIALS_DIRECTORY}/account-evidence.json --live-intelligence --monitor-directory /var/lib/recover-btc-v3-monitor --interval 60
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=90
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+StateDirectory=recover-btc-v3-commissioning
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/recover-btc-v3-commissioning /var/lib/recover-btc-v3-monitor
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+MemoryMax=256M
+CPUQuota=20%
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

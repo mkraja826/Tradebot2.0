@@ -1,0 +1,1 @@
+websockets==15.0.1 --hash=sha256:82544de02076bafba038ce055ee6412d68da13ab47f0c60cab827346de828dee

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC Demo execution approval</title>
+<main><h1>BTC Demo execution approval</h1>
+<p>This approves autonomous trading only for the displayed scope and lifetime.
+If the review says <strong>until_revoked</strong>, operation continues until revocation or a scope/revision change;
+otherwise it stops at the displayed execution expiry.
+Individual trades do not require another passkey approval. No main-account or Gold access is granted.</p>
+<p id="status" role="status">Loading protected review…</p>
+<pre id="review"></pre>
+<button id="approve" disabled>Approve with passkey</button>
+<p>Only approve after checking the revision, account fingerprint, policy and expiry.
+Receiving a passkey assertion does not itself enable the engine; the independent root verifier must publish the grant.</p>
+</main><script src="/btc/approve/page.js" defer></script></html>
