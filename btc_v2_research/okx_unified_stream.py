@@ -71,9 +71,9 @@ async def run(registry, stop, multiplier, connect):
                     if depth.seq is not None and now-last_depth_report>=30:
                         mid=(max(depth.bids)+min(depth.asks))/2
                         logging.getLogger(__name__).warning(
-                            'OKX depth coverage: bids=%d asks=%d bid_bps=%.3f ask_bps=%.3f imbalance_available=%s',
+                            'OKX depth coverage: bids=%d asks=%d bid_bps=%.3f ask_bps=%.3f imbalance_available=%s shadow_5bps=%s',
                             len(depth.bids),len(depth.asks),float((mid-min(depth.bids))/mid*10000),
-                            float((max(depth.asks)-mid)/mid*10000),imbalance is not None)
+                            float((max(depth.asks)-mid)/mid*10000),imbalance is not None,depth.imbalance(bps=5))
                         last_depth_report=now
                     values["book"]=None if imbalance is None or depth_stamp is None or not 0<=now-depth_stamp<=10 else dict(
                         event_time=depth_stamp,available_at=now,provider="okx_public",
