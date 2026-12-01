@@ -16,7 +16,7 @@ if __name__=='__main__':
     sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 from shell_binding import digest, open_cwd, verify_cwd
-from shell_jobs import Jobs, ROOT, unit
+from shell_jobs import Jobs, ROOT, unit, boot_identity
 from shell_redaction import OutputFilter
 from shell_spec import validate, script_digest
 
@@ -83,6 +83,7 @@ def run(job_id, root=ROOT):
     sealed=json.loads(trusted(Path(root)/(job_id+'.json')).read_bytes())
     jobs=Jobs(sealed['operator'],root).protected()
     sealed=jobs.binding(job_id)
+    if sealed['boot_id']!=boot_identity():raise PermissionError('shell job belongs to an earlier boot')
     args=validate('shell_run',sealed['arguments'])
     if script_digest(args)!=sealed['script_sha256']:
         raise PermissionError('approved script digest mismatch')

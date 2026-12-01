@@ -38,7 +38,7 @@ class SystemdShellTests(unittest.TestCase):
             'import shell_job_runner as runner\nimport shell_runtime\n'
             f'root=Path({str(self.root)!r})\n'
             'sealed=json.loads((root/(sys.argv[2]+".json")).read_bytes())\n'
-            'core={k:v for k,v in sealed.items() if k not in ("operator","request_id","fingerprint","job_id")}\n'
+            'core={k:v for k,v in sealed.items() if k not in ("operator","request_id","fingerprint","job_id","boot_id")}\n'
             'shell_runtime.binding=lambda args:core\n'
             '{"run":runner.run,"finalize":runner.finalize}[sys.argv[1]](sys.argv[2],root)\n')
         self.wrapper.chmod(0o600)

@@ -8,12 +8,19 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 from shell_binding import digest
 from shell_ledger import Ledger, ID
 
 ROOT = Path('/var/lib/recover-admin-shell')
 PYTHON = '/opt/recover-admin-v2/venv/bin/python'
 RUNNER = '/opt/recover-admin-v2/bootstrap/shell_job_runner.py'
+
+
+def boot_identity():
+    value=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    if len(value)!=36:raise ValueError('host boot identity unavailable')
+    return value
 
 
 def unit(job_id):
@@ -71,7 +78,8 @@ class Jobs:
     def launch(self, job_id, request_id, fingerprint, binding):
         self.protected()
         unit(job_id)
-        sealed=dict(binding,operator=self.operator,request_id=request_id,fingerprint=fingerprint,job_id=job_id)
+        sealed=dict(binding,operator=self.operator,request_id=request_id,fingerprint=fingerprint,
+                    job_id=job_id,boot_id=boot_identity())
         raw=json.dumps(sealed,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode()
         # O_EXCL prevents an existing sealed script from being replaced. No raw
         # script is placed in argv, journals, MCP output or the receipt database.
@@ -108,6 +116,27 @@ class Jobs:
 
     def status(self, job_id):
         self.protected()
+        row=self.ledger.status(job_id,self.operator)
+        if row['status'] not in ('queued','running'):return row
+        sealed=self.binding(job_id)
+        if sealed['boot_id']!=boot_identity():
+            state='interrupted' if row['started_at'] is not None else 'unknown'
+            try:self.ledger.finish(job_id,self.operator,state,reason='host_rebooted')
+            except PermissionError:pass # Runner/finalizer may have won the CAS.
+            return self.ledger.status(job_id,self.operator)
+        try:
+            raw=self.run(['/usr/bin/systemctl','show','--property=LoadState,ActiveState','--',unit(job_id)])
+            if len(raw)>4096:raise ValueError('unbounded unit state')
+            state=dict(line.split('=',1) for line in raw.decode().splitlines() if '=' in line)
+            missing=state.get('LoadState')=='not-found'
+            terminal=state.get('ActiveState') in ('inactive','failed')
+            if (row['status']=='running' and (missing or terminal) or
+                    row['status']=='queued' and missing and time.time()-row['claimed_at']>30):
+                outcome='interrupted' if row['started_at'] is not None else 'unknown'
+                try:self.ledger.finish(job_id,self.operator,outcome,reason='unit_disappeared')
+                except PermissionError:pass
+        except (OSError,RuntimeError,ValueError,subprocess.SubprocessError):
+            pass # Failed observation never proves a process stopped.
         return self.ledger.status(job_id,self.operator)
 
     def history(self, before=None, limit=5):
