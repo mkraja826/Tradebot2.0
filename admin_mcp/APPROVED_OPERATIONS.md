@@ -36,6 +36,15 @@ Missing, disabled, changed or malformed trusted verifier records fail closed.
 Update the gateway, browser assets and bootstrap from the same reviewed revision
 before exposing these tools.
 
+Use the committed `approval_gateway.py` production launcher, rather than an
+untracked VM wrapper. It opens only the existing private production approval
+registry under the dedicated approval UID, validates the existing Access key
+cache, and binds rollback review/options/completion to the distinct protected
+rollback signer socket. Missing signer authorization fails closed; the gateway
+does not issue rollback authority itself. Deploying this launcher requires
+reviewing the existing gateway configuration and restarting only the separately
+authorized Admin approval service, never the trading engines or tunnel.
+
 Build production bootstrap archives with `build_release_package.py OUTPUT
 --repo CHECKOUT --revision EXACT_SHA`. This mode reads committed Git objects,
 rejects symlink inputs, uses portable archive paths, excludes untracked/dirty
