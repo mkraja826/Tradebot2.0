@@ -58,9 +58,10 @@ def run(argv, *, cwd=None, input=None, timeout=60):
 
 
 class Worker:
-    def __init__(self, config, root=ROOT):
+    def __init__(self, config, root=ROOT, *, reader_gid=None):
         self.config, self.root = config, Path(root)
         self.source = self.root / "source"
+        self.reader_gid = reader_gid
 
     def git(self, *args, input=None):
         result = run(["/usr/bin/git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=self.source, input=input)
@@ -154,6 +155,24 @@ class Worker:
         return {"plan_digest":digest({"operation":operation, "arguments":arguments,
                                        "configuration":self.config, "state":state})}
 
+    def verify_reader_access(self):
+        # Preserve the production checkout repair: worker success must also mean
+        # the separate connector identity can read the actual checkout and Git
+        # objects. This is verification, not a permission-changing workaround.
+        import grp
+        gid = self.reader_gid if self.reader_gid is not None else grp.getgrnam('tb2-admin').gr_gid
+        checked = 0
+        for parent, directories, files in os.walk(self.source, followlinks=False):
+            for path in [Path(parent), *(Path(parent)/name for name in directories+files)]:
+                info = path.lstat()
+                required = 0o050 if stat.S_ISDIR(info.st_mode) else 0o040
+                if (stat.S_ISLNK(info.st_mode) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+                        or info.st_gid != gid or info.st_mode & required != required or info.st_mode & 0o022):
+                    raise PermissionError('source reader permissions postcondition failed')
+                checked += 1
+                if checked > 100000: raise ValueError('checkout permission inventory too large')
+        if not checked: raise PermissionError('source reader inventory unavailable')
+
     def execute(self, operation, arguments, plan_digest):
         with self.lock():
             if self.plan(operation, arguments)["plan_digest"] != plan_digest:
@@ -181,8 +200,9 @@ class Worker:
                     raise RuntimeError("source checkout postcondition failed")
                 if operation=='switch_source_branch' and self.git('symbolic-ref','--short','HEAD').decode().strip()!=arguments['branch']:
                     raise RuntimeError('source branch postcondition failed')
+                self.verify_reader_access()
                 return {"status":"succeeded","execution_effect":"source_synchronized",
-                        "commit_sha":expected,"checkout_verified":True,
+                        "commit_sha":expected,"checkout_verified":True,"reader_permissions_verified":True,
                         "tracked_file_count":len(verified["files"]),"tree_digest":digest(verified)}
             elif operation in ("run_tests",'run_test_profile'):
                 directory={'unittest':'tests','btc_v3':'btc_v2_research','admin':'admin_mcp'}[arguments.get('profile','unittest')]

@@ -15,7 +15,8 @@ class WorkerTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         (self.root / "cache").mkdir()
         (self.root / "artifacts").mkdir()
-        self.worker = Worker({"restart_units":[], "snapshots":[], "dependencies":{}}, self.root)
+        self.worker = Worker({"restart_units":[], "snapshots":[], "dependencies":{}}, self.root,
+                             reader_gid=os.getgid() if os.name=='posix' else None)
 
     def test_unprovisioned_resources_are_denied(self):
         for operation, args in (("restart_service", {"service":"sshd.service"}),
@@ -106,6 +107,7 @@ class WorkerTests(unittest.TestCase):
             result=self.worker.execute('sync_source',{'commit_sha':target},plan['plan_digest'])
         self.assertTrue(result['checkout_verified']);self.assertEqual(result['commit_sha'],target)
         self.assertEqual(git(source,'rev-parse','HEAD').decode().strip(),target)
+
         self.assertNotEqual(old,target)
         git(source,'checkout','--detach',old)
         def ineffective_checkout(*args,input=None):
@@ -123,6 +125,22 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue(result['checkout_verified'])
         self.assertEqual(git(source,'symbolic-ref','--short','HEAD').decode().strip(),'reviewed')
         self.assertEqual(git(source,'rev-parse','HEAD').decode().strip(),target)
+
+    @unittest.skipUnless(os.name=='posix','Linux connector group permissions')
+    def test_connector_permission_postcondition_rejects_unreadable_or_unsafe_git_objects(self):
+        source=self.root/'source';source.mkdir(mode=0o750)
+        git=source/'.git';git.mkdir(mode=0o750)
+        obj=git/'object';obj.write_bytes(b'fixture');obj.chmod(0o640)
+        self.worker.verify_reader_access()
+        for mode in (0o600,0o660,0o646):
+            with self.subTest(mode=mode):
+                obj.chmod(mode)
+                with self.assertRaises(PermissionError):self.worker.verify_reader_access()
+        obj.chmod(0o640)
+        with mock.patch.object(self.worker,'reader_gid',os.getgid()+1):
+            with self.assertRaises(PermissionError):self.worker.verify_reader_access()
+        obj.unlink();obj.symlink_to(source/'outside')
+        with self.assertRaises(PermissionError):self.worker.verify_reader_access()
 
 
 if __name__ == "__main__": unittest.main()
