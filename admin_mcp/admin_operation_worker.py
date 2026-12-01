@@ -82,6 +82,8 @@ class Worker:
         gitdir = self.source / ".git"
         if gitdir.resolve() != gitdir or not gitdir.is_dir():
             raise PermissionError("standalone checkout required")
+        if Path(self.git("rev-parse","--show-toplevel").decode().strip())!=self.source:
+            raise PermissionError("executor source root mismatch")
         names = self.git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")
         result = {}
         total = 0
@@ -162,9 +164,18 @@ class Worker:
                 self.git("-c", "user.name=Recover approved administrator", "-c", "user.email=admin@invalid.example",
                          "commit", "--no-gpg-sign", "-m", arguments["message"])
             elif operation == "sync_source":
-                if self.git("status", "--porcelain=v1").strip(): raise PermissionError("source must be clean")
+                if self.git("status", "--porcelain=v1","--untracked-files=all").strip(): raise PermissionError("source must be clean")
                 self.git("-c", "protocol.file.allow=never", "fetch", "--no-tags", REPOSITORY, arguments["commit_sha"])
+                expected=arguments["commit_sha"]
+                if self.git("rev-parse","--verify",expected+"^{commit}").decode().strip()!=expected:
+                    raise RuntimeError("requested source commit was not fetched")
                 self.git("checkout", "--detach", arguments["commit_sha"])
+                verified=self.tree()
+                if verified["commit"]!=expected or verified["status"].strip():
+                    raise RuntimeError("source checkout postcondition failed")
+                return {"status":"succeeded","execution_effect":"source_synchronized",
+                        "commit_sha":expected,"checkout_verified":True,
+                        "tracked_file_count":len(verified["files"]),"tree_digest":digest(verified)}
             elif operation == "run_tests":
                 program = "import sys,unittest; sys.path.insert(0,'.'); r=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests')); sys.exit(not r.wasSuccessful() or r.testsRun == 0)"
                 result = run([str(self.root / "venv/bin/python"), "-I", "-c", program],

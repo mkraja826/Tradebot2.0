@@ -2,14 +2,19 @@
 from contextlib import closing
 import secrets
 import time
+import json
 import approval_intent
-from admin_operation_spec import ACTION, ENV, check_intent, check_parameters
+from admin_operation_spec import ACTION, ENV, canonical, check_intent, check_parameters
 
 
 def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS operation_claims (
         request_id TEXT PRIMARY KEY, operator TEXT NOT NULL, fingerprint TEXT NOT NULL,
         claimed_at INTEGER NOT NULL, outcome TEXT NOT NULL)""")
+    columns={row[1] for row in db.execute("PRAGMA table_info(operation_claims)")}
+    for name,kind in (("result_json","TEXT"),("completed_at","INTEGER")):
+        if name not in columns:
+            db.execute("ALTER TABLE operation_claims ADD COLUMN "+name+" "+kind)
     db.commit()
 
 
@@ -30,7 +35,8 @@ def claim(db, policy, operator, rid, fingerprint):
             raise PermissionError("passkey approval unavailable")
         if db.execute("SELECT 1 FROM operation_claims WHERE request_id=?", (rid,)).fetchone():
             raise PermissionError("operation already claimed")
-        db.execute("INSERT INTO operation_claims VALUES (?,?,?,?,?)", (rid, operator, fingerprint, now, "unknown"))
+        db.execute("INSERT INTO operation_claims(request_id,operator,fingerprint,claimed_at,outcome) VALUES (?,?,?,?,?)",
+                   (rid, operator, fingerprint, now, "unknown"))
         db.commit()
         return intent["parameters"]
     except BaseException:
@@ -62,17 +68,35 @@ class OperationManager:
             parameters = claim(db, self.policy, self.operator, rid, fingerprint)
             # Claim survives worker disconnects/crashes. Never retry a consumed request.
             result = self.worker("execute", **parameters)
-            if result.get("status") not in ("succeeded", "failed"):
+            if type(result) is not dict or result.get("status") not in ("succeeded", "failed"):
                 raise RuntimeError("executor outcome unconfirmed")
+            raw=canonical(result)
+            if len(raw.encode())>8192 or not isinstance(result.get("execution_effect"),str):
+                raise RuntimeError("bounded executor effect receipt required")
             with db:
-                db.execute("UPDATE operation_claims SET outcome=? WHERE request_id=? AND outcome='unknown'",
-                           (result["status"], rid))
-            return dict(result, request_id=rid, environment=ENV)
+                if db.execute("UPDATE operation_claims SET outcome=?,result_json=?,completed_at=? "
+                              "WHERE request_id=? AND operator=? AND outcome='unknown'",
+                              (result["status"],raw,int(time.time()),rid,self.operator)).rowcount!=1:
+                    raise RuntimeError("operation receipt update conflict")
+        # Return the durable record through a fresh connection, not a transient
+        # worker reply that could disagree with later operation_status calls.
+        return self.status(rid)
 
     def status(self, rid):
         with closing(self.connect()) as db:
             initialize(db)
-            row = db.execute("SELECT outcome,claimed_at FROM operation_claims WHERE request_id=? AND operator=?",
+            row = db.execute("SELECT outcome,claimed_at,result_json,completed_at FROM operation_claims WHERE request_id=? AND operator=?",
                              (rid, self.operator)).fetchone()
-        return {"request_id":rid, "status":row[0] if row else "not_claimed",
-                "claimed_at":row[1] if row else None, "execution_effect":"none"}
+        metadata={"request_id":rid,"environment":ENV,"status":row[0] if row else "not_claimed",
+                  "claimed_at":row[1] if row else None,"completed_at":row[3] if row else None}
+        if not row:return dict(metadata,execution_effect="none",effect_recorded=False)
+        if row[2] is None:
+            return dict(metadata,execution_effect="unknown" if row[0]=="unknown" else "unrecorded",
+                        effect_recorded=False,evidence_gap="legacy_or_interrupted_operation_has_no_result_payload")
+        try:
+            result=json.loads(row[2])
+            if type(result) is not dict or result.get("status")!=row[0] or not isinstance(result.get("execution_effect"),str):
+                raise ValueError("invalid durable operation result")
+        except (ValueError,TypeError):
+            return dict(metadata,status="receipt_invalid",execution_effect="unknown",effect_recorded=False)
+        return dict(result,**metadata,effect_recorded=True)

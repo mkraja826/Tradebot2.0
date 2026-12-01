@@ -131,12 +131,42 @@ def apply_patch(patch: str):
     return stage("apply_patch",{"patch":patch})
 
 def service_status():
-    """Read status of VM-operator-allowlisted units only."""
-    return {s:command(["/usr/bin/systemctl","show",s,"--property=ActiveState,SubState,MainPID,ExecMainStatus"]) for s in SERVICES}
+    """Discover Recover Trading units without expanding mutation permissions."""
+    discovered=service_inventory()
+    names=sorted(set(SERVICES)|{row['unit'] for row in discovered.get('services',[])})
+    return {s:command(["/usr/bin/systemctl","show",s,"--property=LoadState,ActiveState,SubState,MainPID,ExecMainStatus,NRestarts"]) for s in names}
+
+
+def service_inventory():
+    """Discover bounded Recover Trading service identities, never process arguments."""
+    from service_inventory import inventory
+    try:return dict(inventory(),execution_effect='none')
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return dict(status='inventory_unavailable',services=[],execution_effect='none')
+
+
+def read_service(name):
+    if name in SERVICES:return name
+    if name in {row['unit'] for row in service_inventory().get('services',[])}:return name
+    raise ValueError('Recover Trading service not discovered')
+
+
+def source_revision():
+    """Independently verify the configured standalone source checkout."""
+    gitdir=SOURCE/'.git'
+    if not gitdir.is_dir() or gitdir.is_symlink():
+        return dict(status='standalone_source_unavailable',execution_effect='none')
+    top=command([GIT,'rev-parse','--show-toplevel'],SOURCE)
+    head=command([GIT,'rev-parse','--verify','HEAD^{commit}'],SOURCE)
+    if (top['exit_code'] or head['exit_code'] or Path(top['stdout'].strip())!=SOURCE
+            or not re.fullmatch('[0-9a-f]{40}',head['stdout'].strip())):
+        return dict(status='source_verification_failed',execution_effect='none')
+    return dict(status='verified',commit=head['stdout'].strip(),checkout=str(SOURCE),
+                execution_effect='none')
 
 def service_logs(name: str, minutes: int=60):
     """Read aggregate service error counts, not raw log content or secrets."""
-    service(name)
+    read_service(name)
     if not 1<=minutes<=1440:raise ValueError("minutes must be 1..1440")
     r=command(["/usr/bin/journalctl","--no-pager","-u",name,"--since",f"{minutes} minutes ago","-n","3000","-o","cat"])
     lines=r["stdout"].splitlines()
@@ -179,7 +209,8 @@ def install_dependency(package: str, version: str):
 def database_inspect(relative: str):
     """Read table names from a configured snapshot only; never query live DBs."""
     q=database(relative)
-    with sqlite3.connect(q.as_uri()+"?mode=ro",uri=True,timeout=2) as db:
+    from contextlib import closing
+    with closing(sqlite3.connect(q.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
         db.execute("PRAGMA query_only=ON")
         rows=db.execute("SELECT name,type FROM sqlite_master WHERE type IN ('table','view') ORDER BY name LIMIT 100").fetchall()
     return {"snapshot":relative,"objects":rows,"bytes":q.stat().st_size}
@@ -219,7 +250,7 @@ def admin_capabilities():
 
 def service_diagnostics(name: str, minutes: int=60):
     """Distinguish unavailable journal access from an empty or readable journal."""
-    service(name)
+    read_service(name)
     if not 1 <= minutes <= 1440:
         raise ValueError("minutes must be 1..1440")
     r = command(["/usr/bin/journalctl", "--no-pager", "-u", name,
@@ -315,7 +346,7 @@ def gold_v2_entry_journal(limit: int=10):
     except (sqlite3.Error,ValueError,TypeError,AttributeError):
         return {"status":"snapshot_invalid_or_unreadable"}
 
-TOOLS=(gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+TOOLS=(service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)

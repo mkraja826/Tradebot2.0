@@ -81,5 +81,39 @@ class WorkerTests(unittest.TestCase):
         patch = "diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+invalid=fixture\n"
         with self.assertRaises(PermissionError): self.worker.plan("apply_patch", {"patch":patch})
 
+    @unittest.skipUnless(os.name=="posix","actual Linux Git checkout verification")
+    def test_sync_success_requires_exact_commit_in_actual_standalone_checkout(self):
+        source=self.root/'source';source.mkdir();remote=self.root/'remote';remote.mkdir()
+        def git(directory,*args):
+            return subprocess.check_output(['/usr/bin/git','-C',str(directory),*args],stderr=subprocess.DEVNULL)
+        for directory in (source,remote):
+            git(directory,'init','--quiet');(directory/'example.py').write_text('value=1\n')
+            git(directory,'add','.');git(directory,'-c','user.name=Test','-c','user.email=test@invalid.example','commit','-qm','baseline')
+        old=git(source,'rev-parse','HEAD').decode().strip()
+        (remote/'example.py').write_text('value=2\n');git(remote,'add','.')
+        git(remote,'-c','user.name=Test','-c','user.email=test@invalid.example','commit','-qm','target')
+        target=git(remote,'rev-parse','HEAD').decode().strip();real=self.worker.git
+        def transport(*args,input=None):
+            if 'fetch' in args:
+                # Only this isolated test substitutes its private local remote.
+                # Production keeps file transport disabled and a fixed HTTPS repo.
+                return git(source,'-c','protocol.file.allow=always','fetch','--no-tags',remote.as_uri(),target)
+            return real(*args,input=input)
+        with mock.patch.object(self.worker,'git',side_effect=transport):
+            plan=self.worker.plan('sync_source',{'commit_sha':target})
+            result=self.worker.execute('sync_source',{'commit_sha':target},plan['plan_digest'])
+        self.assertTrue(result['checkout_verified']);self.assertEqual(result['commit_sha'],target)
+        self.assertEqual(git(source,'rev-parse','HEAD').decode().strip(),target)
+        self.assertNotEqual(old,target)
+        git(source,'checkout','--detach',old)
+        def ineffective_checkout(*args,input=None):
+            if args[:2]==('checkout','--detach'):return b''
+            return transport(*args,input=input)
+        with mock.patch.object(self.worker,'git',side_effect=ineffective_checkout):
+            plan=self.worker.plan('sync_source',{'commit_sha':target})
+            with self.assertRaisesRegex(RuntimeError,'postcondition'):
+                self.worker.execute('sync_source',{'commit_sha':target},plan['plan_digest'])
+        self.assertEqual(git(source,'rev-parse','HEAD').decode().strip(),old)
+
 
 if __name__ == "__main__": unittest.main()

@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 import time
 import unittest
+from contextlib import closing
 from unittest import mock
 import approval_intent
 from admin_operation_approval import OperationManager, initialize
@@ -55,10 +56,35 @@ class OperationTests(unittest.TestCase):
     def test_approved_executes_once_and_has_durable_receipt(self):
         request = self.manager.request("run_tests", {})
         self.approve_fixture(request)
-        self.assertEqual(self.execute(request)["status"], "succeeded")
+        execution=self.execute(request)
+        self.assertEqual(execution["status"], "succeeded")
+        self.assertEqual(execution["execution_effect"],"tests_executed")
+        self.assertTrue(execution["effect_recorded"])
+        self.assertEqual(execution,self.manager.status(request["request_id"]))
+        reopened=OperationManager(self.policy,"alice",self.connect,self.worker)
+        self.assertEqual(execution,reopened.status(request["request_id"]))
         with self.assertRaises(PermissionError): self.execute(request)
         self.assertEqual(self.manager.status(request["request_id"])["status"], "succeeded")
         self.assertEqual(self.worker.call_count, 2)
+
+    def test_historical_receipt_reports_evidence_gap_without_inventing_no_effect(self):
+        request=self.manager.request("run_tests",{})
+        with self.connect() as db:
+            db.execute("INSERT INTO operation_claims(request_id,operator,fingerprint,claimed_at,outcome) VALUES (?,?,?,?,?)",
+                       (request["request_id"],"alice",request["fingerprint"],int(time.time()),"succeeded"))
+        receipt=self.manager.status(request["request_id"])
+        self.assertEqual(receipt["status"],"succeeded")
+        self.assertEqual(receipt["execution_effect"],"unrecorded")
+        self.assertFalse(receipt["effect_recorded"])
+        self.assertIn("evidence_gap",receipt)
+
+    def test_legacy_schema_migration_preserves_claim_history(self):
+        path=Path(self.tmp.name)/"legacy.sqlite"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE operation_claims(request_id TEXT PRIMARY KEY,operator TEXT NOT NULL,fingerprint TEXT NOT NULL,claimed_at INTEGER NOT NULL,outcome TEXT NOT NULL)")
+            db.execute("INSERT INTO operation_claims VALUES ('old','alice','fingerprint',1,'unknown')")
+            db.commit();initialize(db);initialize(db)
+            self.assertEqual(db.execute("SELECT request_id,outcome,result_json FROM operation_claims").fetchall(),[("old","unknown",None)])
 
     def test_crash_is_unknown_and_not_retried(self):
         request = self.manager.request("run_tests", {})
@@ -66,6 +92,7 @@ class OperationTests(unittest.TestCase):
         self.worker.side_effect = TimeoutError("worker disconnected")
         with self.assertRaises(TimeoutError): self.execute(request)
         self.assertEqual(self.manager.status(request["request_id"])["status"], "unknown")
+        self.assertEqual(self.manager.status(request["request_id"])["execution_effect"], "unknown")
         with self.assertRaises(PermissionError): self.execute(request)
 
     def test_wrong_fingerprint_and_policy_fail_closed(self):
