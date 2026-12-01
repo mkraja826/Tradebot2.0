@@ -116,6 +116,21 @@ class Host:
             databases=sorted(self.cfg['databases']),cleanup_profiles=sorted(self.cfg['cleanup']),
             approval='exact_transaction_passkey',executor='dedicated_root_host_controller',execution_effect='none')
 
+    def status(self,request_id,fingerprint):
+        path=self.root/'receipts.sqlite'
+        if not path.exists():return dict(status='not_claimed',execution_effect='none',root_claim_recorded=False)
+        trusted(path)
+        with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+            db.execute('PRAGMA query_only=ON')
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claims'").fetchone():
+                return dict(status='not_claimed',execution_effect='none',root_claim_recorded=False)
+            row=db.execute('SELECT result FROM claims WHERE request_id=? AND fingerprint=? AND operator=?',
+                (request_id,fingerprint,self.operator)).fetchone()
+        if not row:return dict(status='not_claimed',execution_effect='none',root_claim_recorded=False)
+        if row[0] is None:return dict(status='unknown',execution_effect='unknown',root_claim_recorded=True,request_id=request_id)
+        result=json.loads(row[0])
+        return dict(result,host_receipt_recorded=True,request_id=request_id)
+
     def inspect_config(self,resource):
         item=self.cfg['configurations'][resource];data=document(item['path'])
         values={key:data.get(key) for key in item['values']}
@@ -205,10 +220,10 @@ class Host:
             if ledger.exists():trusted(ledger)
             with closing(sqlite3.connect(ledger)) as db:
                 os.chmod(ledger,0o600);db.execute('PRAGMA synchronous=FULL')
-                db.execute('CREATE TABLE IF NOT EXISTS claims(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,operation TEXT NOT NULL,claimed_at INTEGER NOT NULL,result TEXT)');db.commit()
+                db.execute('CREATE TABLE IF NOT EXISTS claims(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,operator TEXT NOT NULL,operation TEXT NOT NULL,claimed_at INTEGER NOT NULL,result TEXT)');db.commit()
                 # Persist uncertainty BEFORE any host effect; a failed socket or
                 # process never authorizes replay of a consumed request.
-                with db:db.execute('INSERT INTO claims VALUES (?,?,?,?,NULL)',(request_id,fingerprint,operation,int(self.clock())))
+                with db:db.execute('INSERT INTO claims VALUES (?,?,?,?,?,NULL)',(request_id,fingerprint,self.operator,operation,int(self.clock())))
                 try:result=self.effect(operation,arguments)
                 except Exception as error:
                     result=dict(status='failed',execution_effect='host_effect_unconfirmed',error_type=type(error).__name__)
@@ -266,7 +281,7 @@ def serve(channel,cfg,operator,client_uid):
     from approval_rollback_ipc import read
     try:
         request=read(channel,65536);method=request.pop('method')
-        if method not in ('plan','execute','options','approve','capabilities','inspect_config','inspect_database','diagnostics'):raise ValueError('invalid host method')
+        if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics'):raise ValueError('invalid host method')
         host=Host(cfg);host.operator=operator
         result=getattr(host,method)(**request);response={'result':result}
     except Exception as error:response={'error':'host_operation_denied_or_unconfirmed','error_type':type(error).__name__}

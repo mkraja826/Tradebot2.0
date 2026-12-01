@@ -103,6 +103,25 @@ class OperationManager:
             initialize(db)
             row = db.execute("SELECT outcome,claimed_at,result_json,completed_at FROM operation_claims WHERE request_id=? AND operator=?",
                              (rid, self.operator)).fetchone()
+            if row and row[0]=='unknown' and row[2] is None:
+                # Reconcile only the independently persisted root receipt. This
+                # never sends another execution request or repeats a host effect.
+                record=db.execute('SELECT payload,digest FROM admin_intents WHERE request_id=? AND operator=?',(rid,self.operator)).fetchone()
+                try:
+                    from host_operation_spec import FIELDS as HOST_FIELDS
+                    intent=json.loads(record[0]) if record else None
+                    if intent and intent['parameters']['operation'] in HOST_FIELDS:
+                        if approval_intent.digest(record[0])!=record[1]:raise ValueError('intent evidence corrupted')
+                        check_intent(intent)
+                        from operation_ipc import call
+                        result=call('/run/recover-admin-host.sock',0,'status',request_id=rid,fingerprint=record[1])
+                        if (result.get('status') in ('succeeded','failed') and result.get('host_receipt_recorded') is True
+                                and result.get('request_id')==rid and isinstance(result.get('execution_effect'),str)
+                                and len(canonical(result).encode())<=8192):
+                            with db:db.execute("UPDATE operation_claims SET outcome=?,result_json=?,completed_at=? WHERE request_id=? AND operator=? AND outcome='unknown' AND result_json IS NULL",
+                                (result['status'],canonical(result),int(time.time()),rid,self.operator))
+                            row=db.execute('SELECT outcome,claimed_at,result_json,completed_at FROM operation_claims WHERE request_id=? AND operator=?',(rid,self.operator)).fetchone()
+                except (OSError,RuntimeError,ValueError,KeyError,TypeError):pass
         metadata={"request_id":rid,"environment":ENV,"status":row[0] if row else "not_claimed",
                   "claimed_at":row[1] if row else None,"completed_at":row[3] if row else None}
         if not row:return dict(metadata,execution_effect="none",effect_recorded=False)

@@ -95,6 +95,21 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(self.manager.status(request["request_id"])["execution_effect"], "unknown")
         with self.assertRaises(PermissionError): self.execute(request)
 
+    def test_root_receipt_recovers_after_disconnect_without_reexecuting(self):
+        request=self.manager.request('host_service',dict(service='recover-btc-v3-demo.service',action='restart'))
+        self.approve_fixture(request)
+        with mock.patch('operation_ipc.call',side_effect=TimeoutError('root reply disconnected')):
+            with self.assertRaises(TimeoutError):self.execute(request)
+        receipt=dict(status='succeeded',execution_effect='service_restart_attempted',host_receipt_recorded=True,
+                     request_id=request['request_id'],postcondition_verified=True)
+        with mock.patch('operation_ipc.call',return_value=receipt) as root:
+            observed=self.manager.status(request['request_id'])
+            self.assertEqual(observed['execution_effect'],'service_restart_attempted')
+            self.assertTrue(observed['postcondition_verified'])
+            self.assertEqual(root.call_args.args,('/run/recover-admin-host.sock',0,'status'))
+            with self.assertRaises(PermissionError):self.execute(request)
+            self.assertEqual(root.call_count,1)
+
     def test_wrong_fingerprint_and_policy_fail_closed(self):
         request = self.manager.request("run_tests", {})
         self.approve_fixture(request)
