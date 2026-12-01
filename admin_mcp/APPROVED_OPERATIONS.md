@@ -36,6 +36,15 @@ Missing, disabled, changed or malformed trusted verifier records fail closed.
 Update the gateway, browser assets and bootstrap from the same reviewed revision
 before exposing these tools.
 
+Build production bootstrap archives with `build_release_package.py OUTPUT
+--repo CHECKOUT --revision EXACT_SHA`. This mode reads committed Git objects,
+rejects symlink inputs, uses portable archive paths, excludes untracked/dirty
+working files, and records `BUILD-REVISION.json`. A clean-looking checkout or
+platform line-ending conversion must not substitute for exact committed bytes.
+The older argument-free source mode is for development fixtures. Verify installed
+root-owned files against the approved commit and manifest after installation;
+neither packaging nor a green CI result proves the VM contents.
+
 Service actions bind an exact unit, action and current service state. Restart
 verification requires an active process with a changed PID. Configuration
 changes bind a root-owned JSON file and an explicit finite list of permitted
