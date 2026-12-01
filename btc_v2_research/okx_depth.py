@@ -1,7 +1,6 @@
 """OKX depth reconstruction, independent of execution."""
 from decimal import Decimal
 from btc_v2_research.okx_public import positive
-import zlib
 
 class Depth:
     def __init__(self):
@@ -35,16 +34,8 @@ class Depth:
                 raise ValueError("invalid_book")
             if len(bids)>400 or len(asks)>400:
                 raise ValueError("depth_bound_exceeded")
-            b = sorted(bids,reverse=True)[:25]
-            a = sorted(asks)[:25]
-            parts=[]
-            for i in range(max(len(b),len(a))):
-                if i<len(b): parts.extend(bids[b[i]])
-                if i<len(a): parts.extend(asks[a[i]])
-            crc=zlib.crc32(":".join(parts).encode())
-            if crc>=2**31: crc-=2**32
-            if crc != int(row["checksum"]):
-                raise ValueError("depth_checksum_mismatch")
+            # OKX retired JSON book CRC on 2026-06-23. Continuity
+            # is verified by prevSeqId above, over the TLS stream.
             self.bids,self.asks,self.seq=bids,asks,seq
         except Exception:
             self.reset()
