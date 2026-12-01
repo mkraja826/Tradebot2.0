@@ -58,9 +58,10 @@ def run(argv, *, cwd=None, input=None, timeout=60):
 
 
 class Worker:
-    def __init__(self, config, root=ROOT):
+    def __init__(self, config, root=ROOT, *, reader_gid=None):
         self.config, self.root = config, Path(root)
         self.source = self.root / "source"
+        self.reader_gid = reader_gid
 
     def git(self, *args, input=None):
         result = run(["/usr/bin/git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], cwd=self.source, input=input)
@@ -82,6 +83,8 @@ class Worker:
         gitdir = self.source / ".git"
         if gitdir.resolve() != gitdir or not gitdir.is_dir():
             raise PermissionError("standalone checkout required")
+        if Path(self.git("rev-parse","--show-toplevel").decode().strip())!=self.source:
+            raise PermissionError("executor source root mismatch")
         names = self.git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")
         result = {}
         total = 0
@@ -103,6 +106,11 @@ class Worker:
                 "status":self.git("status", "--porcelain=v1", "--untracked-files=all").decode()}
 
     def resource(self, operation, arguments):
+        if operation=='switch_source_branch':
+            branch=arguments['branch'];remote=self.git('ls-remote','--heads',REPOSITORY,'refs/heads/'+branch).decode().split()
+            if remote!=[arguments['commit_sha'],'refs/heads/'+branch]:raise PermissionError('requested branch head differs')
+            local=run(['/usr/bin/git','rev-parse','--verify','refs/heads/'+branch],cwd=self.source)
+            return dict(tree=self.tree(),remote=remote,local=local.stdout.decode().strip() if local.returncode==0 else None)
         if operation == "restart_service" and arguments["service"] not in self.config["restart_units"]:
             raise PermissionError("unit not provisioned for approved execution")
         if operation == "database_backup" and arguments["relative"] not in self.config["snapshots"]:
@@ -120,7 +128,7 @@ class Worker:
         if operation == "disk_cleanup":
             cache = self.root / "cache"
             return self.inventory(cache)
-        return self.tree() if operation in ("sync_source", "apply_patch", "git_commit", "run_tests", "create_snapshot") else None
+        return self.tree() if operation in ("sync_source", "apply_patch", "git_commit", "run_tests", "create_snapshot",'run_test_profile') else None
 
     def inventory(self, directory):
         if directory.resolve() != directory or not directory.is_dir(): raise ValueError("dedicated cache required")
@@ -147,6 +155,24 @@ class Worker:
         return {"plan_digest":digest({"operation":operation, "arguments":arguments,
                                        "configuration":self.config, "state":state})}
 
+    def verify_reader_access(self):
+        # Preserve the production checkout repair: worker success must also mean
+        # the separate connector identity can read the actual checkout and Git
+        # objects. This is verification, not a permission-changing workaround.
+        import grp
+        gid = self.reader_gid if self.reader_gid is not None else grp.getgrnam('tb2-admin').gr_gid
+        checked = 0
+        for parent, directories, files in os.walk(self.source, followlinks=False):
+            for path in [Path(parent), *(Path(parent)/name for name in directories+files)]:
+                info = path.lstat()
+                required = 0o050 if stat.S_ISDIR(info.st_mode) else 0o040
+                if (stat.S_ISLNK(info.st_mode) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+                        or info.st_gid != gid or info.st_mode & required != required or info.st_mode & 0o022):
+                    raise PermissionError('source reader permissions postcondition failed')
+                checked += 1
+                if checked > 100000: raise ValueError('checkout permission inventory too large')
+        if not checked: raise PermissionError('source reader inventory unavailable')
+
     def execute(self, operation, arguments, plan_digest):
         with self.lock():
             if self.plan(operation, arguments)["plan_digest"] != plan_digest:
@@ -161,12 +187,26 @@ class Worker:
                 self.git("add", "--all", "--", ".")
                 self.git("-c", "user.name=Recover approved administrator", "-c", "user.email=admin@invalid.example",
                          "commit", "--no-gpg-sign", "-m", arguments["message"])
-            elif operation == "sync_source":
-                if self.git("status", "--porcelain=v1").strip(): raise PermissionError("source must be clean")
+            elif operation in ("sync_source",'switch_source_branch'):
+                if self.git("status", "--porcelain=v1","--untracked-files=all").strip(): raise PermissionError("source must be clean")
                 self.git("-c", "protocol.file.allow=never", "fetch", "--no-tags", REPOSITORY, arguments["commit_sha"])
-                self.git("checkout", "--detach", arguments["commit_sha"])
-            elif operation == "run_tests":
-                program = "import sys,unittest; sys.path.insert(0,'.'); r=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests')); sys.exit(not r.wasSuccessful() or r.testsRun == 0)"
+                expected=arguments["commit_sha"]
+                if self.git("rev-parse","--verify",expected+"^{commit}").decode().strip()!=expected:
+                    raise RuntimeError("requested source commit was not fetched")
+                if operation=='switch_source_branch':self.git('checkout','-B',arguments['branch'],expected)
+                else:self.git("checkout", "--detach", arguments["commit_sha"])
+                verified=self.tree()
+                if verified["commit"]!=expected or verified["status"].strip():
+                    raise RuntimeError("source checkout postcondition failed")
+                if operation=='switch_source_branch' and self.git('symbolic-ref','--short','HEAD').decode().strip()!=arguments['branch']:
+                    raise RuntimeError('source branch postcondition failed')
+                self.verify_reader_access()
+                return {"status":"succeeded","execution_effect":"source_synchronized",
+                        "commit_sha":expected,"checkout_verified":True,"reader_permissions_verified":True,
+                        "tracked_file_count":len(verified["files"]),"tree_digest":digest(verified)}
+            elif operation in ("run_tests",'run_test_profile'):
+                directory={'unittest':'tests','btc_v3':'btc_v2_research','admin':'admin_mcp'}[arguments.get('profile','unittest')]
+                program = "import sys,unittest; sys.path.insert(0,'.'); r=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover("+repr(directory)+")); sys.exit(not r.wasSuccessful() or r.testsRun == 0)"
                 result = run([str(self.root / "venv/bin/python"), "-I", "-c", program],
                              cwd=self.source, timeout=180)
                 return {"status":"succeeded" if result.returncode == 0 else "failed", "exit_code":result.returncode,

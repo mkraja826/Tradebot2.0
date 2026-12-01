@@ -1,5 +1,83 @@
 # Approved administrative execution
 
+## Scoped root host controller
+
+`host_operations.py` adds a separate root socket, not sudo permission for the
+source worker. Only the existing `recover-approval` controller UID may connect.
+Before a mutation, root independently loads the exact immutable intent and
+recorded production passkey approval, verifies the current resource plan, and
+persists a one-shot claim in its private ledger. Controller and root receipts
+preserve the returned effect and independently checked postcondition. An
+interruption remains uncertain and the same approval cannot be retried.
+When a controller loses the root reply, `operation_status` may reconcile a
+completed result from the independent root ledger without sending execution
+again. Root claim/completion times remain distinct from the controller's receipt
+recording time. Missing or incomplete root receipts stay unknown.
+
+For host operations, the gateway obtains a root-issued challenge and verifies
+the same assertion independently in both controllers. Root binds its challenge
+to the full intent/fingerprint and requires user verification against separately
+root-provisioned public operator credentials. A fabricated gateway approval row
+cannot satisfy the independent root ledger. Root keeps its own sign counters,
+expiry, revocation checks and one-shot claims. No private passkey is provisioned.
+
+Install the reviewed root-owned modules, `recover-admin-host.socket` and its
+template unit. Provision `/var/lib/recover-admin-host` and `artifacts` as root
+0700. Install `host-operations.example.json` as root0600 at
+`/etc/recover-admin-v2/host-operations.json`; its allowlists intentionally start
+empty. Add only explicitly reviewed resources. Do not add the source/test worker
+to the socket's `recover-approval` group. No new HTTP route, plugin, shell or
+persistent SSH credential is introduced.
+
+Provision root0600 `/etc/recover-admin-v2/host-operators.json` from the production
+operator's existing enrolled **public** records after policy/RP/origin checks,
+using read-only access to the enrollment registry. Never import CI credentials.
+Missing, disabled, changed or malformed trusted verifier records fail closed.
+Update the gateway, browser assets and bootstrap from the same reviewed revision
+before exposing these tools.
+
+Use the committed `approval_gateway.py` production launcher, rather than an
+untracked VM wrapper. It opens only the existing private production approval
+registry under the dedicated approval UID, validates the existing Access key
+cache, and binds rollback review/options/completion to the distinct protected
+rollback signer socket. Missing signer authorization fails closed; the gateway
+does not issue rollback authority itself. Deploying this launcher requires
+reviewing the existing gateway configuration and restarting only the separately
+authorized Admin approval service, never the trading engines or tunnel.
+
+Build production bootstrap archives with `build_release_package.py OUTPUT
+--repo CHECKOUT --revision EXACT_SHA`. This mode reads committed Git objects,
+rejects symlink inputs, uses portable archive paths, excludes untracked/dirty
+working files, and records `BUILD-REVISION.json`. A clean-looking checkout or
+platform line-ending conversion must not substitute for exact committed bytes.
+The older argument-free source mode is for development fixtures. Verify installed
+root-owned files against the approved commit and manifest after installation;
+neither packaging nor a green CI result proves the VM contents.
+
+Service actions bind an exact unit, action and current service state. Restart
+verification requires an active process with a changed PID. Configuration
+changes bind a root-owned JSON file and an explicit finite list of permitted
+non-sensitive keys and values. They preserve unrelated fields, retain a private
+backup, verify read-back, and never implicitly restart a service. API credentials,
+account IDs and authentication keys cannot be supplied through this interface.
+Database handlers accept named, root-owned snapshot resources only; arbitrary
+paths or SQL are rejected. Host cache cleanup is limited to named root-owned
+flat directories and exact age-bounded inventories; it never vacuums journals.
+
+`host_resources`, `engine_configuration`, `host_database_inspect` and root journal
+aggregates are read-only. A named resource absent from the root policy remains
+unavailable. Installing the module or registering these tools is not evidence
+that production resources have been provisioned or that a host effect occurred.
+Trading service actions/settings still require separate explicit user
+authorization and their own exact passkey request; none are exercised during
+installation.
+
+The installed acceptance job runs isolated real SQLite claims and simulated
+systemd/configuration/backup/retention effects, including expiry, replay,
+interruption and failed postcondition checks. These tests are not evidence of a
+production trading-service restart. Deployment/rollback of engine code and broker
+account diagnostic exporters remain separate provisioning work.
+
 ## What changes
 
 When the signed connector injects `OperationClient`, patching, commits, tests,

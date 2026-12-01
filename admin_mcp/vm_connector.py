@@ -31,6 +31,11 @@ class ControlClient:
 
 
 class OperationClient(ControlClient):
+    def inspect(self,method,arguments):
+        return self.call('operation_inspect',method,arguments)
+
+    def history(self):
+        return self.call('operation_history')
     def request(self, operation, arguments):
         return self.call("operation_request", operation, arguments)
 

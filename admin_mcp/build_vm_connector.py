@@ -13,9 +13,13 @@ def build(repo, revision, sequence, dest):
         raise ValueError("exact Git commit and positive release sequence required")
     sources = {}
     for member, filename in (("__main__.py", "vm_connector.py"), ("tb2_admin.py", "tb2_admin.py"),
-                             ("admin_operation_spec.py", "admin_operation_spec.py")):
+                             ("admin_operation_spec.py", "admin_operation_spec.py"),
+                             ("service_inventory.py", "service_inventory.py"),
+                             ("btc_v3_monitor.py", "btc_v3_monitor.py")):
         sources[member] = subprocess.check_output(
             ["git", "-C", str(repo), "show", f"{revision}:admin_mcp/{filename}"])
+    sources['host_operation_spec.py']=subprocess.check_output(
+        ['git','-C',str(repo),'show',f'{revision}:admin_mcp/host_operation_spec.py'])
     dest.mkdir(mode=0o755, exist_ok=False)
     archive = dest / "connector.pyz"
     with zipfile.ZipFile(archive, "x") as output:

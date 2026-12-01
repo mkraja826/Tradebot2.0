@@ -21,7 +21,10 @@ async function main() {
         const p = intent.parameters;
         const fields = {apply_patch:["patch"],git_commit:["message"],run_tests:[],sync_source:["commit_sha"],
             restart_service:["service"],database_backup:["relative"],create_snapshot:["label"],
-            disk_cleanup:["profile"],install_dependency:["package","version"]};
+            disk_cleanup:["profile"],install_dependency:["package","version"],
+            host_service:["service","action"],host_configure:["resource","patch_json"],
+            host_database_backup:["resource"],host_cleanup:["profile"],
+            switch_source_branch:["branch","commit_sha"],run_test_profile:["profile"]};
         if (intent.version !== 2 || intent.repository !== "mkraja826/Tradebot2.0" || intent.mode !== "execute" ||
             intent.action !== "admin_operation" || intent.request_id !== rid || !hex(fingerprint,64) ||
             typeof intent.operator !== "string" || !Number.isSafeInteger(intent.expires) || intent.expires <= Date.now()/1000 ||

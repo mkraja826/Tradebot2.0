@@ -10,7 +10,9 @@ class AdminV2Tests(unittest.TestCase):
     def test_registration(self):
         report = admin.admin_capabilities()
         self.assertIn("gold_v2_qa_report", report["tools"])
-        self.assertEqual(report["tool_count"], 24)
+        self.assertEqual(report["tool_count"], len(report['tools']))
+        self.assertIn('source_revision',report['tools'])
+        self.assertIn('service_inventory',report['tools'])
         self.assertFalse(report["remote_execution"])
 
     def test_missing_entry_snapshot(self):

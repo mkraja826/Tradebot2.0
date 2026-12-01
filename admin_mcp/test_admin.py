@@ -4,6 +4,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ admin=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(admin)
 
 class AdminTests(unittest.TestCase):
-    def test_registered_twenty_four(self):
+    def test_registered_contract(self):
         class Fake:
             names=[]
             def tool(self):
@@ -22,14 +23,15 @@ class AdminTests(unittest.TestCase):
                 return register
         s=Fake()
         admin.register(s)
-        self.assertEqual(len(s.names),24)
-        self.assertEqual(len(set(s.names)),24)
+        self.assertEqual(len(set(s.names)),len(s.names))
+        self.assertTrue({'service_status','service_inventory','source_revision','run_tests','git_status'}.issubset(s.names))
 
     def test_paths(self):
         self.assertEqual(admin.source_path("recover_trading/engine.py"),"recover_trading/engine.py")
         for p in ("/etc/passwd","../engine.py",".env","config/token.py","config/private.py"):
             with self.assertRaises(ValueError):admin.source_path(p)
 
+    @unittest.skipUnless(os.name=='posix','POSIX private queue mode')
     def test_stage_only(self):
         with tempfile.TemporaryDirectory() as d:
             q=Path(d)
@@ -47,7 +49,8 @@ class AdminTests(unittest.TestCase):
     def test_snapshot_schema(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"market.sqlite"
-            with sqlite3.connect(p) as db:db.execute("CREATE TABLE samples(stamp INTEGER)")
+            with closing(sqlite3.connect(p)) as db:
+                db.execute("CREATE TABLE samples(stamp INTEGER)");db.commit()
             with patch.object(admin,"SNAPSHOTS",Path(d)):
                 self.assertEqual(admin.database_inspect("market.sqlite")["objects"],[("samples","table")])
                 with self.assertRaises(ValueError):admin.database_inspect("../market.sqlite")

@@ -31,6 +31,9 @@ jobs:
           sudo "$base/venv/bin/pip" install --only-binary=:all: mcp==1.29.0
           sudo "$base/venv/bin/pip" check
           sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_admin_operation*.py' -v
+          sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_host_operations.py' -v
+          sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_host_passkey.py' -v
+          sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_host_ipc.py' -v
           sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_vm_first*.py' -v
           head=$(git rev-parse HEAD)
           old=$(git -c user.name=CI -c user.email=ci@invalid.example commit-tree 'HEAD^{tree}' -m 'Disposable baseline')

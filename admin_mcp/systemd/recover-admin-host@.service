@@ -1,0 +1,23 @@
+[Unit]
+Description=One scoped Recover Trading host operation
+
+[Service]
+Type=exec
+User=root
+Group=root
+ExecStart=/opt/recover-admin-v2/venv/bin/python -I -c "import sys;sys.path.insert(0,'/opt/recover-admin-v2/bootstrap');import host_operations;host_operations.main()"
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+TimeoutStartSec=240
