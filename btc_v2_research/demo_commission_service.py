@@ -233,12 +233,9 @@ def main():
     evidence = json.loads(args.account_evidence.read_text()) if args.account_evidence else None
     from btc_v2_research.demo_engine import Engine
     from btc_v2_research.demo_recovery_journal import RecoveryJournal
-    from btc_v2_research.demo_intelligence import Intelligence,stream
+    from btc_v2_research.okx_engine_adapter import Intelligence
     from btc_v2_research.admin_monitor import sanitized,SERVICE
-    import asyncio
     intelligence=Intelligence() if args.live_intelligence else None
-    if intelligence is not None:
-        threading.Thread(target=lambda:asyncio.run(stream(intelligence,stop)),daemon=True).start()
     transport=DemoTransport(key,secret)
     journal=RecoveryJournal(args.directory,evidence["btc_id"]) if evidence else None
     engine=Engine(journal=journal,transport=transport,evidence=evidence,key=key,secret=secret) if journal else None
@@ -262,12 +259,18 @@ def main():
                 json.dump(doc,stream,allow_nan=False);stream.flush();os.fsync(stream.fileno())
             os.chmod(temporary,0o640);os.replace(temporary,path)
     try:
+        if intelligence is not None:
+            intelligence.start()
         run(transport,args.directory,interval=args.interval,stop=stop,
             max_cycles=1 if args.once else None,
             runner=lambda transport:cycle(transport,evidence=evidence,intelligence=intelligence,engine=engine),writer=writer)
     finally:
         stop.set()
-        if journal:journal.close()
+        try:
+            if intelligence is not None:
+                intelligence.close()
+        finally:
+            if journal:journal.close()
 
 
 if __name__ == "__main__":
