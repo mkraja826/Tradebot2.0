@@ -179,9 +179,55 @@ def restart_service(name: str):
     """Request restart of an allowlisted service after local approval."""
     return stage("restart_service",{"service":service(name)})
 
+
+def start_service(name: str):
+    """Request starting one discovered, root-provisioned service with an exact approval."""
+    return stage('host_service',dict(service=read_service(name),action='start'))
+
+
+def stop_service(name: str):
+    """Request stopping one discovered service; no action occurs without approval."""
+    return stage('host_service',dict(service=read_service(name),action='stop'))
+
+
+def configure_engine(resource: str, patch_json: str):
+    """Request a root-provisioned non-secret JSON change; reload/restart is separate."""
+    from host_operation_spec import validate
+    arguments=validate('host_configure',dict(resource=resource,patch_json=patch_json))
+    return stage('host_configure',arguments)
+
+
+def backup_host_database(resource: str):
+    """Request a consistent backup of an exact administrator-provisioned SQLite resource."""
+    from host_operation_spec import validate
+    return stage('host_database_backup',validate('host_database_backup',dict(resource=resource)))
+
+
+def cleanup_host_cache(profile: str):
+    """Request bounded retention cleanup of a root-provisioned flat cache."""
+    from host_operation_spec import validate
+    return stage('host_cleanup',validate('host_cleanup',dict(profile=profile)))
+
 def git_status():
     """Read separate source checkout status."""
     return command([GIT,"status","--short","--branch","--untracked-files=no"],SOURCE)
+
+
+def source_branches():
+    """List local source branch names and exact revisions, with no commit messages."""
+    return command([GIT,'for-each-ref','--count=100','--format=%(objectname) %(refname:short)','refs/heads/','refs/remotes/'],SOURCE)
+
+
+def switch_source_branch(branch:str,commit_sha:str):
+    """Request switching the isolated checkout to a branch at its exact verified remote head."""
+    from admin_operation_spec import validate
+    return stage('switch_source_branch',validate('switch_source_branch',dict(branch=branch,commit_sha=commit_sha)))
+
+
+def run_test_profile(profile:str):
+    """Request the standard, BTC V3 or Admin regression suite in the isolated worker."""
+    from admin_operation_spec import validate
+    return stage('run_test_profile',validate('run_test_profile',dict(profile=profile)))
 
 def git_diff():
     """Read changed-file names and line counts; no secret-bearing raw working diff."""
@@ -347,7 +393,7 @@ def gold_v2_entry_journal(limit: int=10):
     except (sqlite3.Error,ValueError,TypeError,AttributeError):
         return {"status":"snapshot_invalid_or_unreadable"}
 
-TOOLS=(btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+TOOLS=(source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
@@ -356,18 +402,27 @@ def register(server, release_manager=None, operation_manager=None):
     from functools import wraps
     import inspect
     mutations = {"apply_patch", "git_commit", "run_tests", "restart_service", "database_backup",
-                 "create_snapshot", "disk_cleanup", "install_dependency"}
+                 "create_snapshot", "disk_cleanup", "install_dependency",'start_service','stop_service',
+                 'configure_engine','backup_host_database','cleanup_host_cache'}
+    mutations.update(('switch_source_branch','run_test_profile'))
     def approved(tool):
         @wraps(tool)
         def invoke(*args, **kwargs):
             bound = inspect.signature(tool).bind(*args, **kwargs)
             bound.apply_defaults()
             parameters = dict(bound.arguments)
+            operation=tool.__name__
             if tool.__name__ == "restart_service":
-                parameters = {"service":service(parameters["name"])}
+                parameters = {"service":read_service(parameters["name"]),'action':'restart'}
+                operation='host_service'
+            if tool.__name__ in ('start_service','stop_service'):
+                parameters={'service':read_service(parameters['name']),'action':tool.__name__.split('_')[0]}
+                operation='host_service'
+            operation={'configure_engine':'host_configure','backup_host_database':'host_database_backup',
+                       'cleanup_host_cache':'host_cleanup'}.get(operation,operation)
             if tool.__name__ == "disk_cleanup" and parameters["profile"] == "package_cache_and_old_journal":
                 raise ValueError("use operations_cache; host journal cleanup is not implemented")
-            return operation_manager.request(tool.__name__, parameters)
+            return operation_manager.request(operation, parameters)
         return invoke
     def signed_release(tool):
         @wraps(tool)
@@ -385,7 +440,7 @@ def register(server, release_manager=None, operation_manager=None):
                 """Report separately provisioned release and administrative execution paths."""
                 names = [t.__name__ for t in TOOLS]
                 if release_manager is not None: names += ["request_release", "execute_release", "release_status"]
-                if operation_manager is not None: names += ["sync_source", "execute_operation", "operation_status"]
+                if operation_manager is not None: names += ["sync_source", "execute_operation", "operation_status",'host_resources','engine_configuration','host_database_inspect']
                 return {"version":VERSION,"tools":names,"tool_count":len(names),
                         "transport_tools_reported_separately":True,
                         "approval_mode":"transaction_bound_passkey" if operation_manager else "pending_local_approval",
@@ -394,8 +449,32 @@ def register(server, release_manager=None, operation_manager=None):
                         "executor_resources_require_provisioning":True,"execution_effect":"none"}
             capabilities.__name__ = "admin_capabilities"
             registered = capabilities
+        if operation_manager is not None and tool.__name__=='audit_history':
+            def history():
+                """Read durable execution claims and recorded effects without repeating operations."""
+                return operation_manager.history()
+            history.__name__='audit_history';registered=history
+        if operation_manager is not None and tool.__name__=='service_diagnostics':
+            def diagnostics(name:str,minutes:int=60):
+                """Read bounded journal aggregates through the root-provisioned diagnostic handler."""
+                read_service(name)
+                if type(minutes) is not int or not 1<=minutes<=1440:raise ValueError('invalid diagnostic window')
+                return operation_manager.inspect('diagnostics',dict(service=name,minutes=minutes))
+            diagnostics.__name__='service_diagnostics';registered=diagnostics
         server.tool()(registered)
     if operation_manager is not None:
+        def host_resources():
+            """Report actual configured host resources; registration alone does not prove provisioning."""
+            return operation_manager.inspect('capabilities',{})
+        def engine_configuration(resource:str):
+            """Read only administrator-allowlisted non-sensitive configuration keys."""
+            identifier(resource)
+            return operation_manager.inspect('inspect_config',dict(resource=resource))
+        def host_database_inspect(resource:str):
+            """Read schema and integrity of a root-provisioned SQLite snapshot; no arbitrary SQL."""
+            identifier(resource)
+            return operation_manager.inspect('inspect_database',dict(resource=resource))
+        for handler in (host_resources,engine_configuration,host_database_inspect):server.tool()(handler)
         def sync_source(commit_sha: str):
             """Request approved synchronization of the separate operations checkout."""
             return operation_manager.request("sync_source", {"commit_sha":ref(commit_sha)})

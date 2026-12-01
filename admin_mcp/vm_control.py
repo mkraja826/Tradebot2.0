@@ -159,10 +159,23 @@ def main():
             operations = {"request":manager.request, "execute":manager.execute, "status":manager.status}
             from admin_operation_approval import OperationManager
             from admin_operation_worker import worker_call
-            administrative = OperationManager(cfg["policy"], cfg["operator"], manager.connect, worker_call)
+            def routed_worker(method,**fields):
+                from host_operation_spec import FIELDS as HOST_FIELDS
+                if fields.get('operation') in HOST_FIELDS:
+                    from operation_ipc import call
+                    return call('/run/recover-admin-host.sock',0,method,**fields)
+                return worker_call(method,**fields)
+            administrative = OperationManager(cfg["policy"], cfg["operator"], manager.connect, routed_worker)
+            def host_inspect(method,arguments):
+                if method not in ('capabilities','inspect_config','inspect_database','diagnostics') or type(arguments) is not dict:
+                    raise ValueError('invalid host inspection')
+                from operation_ipc import call
+                return call('/run/recover-admin-host.sock',0,method,**arguments)
             operations.update(operation_request=administrative.request,
                               operation_execute=administrative.execute,
-                              operation_status=administrative.status)
+                              operation_status=administrative.status,
+                              operation_history=administrative.history,
+                              operation_inspect=host_inspect)
             response = {"result":operations[method](*args)}
         except Exception as error:
             print("release control:", type(error).__name__, file=sys.stderr)

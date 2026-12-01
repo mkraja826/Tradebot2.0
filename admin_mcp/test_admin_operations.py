@@ -124,6 +124,13 @@ class OperationTests(unittest.TestCase):
             ("git_commit", {"message":"hello\nworld"}), ("install_dependency", {"package":"--help","version":"1"})):
             with self.subTest(operation=operation), self.assertRaises(ValueError): validate(operation, arguments)
 
+    def test_branch_and_test_profiles_are_scoped(self):
+        self.assertEqual(validate('switch_source_branch',dict(branch='btc-v2-market-intelligence',commit_sha='a'*40))['commit_sha'],'a'*40)
+        for branch in ('--help','../escape','refs/heads/../x','trailing/','a//b','name.lock'):
+            with self.assertRaises(ValueError):validate('switch_source_branch',dict(branch=branch,commit_sha='a'*40))
+        self.assertEqual(validate('run_test_profile',dict(profile='btc_v3')),dict(profile='btc_v3'))
+        with self.assertRaises(ValueError):validate('run_test_profile',dict(profile='arbitrary-script'))
+
 
 class RegistrationTests(unittest.TestCase):
     def test_mutations_route_to_approval_and_registration_is_not_global(self):

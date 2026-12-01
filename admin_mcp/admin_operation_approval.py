@@ -48,6 +48,18 @@ class OperationManager:
     def __init__(self, policy, operator, connect, worker):
         self.policy, self.operator, self.connect, self.worker = policy, operator, connect, worker
 
+    def history(self):
+        with closing(self.connect()) as db:
+            initialize(db)
+            rows=db.execute('SELECT request_id,outcome,claimed_at,completed_at,result_json FROM operation_claims WHERE operator=? ORDER BY claimed_at DESC LIMIT 20',(self.operator,)).fetchall()
+        records=[]
+        for rid,outcome,claimed,completed,raw in rows:
+            try:effect=json.loads(raw).get('execution_effect','unrecorded') if raw else 'unrecorded'
+            except (ValueError,AttributeError):effect='unknown'
+            if not isinstance(effect,str) or len(effect)>160:effect='unknown'
+            records.append(dict(request_id=rid,status=outcome,claimed_at=claimed,completed_at=completed,execution_effect=effect))
+        return dict(records=records,scope='durable_execution_claims',execution_effect='none')
+
     def request(self, operation, arguments):
         from admin_operation_spec import validate
         validate(operation, arguments)
@@ -67,7 +79,11 @@ class OperationManager:
             initialize(db)
             parameters = claim(db, self.policy, self.operator, rid, fingerprint)
             # Claim survives worker disconnects/crashes. Never retry a consumed request.
-            result = self.worker("execute", **parameters)
+            from host_operation_spec import FIELDS as HOST_FIELDS
+            if parameters['operation'] in HOST_FIELDS:
+                from operation_ipc import call
+                result=call('/run/recover-admin-host.sock',0,'execute',**parameters,request_id=rid,fingerprint=fingerprint)
+            else:result = self.worker("execute", **parameters)
             if type(result) is not dict or result.get("status") not in ("succeeded", "failed"):
                 raise RuntimeError("executor outcome unconfirmed")
             raw=canonical(result)

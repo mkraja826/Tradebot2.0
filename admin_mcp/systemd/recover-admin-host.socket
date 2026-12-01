@@ -1,0 +1,14 @@
+[Unit]
+Description=Scoped passkey-approved Recover Trading host controller
+
+[Socket]
+ListenStream=/run/recover-admin-host.sock
+SocketUser=root
+SocketGroup=recover-approval
+SocketMode=0660
+Accept=yes
+RemoveOnStop=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

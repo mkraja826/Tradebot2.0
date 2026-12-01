@@ -18,6 +18,8 @@ def build(repo, revision, sequence, dest):
                              ("btc_v3_monitor.py", "btc_v3_monitor.py")):
         sources[member] = subprocess.check_output(
             ["git", "-C", str(repo), "show", f"{revision}:admin_mcp/{filename}"])
+    sources['host_operation_spec.py']=subprocess.check_output(
+        ['git','-C',str(repo),'show',f'{revision}:admin_mcp/host_operation_spec.py'])
     dest.mkdir(mode=0o755, exist_ok=False)
     archive = dest / "connector.pyz"
     with zipfile.ZipFile(archive, "x") as output:

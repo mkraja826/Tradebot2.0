@@ -94,6 +94,8 @@ class WorkerTests(unittest.TestCase):
         git(remote,'-c','user.name=Test','-c','user.email=test@invalid.example','commit','-qm','target')
         target=git(remote,'rev-parse','HEAD').decode().strip();real=self.worker.git
         def transport(*args,input=None):
+            if args[:2]==('ls-remote','--heads'):
+                return (target+'\trefs/heads/reviewed\n').encode()
             if 'fetch' in args:
                 # Only this isolated test substitutes its private local remote.
                 # Production keeps file transport disabled and a fixed HTTPS repo.
@@ -114,6 +116,13 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'postcondition'):
                 self.worker.execute('sync_source',{'commit_sha':target},plan['plan_digest'])
         self.assertEqual(git(source,'rev-parse','HEAD').decode().strip(),old)
+        with mock.patch.object(self.worker,'git',side_effect=transport):
+            arguments=dict(branch='reviewed',commit_sha=target)
+            plan=self.worker.plan('switch_source_branch',arguments)
+            result=self.worker.execute('switch_source_branch',arguments,plan['plan_digest'])
+        self.assertTrue(result['checkout_verified'])
+        self.assertEqual(git(source,'symbolic-ref','--short','HEAD').decode().strip(),'reviewed')
+        self.assertEqual(git(source,'rev-parse','HEAD').decode().strip(),target)
 
 
 if __name__ == "__main__": unittest.main()
