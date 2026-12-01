@@ -9,6 +9,14 @@ from btc_v2_research import admin_monitor as monitor
 
 
 class MonitorTests(unittest.TestCase):
+    def test_intelligence_diagnostic_reasons_survive_without_private_fields(self):
+        value=dict(intelligence_diagnostics=dict(provider='bybit_public',stream_active=True,
+            feature_diagnostics=dict(liquidations=dict(status='unavailable',reason='no_recent_events_or_incomplete_window'),
+                                     macro=dict(status='unavailable',reason='provider_not_configured'),
+                                     api_key='must_not_escape')))
+        result=monitor.sanitized(value)
+        self.assertEqual(result['intelligence_diagnostics']['feature_diagnostics']['macro']['reason'],'provider_not_configured')
+        self.assertNotIn('must_not_escape',json.dumps(result))
     def test_registration_has_only_fixed_read_tools(self):
         names=[]
         class Server:

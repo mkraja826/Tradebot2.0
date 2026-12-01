@@ -111,6 +111,8 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
                       observation_time=candles["asof"],
                       unavailable_features=[k for k, v in weighted["details"].items()
                                             if v["status"] == "unavailable"])
+        if 'intelligence_diagnostics' in context:
+            report['intelligence_diagnostics']=context['intelligence_diagnostics']
     except Exception as exc:
         report.update(market_status="failed", market_error_type=type(exc).__name__)
     try:

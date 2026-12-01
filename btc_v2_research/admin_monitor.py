@@ -28,7 +28,8 @@ SAFE_KEYS=frozenset(("event","status","action","stage","reason","error_type","ex
     "orders_adopted","identity_evidence_source","account_snapshot_status","blockers","updated_at",
     "market_error_type","account_error_type","identity_evidence_error_type","engine_error_type",
     "entry_sizing_verified","settlement_verified","available_margin_verified","engine_status",
-    "intelligence_error_type","stream_session_age","observed_feature_sources","exchange_completeness_verified"))
+    "intelligence_error_type","stream_session_age","observed_feature_sources","exchange_completeness_verified",
+    "intelligence_diagnostics","provider","stream_active","feature_diagnostics","book","oi","funding"))
 
 
 def sanitized(value,depth=0):

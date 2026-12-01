@@ -95,5 +95,32 @@ class IntelligenceTests(unittest.TestCase):
         state.ingest(message,100)
         self.assertIsNone(state.observations(100)["book"])
 
+    def test_diagnostics_distinguish_warmup_quiet_feed_and_unconfigured_macro(self):
+        state=Intelligence()
+        result=state.diagnostics(100)
+        self.assertFalse(result['stream_active'])
+        self.assertEqual(result['feature_diagnostics']['flow']['reason'],'stream_disconnected')
+        state.connect(100)
+        self.assertEqual(state.diagnostics(110)['feature_diagnostics']['liquidations']['reason'],'window_warmup')
+        state.ingest(dict(topic=TOPICS[2],type='snapshot',ts=161000,
+            data=dict(symbol='BTCUSDT',openInterest='100',fundingRate='0.0001',fundingIntervalHour='8')),161)
+        result=state.diagnostics(161)
+        self.assertTrue(result['stream_active'])
+        self.assertEqual(result['feature_diagnostics']['liquidations']['reason'],'no_recent_events_or_incomplete_window')
+        self.assertEqual(result['feature_diagnostics']['macro']['reason'],'provider_not_configured')
+        self.assertEqual(result['feature_diagnostics']['oi']['reason'],'five_minute_window_warmup_or_gap')
+        self.assertEqual(result['feature_diagnostics']['funding']['status'],'available')
+        self.assertIsNone(state.observations(161)['liquidations'])
+        self.assertFalse(result['exchange_completeness_verified'])
+        self.assertEqual(state.diagnostics(182)['feature_diagnostics']['funding']['reason'],'stream_stale_or_clock_invalid')
+
+    def test_diagnostics_reject_invalid_time_and_reset_on_reconnect(self):
+        state=Intelligence();state.connect(100)
+        for value in (True,float('nan'),float('inf'),'100'):
+            with self.assertRaises(ValueError):state.diagnostics(value)
+        state.disconnect()
+        self.assertIsNone(state.diagnostics(200)['stream_session_age'])
+        self.assertEqual(state.diagnostics(200)['feature_diagnostics']['book']['reason'],'stream_disconnected')
+
 
 if __name__=="__main__":unittest.main()

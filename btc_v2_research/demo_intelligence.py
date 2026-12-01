@@ -112,6 +112,41 @@ class Intelligence:
                         forced_sell_notional=sum(e["estimated_notional_usdt"] for e in events if e["reported_side"]=="Buy"))
             return out
 
+    def diagnostics(self,asof):
+        """Explain missing context without treating a quiet feed as a zero signal."""
+        if isinstance(asof,bool) or not isinstance(asof,(int,float)) or not math.isfinite(asof):
+            raise ValueError('invalid_diagnostic_time')
+        with self.lock:
+            values=self.observations(asof)
+            age=None if self.started is None else asof-self.started
+            active=self.last is not None and 0<=asof-self.last<=20 and age is not None and age>=0
+            features={}
+            for name,value in values.items():
+                if value is not None:
+                    features[name]=dict(status='available',reason='observed_local_window')
+                    continue
+                if self.started is None:reason='stream_disconnected'
+                elif not active:reason='stream_stale_or_clock_invalid'
+                elif name=='flow':
+                    reason='window_warmup' if age<60 else 'no_recent_trades_or_incomplete_window'
+                elif name=='book':
+                    reason='book_snapshot_required' if self.book_row is None else (
+                        'book_stale' if self.book_stamp is None or not 0<=asof-self.book_stamp<=10 else 'requested_depth_band_uncovered')
+                elif name in ('oi','funding'):
+                    if self.ticker_stamp is None:reason='ticker_snapshot_required'
+                    elif not 0<=asof-self.ticker_stamp<=20:reason='ticker_stale'
+                    elif name=='oi':reason='five_minute_window_warmup_or_gap'
+                    else:reason='funding_interval_unverified'
+                else:
+                    # The socket can be live while no liquidation events arrive.
+                    # No event is not evidence of exchange-wide zero liquidations.
+                    reason='window_warmup' if age<60 else 'no_recent_events_or_incomplete_window'
+                features[name]=dict(status='unavailable',reason=reason)
+            features['macro']=dict(status='unavailable',reason='provider_not_configured')
+            return dict(provider='bybit_public',symbol='BTCUSDT',stream_active=active,
+                        stream_session_age=age,exchange_completeness_verified=False,
+                        feature_diagnostics=features)
+
     def evaluate(self,candles,*,clock=time.time):
         # Collecting candles takes time while streams continue arriving. Evaluate
         # at the actual decision time, not a rounded pre-collection timestamp.
@@ -127,7 +162,8 @@ class Intelligence:
             *(LiveObservation(values[k]) for k in ("flow","oi","funding","book")),liquidations=liq)
         weighted["availability"]="live_local_session_observations"
         weighted["exchange_completeness_verified"]=False
-        return dict(context=context,weighted=weighted,execution_eligible=False)
+        return dict(context=context,weighted=weighted,execution_eligible=False,
+                    intelligence_diagnostics=self.diagnostics(asof))
 
 
 async def stream(state,stop,*,connect=None):
