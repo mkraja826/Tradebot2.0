@@ -31,6 +31,9 @@ class ControlClient:
 
 
 class OperationClient(ControlClient):
+    def execute_shell(self,request_id,fingerprint):
+        return self.call('shell_execute',request_id,fingerprint)
+
     def inspect(self,method,arguments):
         return self.call('operation_inspect',method,arguments)
 

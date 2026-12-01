@@ -74,6 +74,14 @@ class OperationManager:
                 "status":"pending_passkey_approval", "execution_effect":"none",
                 "approval_url":"https://tradingbot.micirql.com/admin/approve?request="+rid}
 
+    def execute_shell(self,rid,fingerprint):
+        with closing(self.connect()) as db:
+            intent,actual=approval_intent.load(db,rid,self.operator)
+            check_intent(intent)
+            if actual!=fingerprint or intent['parameters']['operation'] not in ('shell_run','shell_cancel'):
+                raise PermissionError('shell transaction required')
+        return self.execute(rid,fingerprint)
+
     def execute(self, rid, fingerprint):
         with closing(self.connect()) as db:
             initialize(db)

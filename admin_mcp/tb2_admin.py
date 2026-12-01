@@ -440,7 +440,9 @@ def register(server, release_manager=None, operation_manager=None):
                 """Report separately provisioned release and administrative execution paths."""
                 names = [t.__name__ for t in TOOLS]
                 if release_manager is not None: names += ["request_release", "execute_release", "release_status"]
-                if operation_manager is not None: names += ["sync_source", "execute_operation", "operation_status",'host_resources','engine_configuration','host_database_inspect']
+                if operation_manager is not None:
+                    from shell_tools import TOOL_NAMES
+                    names += ["sync_source", "execute_operation", "operation_status",'host_resources','engine_configuration','host_database_inspect',*TOOL_NAMES]
                 return {"version":VERSION,"tools":names,"tool_count":len(names),
                         "transport_tools_reported_separately":True,
                         "approval_mode":"transaction_bound_passkey" if operation_manager else "pending_local_approval",
@@ -463,6 +465,8 @@ def register(server, release_manager=None, operation_manager=None):
             diagnostics.__name__='service_diagnostics';registered=diagnostics
         server.tool()(registered)
     if operation_manager is not None:
+        from shell_tools import register as register_shell
+        register_shell(server,operation_manager)
         def host_resources():
             """Report actual configured host resources; registration alone does not prove provisioning."""
             return operation_manager.inspect('capabilities',{})

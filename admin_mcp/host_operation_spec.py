@@ -1,6 +1,7 @@
 """Typed host operations; no command strings or caller-selected filesystem paths."""
 import json
 import re
+from shell_spec import FIELDS as SHELL_FIELDS, validate as validate_shell
 
 FIELDS={
     'host_service':{'service','action'},
@@ -8,6 +9,7 @@ FIELDS={
     'host_database_backup':{'resource'},
     'host_cleanup':{'profile'},
 }
+FIELDS.update(SHELL_FIELDS)
 IDENT=re.compile(r'[a-z][a-z0-9_-]{0,63}\Z')
 FORBIDDEN=re.compile(r'secret|password|credential|token|api.?key|private|account.?id|parent.?id',re.I)
 
@@ -30,6 +32,7 @@ def patch_document(raw):
 
 
 def validate(operation,arguments):
+    if operation in SHELL_FIELDS:return validate_shell(operation,arguments)
     if operation not in FIELDS or type(arguments) is not dict or set(arguments)!=FIELDS[operation]:
         raise ValueError('unsupported host operation')
     if any(type(v) is not str or '\0' in v for v in arguments.values()):raise ValueError('invalid host argument')
