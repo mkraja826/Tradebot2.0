@@ -260,6 +260,19 @@ class Host:
                     removed_bytes=total,postcondition_verified=all(not (directory/r['name']).exists() for r in rows))
 
 
+def serve(channel,cfg,operator,client_uid):
+    peer=struct.unpack('3i',channel.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))[1]
+    if peer!=client_uid or peer==0:raise PermissionError('wrong host controller peer')
+    from approval_rollback_ipc import read
+    try:
+        request=read(channel,65536);method=request.pop('method')
+        if method not in ('plan','execute','options','approve','capabilities','inspect_config','inspect_database','diagnostics'):raise ValueError('invalid host method')
+        host=Host(cfg);host.operator=operator
+        result=getattr(host,method)(**request);response={'result':result}
+    except Exception as error:response={'error':'host_operation_denied_or_unconfirmed','error_type':type(error).__name__}
+    channel.sendall(canonical(response).encode()+b'\n')
+
+
 def main():
     import pwd
     if os.geteuid()!=0:raise PermissionError('root host controller required')
@@ -267,16 +280,7 @@ def main():
     if operator not in policy['policy']['operators'] or 'admin_operation' not in policy['policy']['allowed_actions']:
         raise PermissionError('host administration disabled')
     with socket.socket(fileno=os.dup(0)) as channel:
-        peer=struct.unpack('3i',channel.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))[1]
-        if peer!=pwd.getpwnam('recover-approval').pw_uid:raise PermissionError('wrong host controller peer')
-        from approval_rollback_ipc import read
-        try:
-            request=read(channel,65536);method=request.pop('method')
-            if method not in ('plan','execute','options','approve','capabilities','inspect_config','inspect_database','diagnostics'):raise ValueError('invalid host method')
-            host=Host(cfg);host.operator=operator
-            result=getattr(host,method)(**request);response={'result':result}
-        except Exception as error:response={'error':'host_operation_denied_or_unconfirmed','error_type':type(error).__name__}
-        channel.sendall(canonical(response).encode()+b'\n')
+        serve(channel,cfg,operator,pwd.getpwnam('recover-approval').pw_uid)
 
 
 if __name__=='__main__':main()
