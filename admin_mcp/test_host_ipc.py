@@ -45,7 +45,8 @@ class HostIPCTests(unittest.TestCase):
             os.setgroups([]);os.setgid(self.identity.pw_gid);os.setuid(self.identity.pw_uid)
         result=subprocess.run([sys.executable,'-I','-c',program],capture_output=True,text=True,timeout=15,preexec_fn=identity,cwd='/')
         self.assertEqual(result.returncode,0,result.stderr)
-        report=json.loads(result.stdout);self.assertEqual(report['status'],'provisioned');self.assertEqual(report['services'],[])
+        report=json.loads(result.stdout);self.assertTrue(report['root_controller_connected']);self.assertEqual(report['services'],[])
+        self.assertEqual(report['status'],'provisioning_required')
         self.thread.join(timeout=10);self.assertEqual(self.errors,[])
 
     def test_wrong_root_client_uid_is_rejected_by_kernel_peer_identity(self):

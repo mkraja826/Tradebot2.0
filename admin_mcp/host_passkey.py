@@ -5,6 +5,7 @@ import hashlib
 import json
 import secrets
 import os
+import re
 import sqlite3
 import time
 from webauthn import verify_authentication_response
@@ -17,7 +18,9 @@ DOMAIN=b'recover-host-operation-v1\0'
 
 
 def encode(raw):return base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
-def decode(raw):return base64.urlsafe_b64decode(raw+'='*(-len(raw)%4))
+def decode(raw):
+    if not isinstance(raw,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,4096}',raw):raise ValueError('invalid root public encoding')
+    return base64.urlsafe_b64decode(raw+'='*(-len(raw)%4))
 
 
 class Passkeys:

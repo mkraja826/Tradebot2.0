@@ -58,6 +58,13 @@ class HostTests(unittest.TestCase):
             with self.assertRaises((PermissionError,sqlite3.IntegrityError)):self.host.execute(**request)
             self.assertEqual(run.call_count,1)
 
+    def test_registered_handler_without_public_verifier_is_not_ready(self):
+        report=self.host.capabilities()
+        self.assertTrue(report['root_controller_connected'])
+        self.assertFalse(report['public_verifier_ready'])
+        self.assertEqual(report['status'],'provisioning_required')
+        self.assertEqual(report['configured_mutation_kinds'],['host_service'])
+
     def test_changed_plan_foreign_service_and_wrong_fingerprint_are_denied(self):
         args=dict(service='recover-btc-v3-demo.service',action='stop');request=self.request('host_service',args)
         with self.assertRaises(PermissionError):self.host.execute(**dict(request,fingerprint='0'*64))

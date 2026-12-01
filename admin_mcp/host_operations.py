@@ -87,6 +87,17 @@ class Host:
         records=document('/etc/recover-admin-v2/host-operators.json')['credentials']
         if type(records) is not list or not 1<=len(records)<=20:raise ValueError('bounded trusted root credentials required')
         if len({r['id'] for r in records})!=len(records):raise ValueError('duplicate root credential')
+        from host_passkey import decode
+        from webauthn.helpers import decode_credential_public_key
+        for row in records:
+            if (set(row)!={'id','public_key','operator','sign_count','enabled'}
+                    or not isinstance(row['operator'],str) or not row['operator']
+                    or type(row['enabled']) is not bool or type(row['sign_count']) is not int or row['sign_count']<0
+                    or not isinstance(row['id'],str) or not isinstance(row['public_key'],str)
+                    or not 1<=len(row['id'])<=2048 or not 1<=len(row['public_key'])<=4096):
+                raise ValueError('invalid trusted root public record')
+            if not decode(row['id']):raise ValueError('empty root credential identifier')
+            decode_credential_public_key(decode(row['public_key']))
         return records
 
     def passkeys(self):
@@ -111,7 +122,13 @@ class Host:
         with self.lock():return self.passkeys().complete(self.intent(request_id,fingerprint),fingerprint,response)
 
     def capabilities(self):
-        return dict(status='provisioned',services=self.cfg['units'],
+        try:enabled=sum(row['operator']==self.operator and row['enabled'] is True for row in self.records())
+        except (OSError,ValueError,KeyError,TypeError):enabled=0
+        configured=[name for name,key in (('host_service','units'),('host_configure','configurations'),
+            ('host_database_backup','databases'),('host_cleanup','cleanup')) if self.cfg[key]]
+        return dict(status='resources_configured' if enabled and configured else 'provisioning_required',
+            root_controller_connected=True,public_verifier_ready=bool(enabled),public_credentials_enabled_count=enabled,
+            configured_mutation_kinds=configured,resource_effects_require_separate_verification=True,services=self.cfg['units'],
             configurations={name:sorted(item['values']) for name,item in self.cfg['configurations'].items()},
             databases=sorted(self.cfg['databases']),cleanup_profiles=sorted(self.cfg['cleanup']),
             approval='exact_transaction_passkey',executor='dedicated_root_host_controller',execution_effect='none')
