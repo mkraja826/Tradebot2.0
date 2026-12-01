@@ -1,0 +1,30 @@
+[Unit]
+Description=Recover BTC V3 protected passkey approval intake
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=recoverbtcapproval
+Group=recoverbtcapproval
+SupplementaryGroups=recoverbtcv3
+WorkingDirectory=/opt/recover-btc-v3/current
+ExecStart=/opt/recover-btc-v3/venv/bin/python -B -m btc_v2_research.demo_approval_web
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/etc/recover-btc-v3/btc-demo.env /etc/recover-btc-v3/account-evidence.json /etc/recover-btc-v3/activation-ledger.sqlite3 /var/lib/recover-btc-v3-commissioning
+ReadWritePaths=/var/lib/recover-btc-v3-approval
+StateDirectory=recover-btc-v3-approval
+StateDirectoryMode=0700
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=128M
+CPUQuota=10%
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target

@@ -2,12 +2,17 @@
 from decimal import Decimal
 
 def assess(*, positions, orders, legacy_stopped, identity_verified, mark):
+    if identity_verified is not True:
+        return dict(reason="identity_unverified", takeover_candidate=False, execution_eligible=False)
+    if legacy_stopped is not True:
+        return dict(reason="legacy_worker_active", takeover_candidate=False, execution_eligible=False)
+    return inspect_protection(positions=positions, orders=orders, mark=mark)
+
+
+def inspect_protection(*, positions, orders, mark):
+    """Structural inspection only; does not establish identity or authorize takeover."""
     def result(reason, ready=False):
         return dict(reason=reason, takeover_candidate=ready, execution_eligible=False)
-    if identity_verified is not True:
-        return result("identity_unverified")
-    if legacy_stopped is not True:
-        return result("legacy_worker_active")
     try:
         if not isinstance(positions,list) or not isinstance(orders,list):
             return result("invalid_snapshot")

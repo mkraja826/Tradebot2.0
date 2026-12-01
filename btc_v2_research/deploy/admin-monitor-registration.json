@@ -1,0 +1,10 @@
+{
+  "service": "recover-btc-v3-demo.service",
+  "extension": "btc_v2_research.admin_monitor:register",
+  "tools": ["btc_v3_health", "btc_v3_logs", "btc_v3_qa_report"],
+  "export": "/var/lib/recover-btc-v3-monitor/report.json",
+  "permissions": ["systemctl-show", "journal-read-this-unit-only", "read-sanitized-qa-export"],
+  "mutations": [],
+  "activation": "separately-approved-signed-admin-release",
+  "restart_existing_admin_services": false
+}
