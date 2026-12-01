@@ -463,6 +463,8 @@ def register(server, release_manager=None, operation_manager=None):
             diagnostics.__name__='service_diagnostics';registered=diagnostics
         server.tool()(registered)
     if operation_manager is not None:
+        from shell_tools import register as register_shell
+        register_shell(server,operation_manager)
         def host_resources():
             """Report actual configured host resources; registration alone does not prove provisioning."""
             return operation_manager.inspect('capabilities',{})

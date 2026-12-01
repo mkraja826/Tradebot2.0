@@ -194,6 +194,12 @@ class Host:
 
     def resource(self,operation,args):
         validate(operation,args)
+        if operation=='shell_run':
+            from shell_runtime import binding
+            return binding(args)
+        if operation=='shell_cancel':
+            from shell_jobs import Jobs
+            return Jobs(self.operator).cancel_plan(args['job_id'])
         if operation=='host_service':
             if args['service'] not in self.cfg['units']:raise PermissionError('service not provisioned')
             state=service_state(args['service'])
@@ -257,11 +263,40 @@ class Host:
                 # Persist uncertainty BEFORE any host effect; a failed socket or
                 # process never authorizes replay of a consumed request.
                 with db:db.execute('INSERT INTO claims(request_id,fingerprint,operator,operation,claimed_at,result,completed_at) VALUES (?,?,?,?,?,NULL,NULL)',(request_id,fingerprint,self.operator,operation,int(self.clock())))
-                try:result=self.effect(operation,arguments)
+                try:
+                    if operation in ('shell_run','shell_cancel'):
+                        result=self.shell_effect(operation,arguments,request_id,fingerprint,plan_digest)
+                    else:result=self.effect(operation,arguments)
                 except Exception as error:
                     result=dict(status='failed',execution_effect='host_effect_unconfirmed',error_type=type(error).__name__)
                 with db:db.execute('UPDATE claims SET result=?,completed_at=? WHERE request_id=?',(canonical(result),int(self.clock()),request_id))
                 return self.status(request_id,fingerprint)
+
+    def shell_effect(self,operation,args,request_id,fingerprint,plan_digest):
+        from shell_jobs import Jobs
+        jobs=Jobs(self.operator)
+        state=self.resource(operation,args)
+        actual=digest(dict(operation=operation,arguments=args,configuration=self.cfg,state=state,
+                           trusted_operators=digest(self.records())))
+        if actual!=plan_digest:raise PermissionError('shell launch binding changed')
+        if operation=='shell_cancel':return jobs.cancel(args['job_id'])
+        return jobs.launch(uuid.uuid4().hex,request_id,fingerprint,state)
+
+    def shell_capabilities(self):
+        from shell_runtime import capabilities
+        return capabilities(self.operator)
+
+    def shell_status(self,job_id):
+        from shell_jobs import Jobs
+        return Jobs(self.operator).status(job_id)
+
+    def shell_output(self,job_id,stream,offset=0,limit=2048):
+        from shell_jobs import Jobs
+        return Jobs(self.operator).output(job_id,stream,offset,limit)
+
+    def shell_history(self,before=None,limit=5):
+        from shell_jobs import Jobs
+        return Jobs(self.operator).history(before,limit)
 
     def effect(self,operation,args):
         if operation=='host_service':
@@ -313,7 +348,7 @@ def serve(channel,cfg,operator,client_uid):
     from approval_rollback_ipc import read
     try:
         request=read(channel,65536);method=request.pop('method')
-        if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics'):raise ValueError('invalid host method')
+        if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history'):raise ValueError('invalid host method')
         host=Host(cfg);host.operator=operator
         result=getattr(host,method)(**request);response={'result':result}
     except Exception as error:response={'error':'host_operation_denied_or_unconfirmed','error_type':type(error).__name__}

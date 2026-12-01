@@ -14,6 +14,8 @@ def build(repo, revision, sequence, dest):
     sources = {}
     for member, filename in (("__main__.py", "vm_connector.py"), ("tb2_admin.py", "tb2_admin.py"),
                              ("admin_operation_spec.py", "admin_operation_spec.py"),
+                             ("shell_spec.py", "shell_spec.py"),
+                             ("shell_tools.py", "shell_tools.py"),
                              ("service_inventory.py", "service_inventory.py"),
                              ("btc_v3_monitor.py", "btc_v3_monitor.py")):
         sources[member] = subprocess.check_output(

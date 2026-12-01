@@ -22,6 +22,7 @@ async function main() {
         const fields = {apply_patch:["patch"],git_commit:["message"],run_tests:[],sync_source:["commit_sha"],
             restart_service:["service"],database_backup:["relative"],create_snapshot:["label"],
             disk_cleanup:["profile"],install_dependency:["package","version"],
+            shell_run:["script","cwd","identity","timeout_seconds","output_limit_bytes"],shell_cancel:["job_id"],
             host_service:["service","action"],host_configure:["resource","patch_json"],
             host_database_backup:["resource"],host_cleanup:["profile"],
             switch_source_branch:["branch","commit_sha"],run_test_profile:["profile"]};
