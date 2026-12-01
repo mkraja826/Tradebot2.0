@@ -52,6 +52,7 @@ class HostTests(unittest.TestCase):
             self.assertTrue(result['postcondition_verified']);self.assertEqual(result['after']['MainPID'],'101')
             self.assertTrue(result['host_receipt_recorded'])
             self.assertEqual(self.host.status(request['request_id'],request['fingerprint']),result)
+            self.assertLessEqual(result['root_claimed_at'],result['root_completed_at'])
             self.assertEqual(self.host.status(request['request_id'],'0'*64)['status'],'not_claimed')
             # A repeated request must never invoke the host effect again.
             with self.assertRaises((PermissionError,sqlite3.IntegrityError)):self.host.execute(**request)
@@ -84,7 +85,8 @@ class HostTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):self.host.execute(**request)
             with closing(sqlite3.connect(self.root/'receipts.sqlite')) as db:
                 self.assertIsNone(db.execute('SELECT result FROM claims').fetchone()[0])
-            self.assertEqual(self.host.status(request['request_id'],request['fingerprint'])['status'],'unknown')
+            observed=self.host.status(request['request_id'],request['fingerprint'])
+            self.assertEqual(observed['status'],'unknown');self.assertIsNone(observed['root_completed_at'])
             with self.assertRaises(sqlite3.IntegrityError):self.host.execute(**request)
             self.assertEqual(run.call_count,1)
 

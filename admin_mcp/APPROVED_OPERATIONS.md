@@ -9,6 +9,10 @@ recorded production passkey approval, verifies the current resource plan, and
 persists a one-shot claim in its private ledger. Controller and root receipts
 preserve the returned effect and independently checked postcondition. An
 interruption remains uncertain and the same approval cannot be retried.
+When a controller loses the root reply, `operation_status` may reconcile a
+completed result from the independent root ledger without sending execution
+again. Root claim/completion times remain distinct from the controller's receipt
+recording time. Missing or incomplete root receipts stay unknown.
 
 For host operations, the gateway obtains a root-issued challenge and verifies
 the same assertion independently in both controllers. Root binds its challenge

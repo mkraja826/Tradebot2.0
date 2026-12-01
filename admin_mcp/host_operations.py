@@ -124,12 +124,18 @@ class Host:
             db.execute('PRAGMA query_only=ON')
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claims'").fetchone():
                 return dict(status='not_claimed',execution_effect='none',root_claim_recorded=False)
-            row=db.execute('SELECT result FROM claims WHERE request_id=? AND fingerprint=? AND operator=?',
+            columns={row[1] for row in db.execute('PRAGMA table_info(claims)')}
+            if 'operator' not in columns:
+                return dict(status='legacy_receipt_unattributed',execution_effect='unknown',root_claim_recorded=False,
+                            evidence_gap='root_ledger_has_no_operator_column')
+            completed='completed_at' if 'completed_at' in columns else 'NULL'
+            row=db.execute('SELECT result,claimed_at,'+completed+' FROM claims WHERE request_id=? AND fingerprint=? AND operator=?',
                 (request_id,fingerprint,self.operator)).fetchone()
         if not row:return dict(status='not_claimed',execution_effect='none',root_claim_recorded=False)
-        if row[0] is None:return dict(status='unknown',execution_effect='unknown',root_claim_recorded=True,request_id=request_id)
+        if row[0] is None:return dict(status='unknown',execution_effect='unknown',root_claim_recorded=True,request_id=request_id,
+                                     root_claimed_at=row[1],root_completed_at=row[2])
         result=json.loads(row[0])
-        return dict(result,host_receipt_recorded=True,request_id=request_id)
+        return dict(result,host_receipt_recorded=True,request_id=request_id,root_claimed_at=row[1],root_completed_at=row[2])
 
     def inspect_config(self,resource):
         item=self.cfg['configurations'][resource];data=document(item['path'])
@@ -220,16 +226,19 @@ class Host:
             if ledger.exists():trusted(ledger)
             with closing(sqlite3.connect(ledger)) as db:
                 os.chmod(ledger,0o600);db.execute('PRAGMA synchronous=FULL')
-                db.execute('CREATE TABLE IF NOT EXISTS claims(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,operator TEXT NOT NULL,operation TEXT NOT NULL,claimed_at INTEGER NOT NULL,result TEXT)');db.commit()
+                db.execute('CREATE TABLE IF NOT EXISTS claims(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,operator TEXT NOT NULL,operation TEXT NOT NULL,claimed_at INTEGER NOT NULL,result TEXT,completed_at INTEGER)');db.commit()
+                columns={row[1] for row in db.execute('PRAGMA table_info(claims)')}
+                if 'operator' not in columns:db.execute('ALTER TABLE claims ADD COLUMN operator TEXT')
+                if 'completed_at' not in columns:db.execute('ALTER TABLE claims ADD COLUMN completed_at INTEGER')
+                db.commit()
                 # Persist uncertainty BEFORE any host effect; a failed socket or
                 # process never authorizes replay of a consumed request.
-                with db:db.execute('INSERT INTO claims VALUES (?,?,?,?,?,NULL)',(request_id,fingerprint,self.operator,operation,int(self.clock())))
+                with db:db.execute('INSERT INTO claims(request_id,fingerprint,operator,operation,claimed_at,result,completed_at) VALUES (?,?,?,?,?,NULL,NULL)',(request_id,fingerprint,self.operator,operation,int(self.clock())))
                 try:result=self.effect(operation,arguments)
                 except Exception as error:
                     result=dict(status='failed',execution_effect='host_effect_unconfirmed',error_type=type(error).__name__)
-                with db:db.execute('UPDATE claims SET result=? WHERE request_id=?',(canonical(result),request_id))
-                saved=json.loads(db.execute('SELECT result FROM claims WHERE request_id=?',(request_id,)).fetchone()[0])
-                return dict(saved,host_receipt_recorded=True,request_id=request_id)
+                with db:db.execute('UPDATE claims SET result=?,completed_at=? WHERE request_id=?',(canonical(result),int(self.clock()),request_id))
+                return self.status(request_id,fingerprint)
 
     def effect(self,operation,args):
         if operation=='host_service':
