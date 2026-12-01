@@ -5,10 +5,12 @@ import struct
 
 
 def call(path,uid,method,**fields):
-    from approval_rollback_ipc import send
     with socket.socket(socket.AF_UNIX) as channel:
         channel.settimeout(240);channel.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,1)
-        channel.connect(path);send(channel,dict(method=method,**fields),131072);channel.settimeout(240)
+        channel.connect(path)
+        raw_request=json.dumps(dict(method=method,**fields),sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+        if len(raw_request)>131072:raise ValueError('oversized executor request')
+        channel.sendall(raw_request+b'\n');channel.settimeout(240)
         raw=bytearray()
         while b'\n' not in raw:
             data,ancillary,flags,_=channel.recvmsg(8193-len(raw),socket.CMSG_SPACE(struct.calcsize('3i')))

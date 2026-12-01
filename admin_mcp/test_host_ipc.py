@@ -9,6 +9,7 @@ import tempfile
 import threading
 import unittest
 import host_operations as host
+import operation_ipc
 from operation_ipc import call
 
 
@@ -35,7 +36,10 @@ class HostIPCTests(unittest.TestCase):
         self.addCleanup(lambda:self.thread.join(timeout=10))
 
     def test_approval_uid_and_actual_root_reply_credentials(self):
-        bootstrap=Path(host.__file__).resolve().parent
+        # CI checkouts may be under a private runner home. Give the separate
+        # UID a read-only copy of the actual dependency-free client module.
+        client=self.path/'operation_ipc.py';client.write_bytes(Path(operation_ipc.__file__).read_bytes());os.chmod(client,0o644)
+        bootstrap=self.path
         program="import sys,json;sys.path.insert(0,"+repr(str(bootstrap))+");from operation_ipc import call;print(json.dumps(call("+repr(str(self.socket_path))+",0,'capabilities')))"
         def identity():
             os.setgroups([]);os.setgid(self.identity.pw_gid);os.setuid(self.identity.pw_uid)
