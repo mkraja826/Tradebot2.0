@@ -19,6 +19,7 @@ async def run(registry, stop, multiplier, connect):
         depth=Depth()
         liquidations=Liquidations()
         depth_stamp=None
+        last_depth_report=0
         channel=None
         try:
             async with connect(URL,open_timeout=10,max_size=2_000_000,max_queue=64) as ws:
@@ -67,6 +68,13 @@ async def run(registry, stop, multiplier, connect):
                         continue
                     values=context.observations(now)
                     imbalance=depth.imbalance()
+                    if depth.seq is not None and now-last_depth_report>=30:
+                        mid=(max(depth.bids)+min(depth.asks))/2
+                        logging.getLogger(__name__).warning(
+                            'OKX depth coverage: bids=%d asks=%d bid_bps=%.3f ask_bps=%.3f imbalance_available=%s',
+                            len(depth.bids),len(depth.asks),float((mid-min(depth.bids))/mid*10000),
+                            float((max(depth.asks)-mid)/mid*10000),imbalance is not None)
+                        last_depth_report=now
                     values["book"]=None if imbalance is None or depth_stamp is None or not 0<=now-depth_stamp<=10 else dict(
                         event_time=depth_stamp,available_at=now,provider="okx_public",
                         local_window_observed=True,exchange_completeness_verified=False,imbalance=imbalance)
