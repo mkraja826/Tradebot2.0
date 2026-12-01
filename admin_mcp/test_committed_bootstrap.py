@@ -1,6 +1,7 @@
 """Exact root bootstrap bytes must come from Git, not mutable working files."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -10,6 +11,21 @@ from build_release_package import build
 
 
 class CommittedBootstrapTests(unittest.TestCase):
+    @unittest.skipUnless(os.name=='posix','Git symlink input rejection on deployment platform')
+    def test_committed_symlink_is_rejected_without_reading_its_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);repo=root/'repo';repo.mkdir();admin=repo/'admin_mcp';admin.mkdir()
+            subprocess.run(['git','init','-q',str(repo)],check=True)
+            (admin/'vm_control.py').symlink_to('/nonexistent/must-not-read')
+            for name in ('vm_connector.py','approval_page.js','approval-requirements.lock'):
+                (admin/name).write_text('# fixture\n')
+            def git(*args):return subprocess.check_output(['git','-C',str(repo),*args],stderr=subprocess.DEVNULL)
+            git('add','.');git('-c','user.name=Fixture','-c','user.email=fixture@invalid.example','commit','-qm','symlink fixture')
+            revision=git('rev-parse','HEAD').decode().strip()
+            with self.assertRaisesRegex(ValueError,'regular bootstrap'):
+                build(root/'must-not-exist.tar.gz',repo=repo,revision=revision)
+            self.assertFalse((root/'must-not-exist.tar.gz').exists())
+
     def test_dirty_checkout_and_untracked_code_cannot_change_exact_package(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);repo=root/'repo';repo.mkdir();admin=repo/'admin_mcp';admin.mkdir()
