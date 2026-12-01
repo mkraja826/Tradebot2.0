@@ -1,6 +1,7 @@
 """Public market stream integration; independent of order execution."""
 import asyncio
 import json
+import logging
 import time
 from btc_v2_research.okx_public import URL, INSTRUMENT, CHANNELS
 from btc_v2_research.okx_context import Context
@@ -18,6 +19,7 @@ async def run(registry, stop, multiplier, connect):
         depth=Depth()
         liquidations=Liquidations()
         depth_stamp=None
+        channel=None
         try:
             async with connect(URL,open_timeout=10,max_size=2_000_000,max_queue=64) as ws:
                 await ws.send(json.dumps({"op":"subscribe","args":args}))
@@ -37,7 +39,7 @@ async def run(registry, stop, multiplier, connect):
                     arg=msg.get("arg",{})
                     channel=arg.get("channel")
                     if msg.get("event")=="error":
-                        raise ValueError("subscription_error")
+                        raise ValueError("subscription_error:"+str(msg.get("code","unknown")))
                     if msg.get("event")=="subscribe":
                         if channel in channels and (arg.get("instId")==INSTRUMENT or
                             channel=="liquidation-orders" and arg.get("instType")=="SWAP"):
@@ -74,8 +76,10 @@ async def run(registry, stop, multiplier, connect):
                     delay=1
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "OKX session reset: channel=%s error=%s detail=%s",
+                channel, type(exc).__name__, str(exc)[:200])
         finally:
             registry.reset_market()
         for _ in range(delay):
