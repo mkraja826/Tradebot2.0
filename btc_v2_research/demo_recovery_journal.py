@@ -20,6 +20,36 @@ class RecoveryJournal(OrderJournal):
                             "(intent TEXT PRIMARY KEY, target INTEGER, action TEXT NOT NULL, payload TEXT NOT NULL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS qa_events "
                             "(id INTEGER PRIMARY KEY, stamp INTEGER NOT NULL, payload TEXT NOT NULL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS broker_order_history "
+                            "(id INTEGER PRIMARY KEY,payload TEXT NOT NULL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS broker_fills "
+                            "(id TEXT PRIMARY KEY,order_id INTEGER NOT NULL,filled_at_us INTEGER NOT NULL,payload TEXT NOT NULL)")
+
+    def has_broker_fill(self,fill_id):
+        return self.db.execute("SELECT 1 FROM broker_fills WHERE id=?",(fill_id,)).fetchone() is not None
+
+    def record_broker_observations(self,orders,fills,watermark):
+        with self.db:
+            for row in orders:
+                self.db.execute("INSERT OR REPLACE INTO broker_order_history VALUES (?,?)",(row["id"],encoded(row)))
+            for row in fills:
+                raw=encoded(row)
+                existing=self.db.execute("SELECT payload FROM broker_fills WHERE id=?",(row["id"],)).fetchone()
+                if existing and existing[0]!=raw:raise ValueError("conflicting_broker_fill")
+                self.db.execute("INSERT OR IGNORE INTO broker_fills VALUES (?,?,?,?)",
+                                (row["id"],row["order_id"],row["filled_at_us"],raw))
+            self.db.execute("INSERT OR REPLACE INTO recovery_state VALUES ('broker_history',?)",(encoded(watermark),))
+
+    def broker_report(self,limit=40):
+        if type(limit) is not int or not 1<=limit<=200:raise ValueError("invalid_broker_report_limit")
+        rows=[json.loads(r[0]) for r in self.db.execute(
+            "SELECT payload FROM broker_fills ORDER BY filled_at_us DESC,id LIMIT ?",(limit,))]
+        for row in rows:
+            row['fill_sha256']=hashlib.sha256(row.pop('id').encode()).hexdigest()
+            row['order_sha256']=hashlib.sha256(str(row.pop('order_id')).encode()).hexdigest()
+        return dict(status="observed" if rows else "empty",fills=rows,
+                    watermark=self.state("broker_history"),funding_collected=False,
+                    note="Authenticated fills and commissions; not a complete net-PnL or profitability claim")
 
     def state(self, name):
         row = self.db.execute("SELECT payload FROM recovery_state WHERE name=?", (name,)).fetchone()

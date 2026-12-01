@@ -25,6 +25,7 @@ POLICY = dict(symbol="BTCUSD", product_id=84, environment="delta_demo",
 GATES = ("execution_acceptance", "account_isolation", "position_recovery", "sizing")
 GRANT = Path("/etc/recover-btc-v3/activation.json")
 OPERATORS = Path("/etc/recover-btc-v3/operator-passkeys.json")
+IDENTITY = Path("/etc/recover-btc-v3/account-evidence.json")
 
 
 def encoded(value):
@@ -45,16 +46,29 @@ def unb64(value):
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-def review_request(*, revision, account, evidence, now=None, duration=3600):
+def binding_digest(evidence):
+    fields=("source","observed_utc","selected_account","btc_id","parent_id","gold_id",
+            "btc_margin_mode","gold_margin_mode","independent_ui_membership_observed")
+    return digest(dict(binding={k:evidence[k] for k in fields},revoked=evidence.get("binding_revoked",False)))
+
+
+def review_request(*, revision, account, evidence, now=None, duration=3600,identity_binding_sha256=None):
     now = int(time.time() if now is None else now)
-    if not re.fullmatch(r"[a-f0-9]{40}", revision) or type(duration) is not int or not 60 <= duration <= 86400:
+    if (not re.fullmatch(r"[a-f0-9]{40}", revision)
+            or duration is not None and (type(duration) is not int or not 60 <= duration <= 86400)):
         raise ValueError("invalid_activation_scope")
+    if (identity_binding_sha256 is not None and not re.fullmatch(r"[a-f0-9]{64}",identity_binding_sha256)
+            or duration is None and identity_binding_sha256 is None):
+        raise ValueError("continuous_authorization_requires_identity_binding")
     if set(evidence) != set(GATES) or any(not re.fullmatch(r"[a-f0-9]{64}", v) for v in evidence.values()):
         raise ValueError("acceptance_artifact_hashes_required")
-    return dict(version=1, action="activate_btc_v3_demo", revision=revision,
+    return dict(version=2, action="activate_btc_v3_demo", revision=revision,
                 account_sha256=hashlib.sha256(str(account).encode()).hexdigest(),
                 policy=POLICY.copy(), evidence=evidence, nonce=b64(secrets.token_bytes(32)),
-                issued_at=now, approval_expires_at=now+300, execution_expires_at=now+duration)
+                issued_at=now, approval_expires_at=now+300,
+                execution_expires_at=now+duration if duration is not None else None,
+                lifetime="time_limited" if duration is not None else "until_revoked",
+                identity_binding_sha256=identity_binding_sha256)
 
 
 def challenge(request):
@@ -63,8 +77,8 @@ def challenge(request):
 
 def validate_request(request, *, revision, account, now, approval=False):
     expected = {"version", "action", "revision", "account_sha256", "policy", "evidence", "nonce",
-                "issued_at", "approval_expires_at", "execution_expires_at"}
-    if (set(request) != expected or request["version"] != 1
+                "issued_at", "approval_expires_at", "execution_expires_at","lifetime","identity_binding_sha256"}
+    if (set(request) != expected or request["version"] != 2
             or request["action"] != "activate_btc_v3_demo" or request["revision"] != revision
             or request["account_sha256"] != hashlib.sha256(str(account).encode()).hexdigest()
             or request["policy"] != POLICY or len(unb64(request["nonce"])) != 32):
@@ -73,9 +87,15 @@ def validate_request(request, *, revision, account, now, approval=False):
             not re.fullmatch(r"[a-f0-9]{64}", v) for v in request["evidence"].values()):
         raise ValueError("invalid_acceptance_artifacts")
     a, b, c = (request[k] for k in ("issued_at", "approval_expires_at", "execution_expires_at"))
-    if any(type(v) is not int for v in (a, b, c)) or b != a+300 or not 60 <= c-a <= 86400:
+    identity=request["identity_binding_sha256"]
+    if identity is not None and (not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{64}",identity)):
+        raise ValueError("invalid_identity_binding")
+    continuous=request["lifetime"]=="until_revoked"
+    if (type(a) is not int or type(b) is not int or b!=a+300
+            or continuous and (c is not None or identity is None)
+            or not continuous and (request["lifetime"]!="time_limited" or type(c) is not int or not 60<=c-a<=86400)):
         raise ValueError("invalid_activation_expiry")
-    if not a <= now < (b if approval else c):
+    if now<a or approval and now>=b or not approval and not continuous and now>=c:
         raise ValueError("activation_expired")
 
 
@@ -179,6 +199,10 @@ class AuthorizationProvider:
             grant = secure_document(self.grant_path)
             request = grant["request"]
             validate_request(request, revision=self.revision, account=self.account, now=self.clock())
+            if request['identity_binding_sha256'] is not None:
+                identity=secure_document(IDENTITY)
+                if (identity.get('btc_id')!=self.account or identity.get('binding_revoked',False) is not False
+                        or binding_digest(identity)!=request['identity_binding_sha256']):return False
             if not request["issued_at"] <= grant["approved_at"] < request["approval_expires_at"]:
                 return False
             records = secure_document(self.operators_path)["credentials"]
@@ -186,6 +210,13 @@ class AuthorizationProvider:
             return verify_assertion(request, grant["assertion"], record, grant["counter_before"]) == grant["counter_after"]
         except Exception:
             return False
+
+    def durable_identity(self,evidence):
+        try:
+            grant=secure_document(self.grant_path)
+            return (self.active() and grant['request']['identity_binding_sha256'] is not None
+                    and binding_digest(evidence)==grant['request']['identity_binding_sha256'])
+        except Exception:return False
 
     def __call__(self, action, snapshot, transaction):
         try:
@@ -213,6 +244,8 @@ class AuthorizedSender:
     def send(self, request):
         if not self.provider.active():
             raise PermissionError("activation_absent_or_expired")
+        if request.get_method() not in ('POST','PUT'):
+            raise PermissionError('unapproved_order_method')
         return self.sender.send(request)
 
 
@@ -227,6 +260,7 @@ def main():
     parser.add_argument("--assertion",type=Path)
     parser.add_argument("--nonce")
     parser.add_argument("--duration",type=int,default=3600)
+    parser.add_argument("--continuous",action='store_true',help='Explicitly review autonomous operation until revoked')
     args=parser.parse_args()
     directory=Path("/etc/recover-btc-v3")
     identity=secure_document(directory/"account-evidence.json")
@@ -240,7 +274,8 @@ def main():
                     raise ValueError("acceptance_artifact_not_passed_for_revision")
                 artifacts[gate]=digest(doc)
             request=review_request(revision=args.revision,account=identity["btc_id"],
-                                   evidence=artifacts,duration=args.duration)
+                                   evidence=artifacts,duration=None if args.continuous else args.duration,
+                                   identity_binding_sha256=binding_digest(identity))
             store.issue(request)
             print(json.dumps(dict(request=request,challenge=b64(challenge(request)),rp_id=RP_ID,
                                   origin=ORIGIN,user_verification="required",transmission_enabled=False)))

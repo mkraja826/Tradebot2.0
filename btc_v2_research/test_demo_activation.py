@@ -92,6 +92,39 @@ class PasskeyTests(unittest.TestCase):
             self.record["enabled"]=False;self.assertFalse(provider.active())
         with patch.object(a,"secure_document",side_effect=PermissionError):self.assertFalse(provider.active())
 
+    def test_continuous_grant_requires_signed_identity_binding_and_remains_revocable(self):
+        with self.assertRaises(ValueError):
+            a.review_request(revision='a'*40,account='11',evidence={k:'b'*64 for k in a.GATES},duration=None)
+        evidence=copy.deepcopy(fixtures.EVIDENCE)
+        self.request=a.review_request(revision='a'*40,account='11',evidence={k:'b'*64 for k in a.GATES},
+            now=fixtures.NOW,duration=None,identity_binding_sha256=a.binding_digest(evidence))
+        grant=dict(request=self.request,assertion=self.assertion(),credential_id=self.record['id'],
+                   counter_before=0,counter_after=1,approved_at=fixtures.NOW+1)
+        later=fixtures.NOW+365*86400
+        provider=a.AuthorizationProvider(revision='a'*40,account='11',clock=lambda:later)
+        def document(path):
+            if path==a.GRANT:return grant
+            if path==a.IDENTITY:return evidence
+            return dict(credentials=[self.record])
+        from btc_v2_research.demo_commission_service import check_evidence
+        with patch.object(a,'secure_document',side_effect=document):
+            self.assertTrue(provider.active())
+            self.assertTrue(check_evidence(evidence,fixtures.WALLET['result'],now=later,
+                                          identity_authorization=provider)['gold_main_isolation_verified'])
+            with self.assertRaises(ValueError):check_evidence(evidence,fixtures.WALLET['result'],now=later)
+            with self.assertRaises(ValueError):check_evidence(evidence,[dict(user_id='22')],now=later,identity_authorization=provider)
+            observed=evidence['observed_utc'];evidence['gold_id']='44'
+            self.assertFalse(provider.active());evidence['gold_id']='33'
+            self.assertEqual(evidence['observed_utc'],observed)
+            self.record['enabled']=False;self.assertFalse(provider.active());self.record['enabled']=True
+            evidence['binding_revoked']=True;self.assertFalse(provider.active())
+
+    def test_continuous_lifetime_cannot_be_substituted_without_a_new_signature(self):
+        changed=copy.deepcopy(self.request);changed['lifetime']='until_revoked';changed['execution_expires_at']=None
+        with self.assertRaises(ValueError):a.validate_request(changed,revision='a'*40,account='11',now=1001)
+        changed['identity_binding_sha256']='b'*64
+        with self.assertRaises(Exception):a.verify_assertion(changed,self.assertion(),self.record,0)
+
     def test_transaction_binding_and_http_boundary_expiry(self):
         provider=a.AuthorizationProvider(revision="a"*40,account="11",clock=lambda:1002)
         from btc_v2_research.demo_account_binding import Binding

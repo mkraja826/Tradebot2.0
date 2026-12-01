@@ -67,7 +67,7 @@ def protection_snapshot(positions, orders, mark):
                 account_identity_verified=False, orders_adopted=False)
 
 
-def check_evidence(evidence, wallet, *, now=None):
+def check_evidence(evidence, wallet, *, now=None,identity_authorization=None):
     """Compare current wallet with operator-provisioned independent UI evidence.
 
     Caller must supply the immutable systemd credential copied from the root-only
@@ -77,7 +77,9 @@ def check_evidence(evidence, wallet, *, now=None):
     if evidence.get("source") != "https://demo.delta.exchange/app/account/subaccounts":
         raise ValueError("independent evidence source required")
     observed = datetime.fromisoformat(evidence["observed_utc"].replace("Z", "+00:00"))
-    if observed.tzinfo is None or not 0 <= now-observed.timestamp() <= 86400:
+    if evidence.get('binding_revoked',False) is not False:raise ValueError('identity_binding_revoked')
+    durable=identity_authorization is not None and identity_authorization.durable_identity(evidence) is True
+    if observed.tzinfo is None or now<observed.timestamp() or now-observed.timestamp()>86400 and not durable:
         raise ValueError("independent evidence expired")
     if (evidence.get("independent_ui_membership_observed") is not True
             or evidence.get("selected_account") != "Btc"
@@ -128,7 +130,7 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
                       **protection_snapshot(positions, orders, ticker["mark_price"]))
         if evidence is not None:
             try:
-                report.update(check_evidence(evidence, wallet))
+                report.update(check_evidence(evidence, wallet,identity_authorization=getattr(engine,'activation_provider',None)))
             except Exception as exc:
                 report["identity_evidence_error_type"] = type(exc).__name__
     except Exception as exc:
@@ -145,6 +147,15 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
         report["exchange_completeness_verified"]=False
     if engine is not None:
         try:
+            history=getattr(engine,"broker_history",None)
+            if history is not None:
+                report['broker_journal_status']='reading'
+                observed=history.sync()
+                report['broker_journal_status']=observed['status']
+                report['broker_journal_current']=observed['current']
+                if not observed['current']:
+                    report.update(engine_status='blocked',blockers=['broker_history_catching_up'])
+                    return report
             provider=getattr(engine,"activation_provider",None)
             approved=provider is not None and provider.active()
             report["activation_status"]="approved" if approved else "approval_required"
@@ -166,6 +177,9 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
         except Exception as exc:
             report["engine_error_type"]=type(exc).__name__
             report["engine_status"]="blocked"
+            if report.get('broker_journal_status')=='reading':
+                report['broker_journal_status']='failed'
+                report['blockers']=['broker_history_unavailable']
             engine.qa("cycle_failure",error_type=type(exc).__name__,execution_effect="none_confirmed")
     return report
 
@@ -228,11 +242,13 @@ def main():
     engine=Engine(journal=journal,transport=transport,evidence=evidence,key=key,secret=secret) if journal else None
     if engine is not None:
         from btc_v2_research.demo_activation import AuthorizationProvider,AuthorizedSender
+        from btc_v2_research.demo_broker_journal import BrokerJournal
         revision=json.loads((Path(__file__).resolve().parent.parent/"revision.json").read_text())["commit"]
         provider=AuthorizationProvider(revision=revision,account=evidence["btc_id"])
         engine.activation_provider=provider
         engine.authorize=provider
         engine.sender=AuthorizedSender(provider)
+        engine.broker_history=BrokerJournal(journal,transport,evidence,identity_authorization=provider)
     # Absent/invalid grant disables both authorization and actual HTTP boundary.
     def writer(directory,report):
         publish(directory,report)

@@ -4,6 +4,21 @@ The commissioning service defaults to read-only. This deployment does not place,
 amend, cancel or close orders. Gold, Admin, dashboard and feed services are outside
 its installation and runtime scope. No main-account credentials are used.
 
+## Persistent broker reconciliation
+
+The runtime now independently journals authenticated BTC84 order history and fills
+in the account-bound production SQLite database. Complete overlapping windows
+advance a durable watermark atomically with fill insertion. Fill IDs are unique;
+changed economics for an existing ID fail closed. Long-lived protective orders
+are re-read by the exact order ID linked from a new fill, because broker order
+history filters order creation time rather than closing time. Thus a stop filled
+after its original adoption remains auditable after the active position clears.
+The initial collection window is24hours; its actual start is recorded. Extended
+outages catch up in bounded day windows, with transmission blocked while behind.
+Readiness requires a watermark no older than90seconds. Restart and overlapping
+reads do not duplicate fills. Reports hash raw IDs and explicitly disclose that
+funding is not collected; they do not claim complete netPnL or profitability.
+
 ## Durable recovery
 
 Before a BTC-only restart, back up the production SQLite journal with SQLite's
@@ -112,10 +127,25 @@ sudo /opt/recover-btc-v3/venv/bin/python -B -m btc_v2_research.demo_activation a
 ```
 
 The assertion file must also be root-controlled. The grant lasts at most24hours
-(default1hour); approval itself expires after5minutes. Provider verification runs
+(default1hour) in timed mode; approval itself expires after5minutes. Provider verification runs
 again before each operation and at the HTTP boundary. Expiry or revocation blocks
 transmission; a claimed ambiguous operation is reconciled, never blindly retried.
 Deleting/revoking a grant is an operator action; grants cannot authorize cancellation.
+
+For the explicitly requested continuous autonomous Demo operation, root may use
+`prepare --continuous` instead of a timed execution lease. Version2 review then
+states `lifetime: until_revoked` and `execution_expires_at: null`. This is an
+explicitly displayed scope requiring its own valid operator passkey signature;
+changing a timed grant into continuous mode invalidates its existing assertion.
+Continuous mode requires the digest of the independently commissioned account
+binding. The original UI observation timestamp is never refreshed or invented.
+Only an active signed grant matching that exact root-controlled binding can
+continue using it beyond the initial24-hour commissioning window. Every wallet
+read still verifies the current credential's BTC account against that binding.
+Changing the parent/Gold/BTC IDs, revoking the binding, disabling the operator
+credential, removing the grant or changing the deployed revision disables access.
+An unsigned JSON flag cannot extend evidence validity. Without a valid signed
+binding grant, the original24-hour identity-evidence limit remains unchanged.
 
 The review explicitly covers BTCUSD product84, verified BTC Demo account only,
 20× leverage,20% equity margin allocation (with available margin/fees checked),

@@ -49,10 +49,10 @@ def normalized_order(row):
                 created_at=row.get("created_at"))
 
 
-def capture(transport, evidence, *, clock=time.time):
+def capture(transport, evidence, *, clock=time.time,identity_authorization=None):
     started = clock()
     wallet = transport.get("/v2/wallet/balances", envelope=True)
-    identity = check_evidence(evidence, wallet["result"], now=clock())
+    identity = check_evidence(evidence, wallet["result"], now=clock(),identity_authorization=identity_authorization)
     binding = Binding(evidence["btc_id"], evidence["parent_id"], evidence["gold_id"])
     product = transport.get("/v2/products/BTCUSD")
     ticker = transport.get("/v2/tickers/BTCUSD")
@@ -117,7 +117,8 @@ class Engine:
         self.authorize = authorize if authorize is not None else lambda action, snapshot, transaction: False
 
     def snapshot(self):
-        return capture(self.transport, self.evidence, clock=self.clock)
+        return capture(self.transport, self.evidence, clock=self.clock,
+                       identity_authorization=getattr(self,'activation_provider',None))
 
     def qa(self, event, **fields):
         report = dict(event=event, **fields)
@@ -357,6 +358,9 @@ class Engine:
         self._fresh(snapshot)
         if not 0<=self.clock()-snapshot["quote_at"]<=10:
             raise ValueError("stale_execution_quote")
+        if getattr(self,"broker_history",None) is not None and not self.broker_history.ready():
+            return self.qa("execution",status="blocked",action=action,
+                           reason="broker_history_not_current",execution_effect="none")
         if action not in ("entry","exit","protect","amend"):
             raise ValueError("unsupported_action")
         if not all(snapshot["identity"].get(k) is True for k in (
