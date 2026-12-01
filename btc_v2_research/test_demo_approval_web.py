@@ -1,5 +1,6 @@
 """Real JWT and WebAuthn signatures against the production WSGI application."""
 import copy
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -115,7 +116,13 @@ class ApprovalWebTests(unittest.TestCase):
         from btc_v2_research.demo_recovery_journal import RecoveryJournal
         fixture=engine_fixtures.EngineTests();fixture.setUp()
         try:
-            fixture.now=self.now;fixture.adopt()
+            fixture.now=self.now
+            # This is a simulated venue with fake account IDs. Match its
+            # synthetic UI observation to the same clock as the JWT/passkey
+            # fixture, without mutating shared fixtures or production evidence.
+            fixture.engine.evidence=copy.deepcopy(fixture.engine.evidence)
+            fixture.engine.evidence['observed_utc']=datetime.fromtimestamp(self.now-100,timezone.utc).isoformat()
+            fixture.adopt()
             grant=dict(request=self.request,assertion=self.fixture.assertion(),credential_id=self.record["id"],
                        counter_before=0,counter_after=1,approved_at=self.now)
             provider=a.AuthorizationProvider(revision="a"*40,account="11",clock=lambda:fixture.now)
