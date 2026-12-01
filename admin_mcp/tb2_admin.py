@@ -12,6 +12,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+from btc_v3_monitor import btc_v3_health,btc_v3_logs,btc_v3_qa_report
 
 VERSION = "tb2-admin-v2-dev"
 SOURCE = Path(os.environ.get("TB2_ADMIN_SOURCE", "/opt/tb2-admin-source")).resolve()
@@ -346,7 +347,7 @@ def gold_v2_entry_journal(limit: int=10):
     except (sqlite3.Error,ValueError,TypeError,AttributeError):
         return {"status":"snapshot_invalid_or_unreadable"}
 
-TOOLS=(service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+TOOLS=(btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)

@@ -14,7 +14,8 @@ def build(repo, revision, sequence, dest):
     sources = {}
     for member, filename in (("__main__.py", "vm_connector.py"), ("tb2_admin.py", "tb2_admin.py"),
                              ("admin_operation_spec.py", "admin_operation_spec.py"),
-                             ("service_inventory.py", "service_inventory.py")):
+                             ("service_inventory.py", "service_inventory.py"),
+                             ("btc_v3_monitor.py", "btc_v3_monitor.py")):
         sources[member] = subprocess.check_output(
             ["git", "-C", str(repo), "show", f"{revision}:admin_mcp/{filename}"])
     dest.mkdir(mode=0o755, exist_ok=False)

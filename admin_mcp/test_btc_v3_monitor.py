@@ -1,0 +1,48 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+import btc_v3_monitor as monitor
+
+
+class MonitorTests(unittest.TestCase):
+    def test_registration_has_only_fixed_read_tools(self):
+        names=[]
+        class Server:
+            def tool(self):return lambda fn:names.append(fn.__name__)
+        monitor.register(Server())
+        self.assertEqual(names,["btc_v3_health","btc_v3_logs","btc_v3_qa_report"])
+    def test_health_never_accepts_a_service_argument(self):
+        with patch.object(monitor.subprocess,"run",return_value=SimpleNamespace(
+            stdout="MainPID=123\nActiveState=active\nUnknown=private\n",returncode=0)) as run:
+            result=monitor.btc_v3_health()
+        self.assertEqual(run.call_args.args[0][2],monitor.SERVICE)
+        self.assertNotIn("Unknown",result["fields"])
+        self.assertEqual(result["execution_effect"],"none")
+    @unittest.skipUnless(os.name=="posix","secure export reader targets Linux")
+    def test_export_filters_private_fields_and_rejects_stale_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"report.json"
+            path.write_text(json.dumps(dict(service=monitor.SERVICE,updated_at=100,
+                health=dict(execution_eligible=False,api_key="secret",account_id="private"),events=[])))
+            os.chmod(path,0o600)
+            result=monitor.read_export(path,clock=lambda:110)
+            self.assertEqual(result["health"],dict(execution_eligible=False))
+            with self.assertRaises(ValueError):monitor.read_export(path,clock=lambda:281)
+    def test_logs_are_aggregate_and_bounded(self):
+        with patch.object(monitor.subprocess,"run",return_value=SimpleNamespace(
+            stdout='{"error_type":"TimeoutError","secret":"must not escape"}\n',stderr="",returncode=0)):
+            result=monitor.btc_v3_logs(30)
+        self.assertEqual(result["failure_events"],1)
+        self.assertNotIn("secret",json.dumps(result))
+        with self.assertRaises(ValueError):monitor.btc_v3_logs(0)
+
+    def test_empty_journal_with_permission_warning_is_not_reported_readable(self):
+        with patch.object(monitor.subprocess,"run",return_value=SimpleNamespace(
+            stdout="",stderr="You are not seeing messages from other users",returncode=0)):
+            self.assertFalse(monitor.btc_v3_logs()["readable"])
+
+
