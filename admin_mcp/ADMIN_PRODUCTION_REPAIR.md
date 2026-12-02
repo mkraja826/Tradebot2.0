@@ -142,6 +142,51 @@ execution and durable receipts, every-tool acceptance matrix, diagnostics and
 monitoring resource repair, disk review and final trading PID comparison.
 Neither CI nor this document establishes production readiness.
 
+## Fresh production preflight
+
+The read-only `admin_release_preflight_dec2_v1` probe on 2 December confirmed
+all 125 installed bootstrap files against both the approved manifest and exact
+Git objects at `51e9894dca9282e8ba81e1cfe1bbaa6e2948fd9b`. No mismatch was found.
+The active package's payload digest matched its manifest; a fresh independent
+signature/health check remains required before deployment.
+
+Production has no `/etc/recover-admin-v2/rollback.pub`, `/etc/recover-rollback`,
+or `/var/lib/recover-rollback`. There is no provisioned signer key/ledger/policy.
+This supersedes any assumption that an existing production signer can issue the
+new bootstrap authorization. The owner grant still allows only `admin_operation`
+and `upgrade_admin`; host resource lists are empty. There are 17 unlisted
+`__pycache__` files. Preserve and review them before the strict inventory gate;
+do not silently ignore them or claim their historical execution was verified.
+
+The new `install_bootstrap_rollback.py` is an initial, create-only provisioner.
+It requires an approved, externally signed bootstrap, pinned existing release
+key and independently verified target VM before account/file mutation. It uses
+a locked non-login dedicated account. Private key generation and subsequent
+private-file verification occur only after dropping to that UID. Root receives
+public key evidence only. It creates an empty ledger without enrolling any
+credential or manufacturing approval rows. Existing or partial trust/state
+causes rejection and is preserved for reconciliation. No service is started,
+no SSH access is created, and the owner grant is not expanded. Initial Root
+invocation must itself come from an authenticated maintenance session using
+verified installer bytes; self-verification is not a substitute for that trust.
+
+The signer unit now points to the actual V2 runtime/bootstrap. CLI entry points
+explicitly establish their verified script directory under isolated Python;
+subprocess entry-point tests must pass as well as in-process library tests.
+
+At preflight, BTC/Gold remained active at PIDs 2388132, 1518634, 1340983 and
+1205199; approval PID 2611323, tunnel PID 2618308 and dashboard PID 1332316 were
+also active. Disk available space was 724398080 bytes. The dedicated operations
+checkout was clean/detached at `3c4dc3e83f11202be3481e4bfbdbfdfdc6393215`.
+No production application files were changed by this preflight.
+
+The new temporary key `SHA256:kO1KbFjtk2mOnKSbL6h1g4ml4onlthRPGCRznA3Jdtc`
+was created at 16:59:38.210813 UTC, verified at 16:59:46.919412 UTC and had
+expiry 17:29:38 UTC. Cleanup at 17:00:02.188577 UTC verified metadata removal,
+private-key removal, no established SSH and fresh authentication denial.
+Evidence is retained in the existing Cloud Shell commissioning directory;
+cross-project/other-principal audit limitations remain explicitly unresolved.
+
 ## Scoped diagnostic correction
 
 The optional `diagnostic_units` policy list is separate from mutation `units`.

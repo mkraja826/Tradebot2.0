@@ -7,6 +7,10 @@ policies. No caller-supplied authorization mode or passkey record is accepted.
 import re
 import secrets
 import time
+if __name__=='__main__':
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 ACTION='rollback_bootstrap'
 ENV='recover-admin-bootstrap'

@@ -14,6 +14,9 @@ import re
 import stat
 import tarfile
 import time
+if __name__=='__main__':
+    import sys
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
 from bootstrap_rollback import DOMAIN as ROLLBACK_DOMAIN
 
 from approval_activation_guard import activation_lock, sync_directory

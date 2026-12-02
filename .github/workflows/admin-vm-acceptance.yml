@@ -20,7 +20,7 @@ jobs:
           node admin_mcp/test_vm_approval_page.cjs
           sudo groupadd --system recover-rollback-ipc
           for account in tb2-admin recover-approval recover-rollback recover-operations; do
-            sudo useradd --system --user-group --no-create-home "$account"
+            sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$account"
           done
           sudo usermod -aG recover-rollback-ipc recover-approval
           base=/opt/recover-admin-v2
