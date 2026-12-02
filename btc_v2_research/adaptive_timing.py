@@ -1,0 +1,48 @@
+"""Durable BTC demo entry pacing; never controls protective orders."""
+import math
+
+KEY="adaptive_entry_timing_v31"
+
+def observe(journal, *, now, asof=None, decision=None, evidence=None, qualified=False, flat=True):
+    if not math.isfinite(now):
+        raise ValueError("invalid_clock")
+    state=journal.state(KEY) or {}
+    if not flat:
+        state.update(awaiting_flat=True, candidate=None)
+    elif state.get("awaiting_flat"):
+        state.update(awaiting_flat=False, candidate=None,
+                     cooldown_until=now+state.get("cooldown_seconds",120))
+    remaining=max(0,state.get("cooldown_until",0)-now)
+    confirmed=False
+    immediate=False
+    if qualified and flat and not remaining:
+        if not isinstance(asof,(float,int)) or not math.isfinite(asof) or not 0<=now-asof<=90:
+            raise ValueError("invalid_observation_time")
+        key=[decision["side"],decision["strategy"]]
+        previous=state.get("candidate")
+        immediate=(decision["strategy"]=="breakout_retest" and evidence["strength"]>=70
+                   and evidence["margin"]>=18 and evidence["coverage"]>=80)
+        if previous and previous["key"]==key:
+            elapsed=asof-previous["asof"]
+            if 15<=elapsed<=120:
+                confirmed=True
+            elif elapsed<0 or elapsed>120:
+                previous=None
+        else:
+            previous=None
+        if not previous or confirmed:
+            state["candidate"]=dict(key=key,asof=asof)
+        confirmed=confirmed or immediate
+    else:
+        state["candidate"]=None
+    journal.save_state(KEY,state)
+    return dict(confirmation=confirmed,cooldown=remaining==0,
+                cooldown_remaining=remaining,immediate_confirmation=immediate)
+
+def record_attempt(journal, *, strength):
+    # Called before transmission. A crash or ambiguous send conservatively
+    # starts cooldown only after authenticated flat recovery.
+    state=journal.state(KEY) or {}
+    state.update(awaiting_flat=True,candidate=None,
+                 cooldown_seconds=60 if strength>=70 else 120 if strength>=50 else 180)
+    journal.save_state(KEY,state)

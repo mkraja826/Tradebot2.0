@@ -14,6 +14,10 @@ class AdaptiveRuntimeTests(unittest.TestCase):
             weighted=dict(asof=self.now,features=dict.fromkeys(WEIGHTS,strength)))
     def test_adaptive_candidate_sends_exact_simulated_size(self):
         import json
+        first=self.engine.cycle(self.snapshot(),self.market())
+        self.assertFalse(first["conditions"]["confirmation"])
+        self.assertFalse(self.venue.calls)
+        self.now+=15
         r=self.engine.cycle(self.snapshot(),self.market())
         self.assertEqual(r["status"],"confirmed")
         self.assertEqual(json.loads(self.venue.calls[0].data)["size"],16)

@@ -20,6 +20,7 @@ from btc_v2_research.demo_http_executor import DemoHTTPExecutor
 from btc_v2_research.demo_takeover import inspect_protection
 from btc_v2_research.demo_protection import plan as adaptive_plan
 from btc_v2_research.adaptive_signals import shadow_decision
+from btc_v2_research.adaptive_timing import observe, record_attempt
 from btc_v2_research.adaptive_exits import initial_stop
 
 
@@ -521,6 +522,7 @@ class Engine:
         recovery=self.reconcile(snapshot)
         # Existing positions are managed independently of new entry evidence.
         if snapshot["positions"]:
+            observe(self.journal,now=self.clock(),flat=False)
             if market["context"].get("status")!="observed":
                 return self.qa("management",status="blocked",reason="market_context_unavailable")
             return self.manage(snapshot,atr=market["context"]["atr"],
@@ -537,6 +539,9 @@ class Engine:
             capital=bool(sizing and sizing["entry_sizing_verified"]),
             recovery=recovery["status"]=="flat",market_freshness=fresh,
             **weighted["conditions"],strategy=decision.get("side") in (-1,1))
+        pacing=observe(self.journal,now=self.clock(),asof=asof,decision=decision,evidence=weighted,
+            qualified=all(v is True for v in conditions.values()),flat=recovery["status"]=="flat")
+        conditions.update(confirmation=pacing["confirmation"],cooldown=pacing["cooldown"])
         report=self.qa("entry_conditions",conditions=conditions,
             failed_conditions=[k for k,v in conditions.items() if v is not True],
             strategy=decision.get("strategy"),regime=market["context"].get("regime"),
@@ -545,6 +550,7 @@ class Engine:
             raw_bullish=weighted["raw_bullish"],raw_bearish=weighted["raw_bearish"],
             weighted_coverage=weighted["coverage"],allocation_per_entry=allocation,
             selected_quantity=sizing["quantity"] if sizing else 0,
+            cooldown_remaining=pacing["cooldown_remaining"],immediate_confirmation=pacing["immediate_confirmation"],
             price_condition_checks=market["context"].get("checks",{}),
             recovery_status=recovery["status"],execution_eligible=bool(
                 all(v is True for v in conditions.values()) and
@@ -559,6 +565,7 @@ class Engine:
         tick=Decimal("0.1")
         stop=(number(bracket["stop"])/tick).to_integral_value(rounding=ROUND_FLOOR if side>0 else ROUND_CEILING)*tick
         target=(number(bracket["target"])/tick).to_integral_value(rounding=ROUND_CEILING if side>0 else ROUND_FLOOR)*tick
-        return self.execute(snapshot,event=f"entry:{int(asof)//300}",action="entry",
+        record_attempt(self.journal,strength=weighted["strength"])
+        return self.execute(snapshot,event=f"entry:v31:{int(asof)//15}",action="entry",
                             side="buy" if side>0 else "sell",size=sizing["quantity"],
                             stop=str(stop),target=str(target))
