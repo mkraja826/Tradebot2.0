@@ -170,6 +170,9 @@ def activate(base, raw, manifest, signature, key, target, source, source_manifes
             path.parent.mkdir(mode=0o755,exist_ok=True)
             fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o644)
             with os.fdopen(fd,'wb') as stream:stream.write(data);stream.flush();os.fsync(stream.fileno())
+        # The connector/approval UIDs must be able to traverse installed code.
+        # This tree contains signed public code, never credentials or journals.
+        stage.chmod(0o755)
         if (stage/'systemd').exists():sync_directory(stage/'systemd')
         sync_directory(stage);sync_directory(base)
         inventory(stage,spec['package_sha256'])
@@ -189,13 +192,13 @@ def activate(base, raw, manifest, signature, key, target, source, source_manifes
         return record
 
 
-def rollback(base, authorization, signature, rollback_key, release_key, now=None):
+def rollback(base, authorization, signature, rollback_key, release_key, observed_target, now=None):
     if os.geteuid()!=0:raise PermissionError('authenticated root maintenance required')
     protected_tree(base)
     if rollback_key==release_key:raise PermissionError('independent rollback key required')
     Ed25519PublicKey.from_public_bytes(rollback_key).verify(signature,ROLLBACK_DOMAIN+authorization)
     auth=json.loads(authorization);now=int(time.time()) if now is None else now
-    if (canonical(auth)!=authorization or set(auth)!={'root','from','to','nonce','created','expires'} or
+    if (canonical(auth)!=authorization or set(auth)!={'root','from','to','nonce','created','expires','target'} or
             auth['root']!=str(base) or not re.fullmatch('[0-9a-f]{64}',auth['nonce']) or
             type(auth['created']) is not int or type(auth['expires']) is not int or
             not auth['created']<=now<auth['expires']<=auth['created']+300):
@@ -204,6 +207,8 @@ def rollback(base, authorization, signature, rollback_key, release_key, now=None
         state=reconcile(base);record=state['journal']
         if state['reconciliation_required'] or not record or record['status']!='completed':
             raise PermissionError('unreconciled upgrade')
+        if auth['target']!=observed_target or observed_target!=record['target_identity']:
+            raise PermissionError('wrong independently verified rollback VM')
         if (auth['from'],auth['to'])!=(record['target'],record['source']):raise PermissionError('wrong rollback revisions')
         inventory(base/'bootstrap',record['target_manifest'])
         if record['backup']!='.bootstrap-'+str(record['sequence']):raise ValueError('invalid backup location')
@@ -253,7 +258,7 @@ def main():
         else:
             rollback_key=regular(trusted(Path('/etc/recover-admin-v2/rollback.pub')),32)
             result=rollback(base,regular(trusted(args.authorization),16384),
-                            regular(trusted(args.signature),64),rollback_key,key)
+                            regular(trusted(args.signature),64),rollback_key,key,metadata_target())
     print(json.dumps(result,sort_keys=True))
 
 

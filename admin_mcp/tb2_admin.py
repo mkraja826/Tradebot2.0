@@ -468,6 +468,12 @@ def register(server, release_manager=None, operation_manager=None):
                 if type(minutes) is not int or not 1<=minutes<=1440:raise ValueError('invalid diagnostic window')
                 return operation_manager.inspect('diagnostics',dict(service=name,minutes=minutes))
             diagnostics.__name__='service_diagnostics';registered=diagnostics
+        if operation_manager is not None and tool.__name__=='btc_v3_logs':
+            def btc_diagnostics(minutes:int=60):
+                """Read scoped BTC journal aggregates without raw logs or trading access."""
+                if type(minutes) is not int or not 1<=minutes<=1440:raise ValueError('invalid diagnostic window')
+                return operation_manager.inspect('diagnostics',dict(service='recover-btc-v3-demo.service',minutes=minutes))
+            btc_diagnostics.__name__='btc_v3_logs';registered=btc_diagnostics
         server.tool()(registered)
     if operation_manager is not None:
         from shell_tools import register as register_shell

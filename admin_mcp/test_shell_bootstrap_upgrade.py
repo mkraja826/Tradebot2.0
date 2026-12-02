@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -55,13 +56,13 @@ class BootstrapUpgradeTests(unittest.TestCase):
         args.update(changes);return upgrade.activate(**args)
 
     def authorization(self,**changes):
-        auth=dict(root=str(self.base),**{'from':self.new,'to':self.old},nonce='c'*64,created=100,expires=200)
+        auth=dict(root=str(self.base),**{'from':self.new,'to':self.old},nonce='c'*64,created=100,expires=200,target=self.target)
         auth.update(changes);raw=upgrade.canonical(auth)
         return raw,self.undo.sign(upgrade.ROLLBACK_DOMAIN+raw)
 
     def rollback(self,**changes):
         raw,signature=self.authorization(**changes)
-        return upgrade.rollback(self.base,raw,signature,self.rollback_public,self.public,now=150)
+        return upgrade.rollback(self.base,raw,signature,self.rollback_public,self.public,self.target,now=150)
 
     def test_signed_exchange_and_independently_authorized_rollback(self):
         result=self.activate()
@@ -72,6 +73,15 @@ class BootstrapUpgradeTests(unittest.TestCase):
         self.assertEqual(self.rollback()['status'],'rolled_back')
         self.assertEqual(upgrade.inventory(self.base/'bootstrap')[0],self.old)
         with self.assertRaises(PermissionError):self.rollback()
+
+    def test_new_bootstrap_is_readable_by_unprivileged_service_identity(self):
+        self.base.chmod(0o755)
+        self.activate()
+        result=subprocess.run(['runuser','-u','nobody','--',sys.executable,'-I','-B','-c',
+            'from pathlib import Path; import sys; print(Path(sys.argv[1]).read_text(),end="")',
+            str(self.base/'bootstrap/fixture.py')],capture_output=True,text=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout,'# inert committed fixture\n')
 
     def test_bad_signature_wrong_vm_and_wrong_source_leave_original(self):
         from cryptography.exceptions import InvalidSignature
@@ -86,7 +96,7 @@ class BootstrapUpgradeTests(unittest.TestCase):
         (self.base/'bootstrap/fixture.py').write_bytes(b'# changed\n')
         with self.assertRaises(PermissionError):self.activate()
 
-    def test_signed_archive_symlink_duplicate_and_traversal_rejected(self):
+    def test_signed_archive_symlink_and_traversal_rejected(self):
         for path,kind in (('fixture.py',tarfile.SYMTYPE),('../escape',tarfile.REGTYPE),
                           ('fixture.py',tarfile.LNKTYPE)):
             with self.subTest(path=path,kind=kind):
@@ -127,12 +137,13 @@ class BootstrapUpgradeTests(unittest.TestCase):
 
     def test_rollback_expiry_scope_independent_key_and_nonce(self):
         self.activate()
-        for changes in ({'expires':149},{'expires':401},{'to':'d'*40},{'root':'/wrong'}):
+        for changes in ({'expires':149},{'expires':401},{'to':'d'*40},{'root':'/wrong'},
+                        {'target':dict(self.target,instance_id='2')}):
             with self.subTest(changes=changes):
                 with self.assertRaises(PermissionError):self.rollback(**changes)
         raw,sig=self.authorization()
         with self.assertRaises(PermissionError):
-            upgrade.rollback(self.base,raw,sig,self.public,self.public,now=150)
+            upgrade.rollback(self.base,raw,sig,self.public,self.public,self.target,now=150)
         nonce=self.base/('.bootstrap-used-'+'c'*64);nonce.write_bytes(b'')
         with self.assertRaises(FileExistsError):self.rollback()
         self.assertEqual(upgrade.inventory(self.base/'bootstrap')[0],self.new)

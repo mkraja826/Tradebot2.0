@@ -75,7 +75,8 @@ services, change cloud IAM, or activate the separately signed MCP connector.
 Only an already authenticated owner maintenance session may invoke it.
 
 Rollback additionally requires a distinct existing rollback key and a signed
-five-minute, one-use authorization bound to root, source, target and nonce.
+five-minute, one-use authorization bound to root, source/target revisions,
+independently verified VM identity and nonce.
 Domain: `recover-admin-bootstrap-rollback-v1` followed by NUL. The existing
 protected signer has not yet been commissioned for this new domain; isolated
 fixture signatures are not production authorization. No trusted key is replaced
@@ -109,3 +110,21 @@ installed file/ACL/identity checks, health/rollback drill, actual ChatGPT shell
 execution and durable receipts, every-tool acceptance matrix, diagnostics and
 monitoring resource repair, disk review and final trading PID comparison.
 Neither CI nor this document establishes production readiness.
+
+## Scoped diagnostic correction
+
+The optional `diagnostic_units` policy list is separate from mutation `units`.
+Existing policy files remain valid. A unit listed for diagnostics can return
+only bounded journal counts/state; it is not authorized for start, stop or
+restart. Unprovisioned monitoring returns `not_provisioned`; journal command
+failure and permission denial are distinct sanitized results. BTC V3 logs use
+this handler when an operations manager is connected, instead of granting the
+connector account journal-group membership. Raw journal lines are not returned.
+Production policy provisioning and actual connector checks remain pending.
+
+`sync_source` deliberately checks out an exact detached revision. A detached
+HEAD alone is not a defect. `switch_source_branch` already provides a distinct
+approved branch operation with exact remote-head checks. The dedicated source
+checkout must be inspected before choosing either operation. Similarly,
+`release_status` verifies a staged signature before reporting health: failure
+for an unstaged target is not proof that it was staged or activated.
