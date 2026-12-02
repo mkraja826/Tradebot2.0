@@ -52,7 +52,7 @@ class OperationClient(ControlClient):
         return self.call("operation_status", request_id)
 
 
-def main():
+def serve():
     server = FastMCP("Recover Admin V2")
     register(server, ControlClient(), OperationClient())
 
@@ -62,6 +62,11 @@ def main():
         return {"commit": os.environ["RECOVER_ADMIN_COMMIT"]}
 
     server.run(transport="stdio")
+
+
+def main():
+    from legacy_stdio import run
+    run(serve)
 
 
 if __name__ == "__main__":

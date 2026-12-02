@@ -36,6 +36,7 @@ jobs:
           sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_host_ipc.py' -v
           sudo env RECOVER_SHELL_SYSTEMD_TESTS=1 PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_shell_*.py' -v
           sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_connector_authorization.py' -v
+          sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_legacy_stdio*.py' -v
           sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_host_connector_mode.py' -v
           sudo env PYTHONPATH="$base/bootstrap" "$base/venv/bin/python" -m unittest discover -s admin_mcp -p 'test_vm_first*.py' -v
           head=$(git rev-parse HEAD)
