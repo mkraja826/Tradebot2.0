@@ -148,4 +148,27 @@ class HostTests(unittest.TestCase):
         self.assertEqual(result['removed_files'],1);self.assertFalse(old.exists());self.assertTrue(fresh.exists())
 
 
+class HostDiagnosticTests(unittest.TestCase):
+    def test_denial_logs_code_location_without_sensitive_details(self):
+        import io
+        from contextlib import redirect_stderr
+        import struct
+        channel=Mock()
+        channel.getsockopt.return_value=struct.pack('3i',123,456,789)
+        stderr=io.StringIO()
+        secret='synthetic-sensitive-marker'
+        with patch('approval_rollback_ipc.read',return_value={'method':'capabilities'}), \
+                patch.object(h.Host,'capabilities',side_effect=PermissionError(secret)), \
+                redirect_stderr(stderr):
+            h.serve(channel,{},'alice',456)
+        logged=stderr.getvalue()
+        self.assertIn('PermissionError',logged)
+        self.assertIn('host_operations.py:',logged)
+        self.assertIn(':serve',logged)
+        self.assertNotIn(secret,logged)
+        payload=json.loads(channel.sendall.call_args.args[0])
+        self.assertEqual(payload,{'error':'host_operation_denied_or_unconfirmed','error_type':'PermissionError'})
+        self.assertNotIn(secret,json.dumps(payload))
+
+
 if __name__=='__main__':unittest.main()
