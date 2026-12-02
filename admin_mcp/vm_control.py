@@ -5,6 +5,7 @@ import pwd
 import socket
 import sqlite3
 import struct
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -64,6 +65,9 @@ class Controller:
         else:
             with closing(self.connect()) as db:
                 rid, fp = approval_intent.create(db, self.policy, self.operator, action, params)
+        from connector_authorization import connector_authorized
+        if connector_authorized(self.policy,self.operator,dict(operator=self.operator,action=action,created=int(time.time()))):
+            return dict(request_id=rid,fingerprint=fp,status='ready_to_execute',authorization='authenticated_connector')
         return {"request_id":rid, "fingerprint":fp,
                 "approval_url":"https://tradingbot.micirql.com/admin/approve?request="+rid}
 
@@ -140,6 +144,8 @@ class Controller:
 def main():
     import sys
     cfg = read_config("/etc/recover-admin-v2/control.json")
+    from connector_authorization import configured_policy
+    cfg['policy']=configured_policy(cfg['policy'],cfg['operator'])
     peer = ("/run/recover-rollback/signer.sock", pwd.getpwnam("recover-rollback").pw_uid)
     if os.geteuid() != pwd.getpwnam("recover-approval").pw_uid or os.geteuid() in (0,peer[1]):
         raise PermissionError("wrong control identity")
@@ -172,6 +178,7 @@ def main():
                 from operation_ipc import call
                 return call('/run/recover-admin-host.sock',0,method,**arguments)
             operations.update(operation_request=administrative.request,
+                              operation_authorization=lambda:dict(mode='authenticated_connector' if '_trusted_connector_authorization' in cfg['policy'] else 'transaction_bound_passkey'),
                               shell_execute=administrative.execute_shell,
                               operation_execute=administrative.execute,
                               operation_status=administrative.status,

@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import subprocess
 import urllib.request
@@ -18,6 +17,18 @@ from shell_ledger import Ledger
 from vm_release import trusted
 
 BASE=Path('/opt/recover-admin-v2/bootstrap')
+
+
+def provisioning_authorization(operator,records):
+    from connector_authorization import load
+    grant=load(operator)
+    if grant is not None:
+        if 'admin_operation' not in grant['actions']:
+            raise PermissionError('shell administration is outside connector authorization')
+        return 'authenticated_connector'
+    if not any(r['enabled'] and r['operator']==operator for r in records()):
+        raise PermissionError('trusted production public passkey required')
+    return 'transaction_bound_independent_passkey'
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -71,18 +82,19 @@ def main():
     policy=json.loads(trusted(args.reviewed_policy).read_bytes())
     target=metadata_target()
     if policy.get('target')!=target:raise PermissionError('wrong project or VM')
-    # Require the already enrolled real operator registry; no test credentials.
+    # Trusted owner mode must not depend on legacy passkey enrollment. Loading
+    # an invalid or wrong-host policy raises; never fall back after that failure.
     from host_operations import Host,configuration,trusted_directory
     control=json.loads(trusted(Path('/etc/recover-admin-v2/control.json')).read_bytes())
     host=Host(configuration());host.operator=control['operator']
-    if not any(r['enabled'] and r['operator']==host.operator for r in host.records()):
-        raise PermissionError('trusted production public passkey required')
+    authorization=provisioning_authorization(host.operator,host.records)
     redaction=[]
     for path in args.redaction_file:
         info=trusted(path).stat()
         if info.st_mode&0o077 or info.st_size>65536:raise PermissionError('private redaction input required')
         redaction.append(str(path))
     if len(redaction)>32:raise ValueError('bounded redaction inventory required')
+    import pwd
     try:user=pwd.getpwnam('recover-shell')
     except KeyError:
         subprocess.run(['/usr/sbin/useradd','--system','--user-group','--no-create-home',
@@ -103,7 +115,8 @@ def main():
     publish(ROOT/'provisioned.json',json.dumps(provision,sort_keys=True).encode())
     publish(Path('/etc/recover-admin-v2/shell.json'),json.dumps(policy,sort_keys=True).encode())
     print(json.dumps(dict(provisioned=True,target=target,revision=args.approved_revision,
-                          root_enabled=policy['root_enabled'],services_restarted=False,ssh_access_created=False)))
+                          root_enabled=policy['root_enabled'],authorization=authorization,
+                          services_restarted=False,ssh_access_created=False)))
 
 
 if __name__=='__main__':main()

@@ -52,6 +52,8 @@ def handle(sock,db,policy,key,client_uid,*,protected=False,defer=False):
         from approval_webauthn import options,complete
         import approval_intent
         if type(obj) is not dict: raise ValueError('invalid request')
+        from connector_authorization import configured_policy
+        policy=configured_policy(policy,obj.get('operator'))
         op=obj.get('op')
         if op=='request':
             if set(obj)!={'op','operator','root','source','target'}: raise ValueError('invalid request')

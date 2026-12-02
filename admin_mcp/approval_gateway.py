@@ -4,6 +4,10 @@ from pathlib import Path
 import pwd
 import sqlite3
 import stat
+import sys
+
+if __name__=='__main__':
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 from approval_release_startup import read_config
 from approval_web import application

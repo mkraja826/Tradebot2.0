@@ -37,8 +37,10 @@ def capabilities(operator):
         # Exercise all provisioning/identity checks without preparing an effect.
         binding(dict(script=':',cwd='/',identity='user',timeout_seconds='1',output_limit_bytes='1'))
         Jobs(operator).protected()
+        from connector_authorization import load
+        mode='authenticated_connector' if load(operator) is not None else 'transaction_bound_independent_passkey'
         return dict(provisioned=True,target=target,user='recover-shell',root_enabled=policy['root_enabled'],
-                    command_allowlist=False,approval='transaction_bound_independent_passkey',
+                    command_allowlist=False,approval=mode,
                     maximum_timeout_seconds=policy['maximum_timeout_seconds'],
                     maximum_output_bytes_per_stream=policy['maximum_output_bytes'],
                     cancellation_scope='job_systemd_control_group',execution_effect='none')
