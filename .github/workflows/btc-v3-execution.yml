@@ -1,7 +1,7 @@
 name: BTC V3 execution acceptance
 on:
   push:
-    branches: [btc-v2-market-intelligence]
+    branches: [btc-v2-market-intelligence, btc-v3-adaptive-entry]
     paths:
       - 'btc_v2_research/**'
       - '.github/workflows/btc-v3-execution.yml'
