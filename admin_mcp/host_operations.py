@@ -364,7 +364,14 @@ def serve(channel,cfg,operator,client_uid):
         if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history'):raise ValueError('invalid host method')
         host=Host(cfg);host.operator=operator
         result=getattr(host,method)(**request);response={'result':result}
-    except Exception as error:response={'error':'host_operation_denied_or_unconfirmed','error_type':type(error).__name__}
+    except Exception as error:
+        # Log only code locations; never exception text, locals or request data.
+        import sys
+        import traceback
+        frames=traceback.extract_tb(error.__traceback__)[-8:]
+        locations=' > '.join(f'{Path(frame.filename).name}:{frame.lineno}:{frame.name}' for frame in frames)
+        print(f'host operation rejected: {type(error).__name__}; locations={locations}',file=sys.stderr,flush=True)
+        response={'error':'host_operation_denied_or_unconfirmed','error_type':type(error).__name__}
     channel.sendall(canonical(response).encode()+b'\n')
 
 
