@@ -68,10 +68,26 @@ class HostTests(unittest.TestCase):
     def test_changed_plan_foreign_service_and_wrong_fingerprint_are_denied(self):
         args=dict(service='recover-btc-v3-demo.service',action='stop');request=self.request('host_service',args)
         with self.assertRaises(PermissionError):self.host.execute(**dict(request,fingerprint='0'*64))
+        self.assertFalse((self.root/'receipts.sqlite').exists())
         self.state['MainPID']='900'
-        with self.assertRaises(PermissionError):self.host.execute(**request)
+        with patch.object(self.host,'effect') as effect:
+            result=self.host.execute(**request)
+        self.assertEqual((result['status'],result['execution_effect'],result['reason']),('failed','none','precondition_failed'))
+        self.assertTrue(result['host_receipt_recorded']);effect.assert_not_called()
+        self.assertEqual(self.host.status(request['request_id'],request['fingerprint']),result)
+        with self.assertRaises(sqlite3.IntegrityError):self.host.execute(**request)
         for name in ('ssh.service','recover-gold-v2-mark-demo.service'):
             with self.assertRaises((ValueError,PermissionError)):self.host.plan('host_service',dict(service=name,action='stop'))
+
+    def test_authorized_preflight_error_records_no_effect_without_sensitive_details(self):
+        request=self.request('host_service',dict(service='recover-btc-v3-demo.service',action='restart'))
+        with patch.object(self.host,'plan',side_effect=FileNotFoundError('synthetic-private-path')), \
+             patch.object(self.host,'effect') as effect:
+            result=self.host.execute(**request)
+        effect.assert_not_called()
+        self.assertEqual((result['status'],result['execution_effect']),('failed','none'))
+        self.assertTrue(result['host_receipt_recorded'])
+        self.assertNotIn('synthetic-private-path',str(result))
 
     def test_expired_or_missing_passkey_is_denied(self):
         request=self.request('host_service',dict(service='recover-btc-v3-demo.service',action='stop'))

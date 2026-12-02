@@ -279,7 +279,9 @@ class Host:
 
     def execute(self,operation,arguments,plan_digest,request_id,fingerprint):
         with self.lock():
-            if self.plan(operation,arguments)['plan_digest']!=plan_digest:raise PermissionError('host resources changed; new approval required')
+            # Authenticate the immutable request before creating any receipt.
+            # A valid request with changed resources must have durable evidence
+            # that no host effect was attempted, rather than becoming unknown.
             self.authorize(request_id,fingerprint,operation,arguments,plan_digest)
             ledger=self.root/'receipts.sqlite'
             if ledger.exists():trusted(ledger)
@@ -293,12 +295,18 @@ class Host:
                 # Persist uncertainty BEFORE any host effect; a failed socket or
                 # process never authorizes replay of a consumed request.
                 with db:db.execute('INSERT INTO claims(request_id,fingerprint,operator,operation,claimed_at,result,completed_at) VALUES (?,?,?,?,?,NULL,NULL)',(request_id,fingerprint,self.operator,operation,int(self.clock())))
+                effect_started=False
                 try:
+                    if self.plan(operation,arguments)['plan_digest']!=plan_digest:
+                        raise PermissionError('host resources changed; new approval required')
+                    effect_started=True
                     if operation in ('shell_run','shell_cancel'):
                         result=self.shell_effect(operation,arguments,request_id,fingerprint,plan_digest)
                     else:result=self.effect(operation,arguments)
                 except Exception as error:
-                    result=dict(status='failed',execution_effect='host_effect_unconfirmed',error_type=type(error).__name__)
+                    result=dict(status='failed',execution_effect='host_effect_unconfirmed' if effect_started else 'none',
+                                error_type=type(error).__name__)
+                    if not effect_started:result['reason']='precondition_failed'
                 with db:db.execute('UPDATE claims SET result=?,completed_at=? WHERE request_id=?',(canonical(result),int(self.clock()),request_id))
                 return self.status(request_id,fingerprint)
 

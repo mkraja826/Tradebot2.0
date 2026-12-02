@@ -17,6 +17,13 @@ jobs. This exception path is established from verified source and observed
 plan mismatch; a historical traceback for the two old requests is unavailable.
 Their existing unknown receipts must not be rewritten or replayed.
 
+For new requests only, the correction authenticates the immutable request before
+creating the root claim, then evaluates resource preconditions before an effect.
+A valid request whose resources changed receives a durable failed/`none`
+precondition receipt. Invalid authorization creates no root claim. Once a host
+effect starts, exceptions remain conservatively unconfirmed. This preserves
+one-use authorization without inventing evidence for historical unknown claims.
+
 The correction keeps PrivateTmp, capability bounds, identity checks, one-use
 authorization and runner inode revalidation. Systemd supplies a fixed read-only
 host-root bind for planning. No caller chooses this root. Missing, writable,

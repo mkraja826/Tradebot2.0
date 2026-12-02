@@ -45,7 +45,10 @@ class HostConnectorModeTests(unittest.TestCase):
 
     def test_policy_change_invalidates_prepared_root_operation(self):
         request=self.request();self.grant['transport_evidence_sha256']='b'*64
-        with self.assertRaises(PermissionError):self.execute(request)
+        result=self.execute(request)
+        self.assertEqual((result['status'],result['execution_effect']),('failed','none'))
+        self.assertEqual(result['reason'],'precondition_failed')
+        self.assertTrue(result['host_receipt_recorded'])
         self.host.effect.assert_not_called()
 
     def test_wrong_configured_owner_never_reaches_effect(self):
