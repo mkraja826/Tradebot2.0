@@ -53,5 +53,11 @@ class HostConnectorModeTests(unittest.TestCase):
         with self.assertRaises(PermissionError):self.execute(request)
         self.host.effect.assert_not_called()
 
+    def test_capabilities_do_not_require_or_advertise_passkeys_in_owner_mode(self):
+        result=self.host.capabilities()
+        self.assertEqual(result['approval'],'authenticated_connector')
+        self.assertEqual(result['status'],'resources_configured')
+        self.host.records.assert_not_called()
+
 
 if __name__=='__main__':unittest.main()
