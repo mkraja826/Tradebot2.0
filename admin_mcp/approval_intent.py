@@ -12,6 +12,10 @@ VM_ROOT = "/var/lib/recover-admin-v2/control"
 VM_ENV = "recover-admin-vm"
 
 def check_target(intent):
+    if intent.get('environment')=='recover-admin-bootstrap' or intent.get('action')=='rollback_bootstrap':
+        from bootstrap_rollback import check_intent
+        check_intent(intent)
+        return
     if intent.get("environment") == "recover-admin-operations" or intent.get("action") == "admin_operation":
         from admin_operation_spec import check_intent
         check_intent(intent)
@@ -64,8 +68,17 @@ def create(db, policy, operator, action, parameters):
     """Trusted server caller only; policy is administrator-owned."""
     if not isinstance(operator, str) or operator not in policy["operators"]:
         raise ValueError("operator denied")
-    if action not in ("deploy_version","rollback_version","activate_isolated","upgrade_isolated","upgrade_admin","initialize_admin","admin_operation") or action not in policy["allowed_actions"]:
+    if action not in ("deploy_version","rollback_version","rollback_bootstrap","activate_isolated","upgrade_isolated","upgrade_admin","initialize_admin","admin_operation") or action not in policy["allowed_actions"]:
         raise ValueError("action denied")
+    if action=='rollback_bootstrap':
+        from bootstrap_rollback import parameters as validate,ENV
+        validate(parameters)
+        now=int(time.time());rid=secrets.token_hex(32)
+        intent=dict(version=2,repository=TARGET[0],environment=ENV,mode='rollback',request_id=rid,
+                    operator=operator,action=action,parameters=parameters,created=now,expires=now+TTL)
+        payload=canonical(intent);fp=digest(payload)
+        with db:db.execute('INSERT INTO admin_intents VALUES (?,?,?,?,?,?)',(rid,operator,payload,fp,now+TTL,now))
+        return rid,fp
     if action == "admin_operation":
         from admin_operation_spec import check_parameters, ENV
         check_parameters(parameters)

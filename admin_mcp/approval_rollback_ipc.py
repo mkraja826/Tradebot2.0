@@ -55,6 +55,20 @@ def handle(sock,db,policy,key,client_uid,*,protected=False,defer=False):
         from connector_authorization import configured_policy
         policy=configured_policy(policy,obj.get('operator'))
         op=obj.get('op')
+        if op=='bootstrap_request':
+            if set(obj)!={'op','operator','parameters'}:raise ValueError('invalid bootstrap request')
+            from bootstrap_rollback import ACTION
+            from connector_authorization import connector_authorized
+            # Requests themselves require the separately configured owner scope.
+            if not connector_authorized(policy,obj['operator'],dict(operator=obj['operator'],action=ACTION,created=int(time.time()))):
+                raise PermissionError('bootstrap owner authorization required')
+            rid,fp=approval_intent.create(db,policy,obj['operator'],ACTION,obj['parameters'])
+            return respond(dict(request_id=rid,fingerprint=fp))
+        if op=='bootstrap_issue':
+            if set(obj)!={'op','operator','request_id','fingerprint'}:raise ValueError('invalid bootstrap claim')
+            from bootstrap_rollback import issue as issue_bootstrap
+            auth,sig=issue_bootstrap(db,policy,obj['operator'],obj['request_id'],obj['fingerprint'],key)
+            return respond(dict(authorization=auth,signature=sig.hex()))
         if op=='request':
             if set(obj)!={'op','operator','root','source','target'}: raise ValueError('invalid request')
             rid,fp=approval_intent.create(db,policy,obj['operator'],'rollback_version',{'root':obj['root'],'from_commit':obj['source'],'commit_sha':obj['target']})

@@ -5,13 +5,16 @@ Description=One scoped Recover Trading host operation
 Type=exec
 User=root
 Group=root
-ExecStart=/opt/recover-admin-v2/venv/bin/python -I -c "import sys;sys.path.insert(0,'/opt/recover-admin-v2/bootstrap');import host_operations;host_operations.main()"
+ExecStart=/opt/recover-admin-v2/venv/bin/python -I -B -c "import sys;sys.path.insert(0,'/opt/recover-admin-v2/bootstrap');import host_operations;host_operations.main()"
 StandardInput=socket
 StandardOutput=journal
 StandardError=journal
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
+# Planning only: identify host cwd inodes across independent socket instances.
+# The runner still opens and verifies the real host cwd before execution.
+BindReadOnlyPaths=/proc/1/root:/run/recover-admin-host-root
 PrivateNetwork=yes
 ProtectHome=yes
 ProtectKernelTunables=yes

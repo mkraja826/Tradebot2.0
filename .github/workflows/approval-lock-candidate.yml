@@ -1,7 +1,9 @@
 name: Approval dependency lock candidate
 on:
+  push:
+    branches: [codex/admin-production-repair]
   pull_request:
-    branches: [admin-v2-secure-enrollment]
+    branches: [admin-v2-secure-enrollment, admin-active-release-51e9894]
 permissions:
   contents: read
 jobs:
@@ -12,6 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Retrieve release hashes for previously tested versions
         run: |
           python3 - <<'PY'

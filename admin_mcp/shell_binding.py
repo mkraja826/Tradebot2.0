@@ -15,9 +15,10 @@ def digest(value):
                                     ensure_ascii=True,allow_nan=False).encode()).hexdigest()
 
 
-def open_cwd(path):
+def open_cwd(path, *, root_fd=None):
     """Walk from / with no symlink traversal and return the pinned directory fd."""
-    fd = os.open('/',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    fd = (os.dup(root_fd) if root_fd is not None else
+          os.open('/',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC))
     try:
         for part in path.split('/')[1:]:
             if not part:

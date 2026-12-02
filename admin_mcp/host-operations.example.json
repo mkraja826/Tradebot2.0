@@ -2,6 +2,7 @@
   "version": 1,
   "approval_database": "/var/lib/recover-approval/passkeys.sqlite",
   "units": [],
+  "diagnostic_units": [],
   "configurations": {},
   "databases": {},
   "cleanup": {}

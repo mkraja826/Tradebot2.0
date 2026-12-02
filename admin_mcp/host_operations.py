@@ -43,11 +43,19 @@ def document(path):
 
 def configuration(path=CONFIG):
     cfg=document(path)
-    if set(cfg)!={'version','units','configurations','databases','cleanup','approval_database'} or cfg['version']!=1:
+    required={'version','units','configurations','databases','cleanup','approval_database'}
+    if set(cfg) not in (required,required|{'diagnostic_units'}) or cfg['version']!=1:
         raise ValueError('invalid host policy')
     if cfg['approval_database']!='/var/lib/recover-approval/passkeys.sqlite':raise ValueError('wrong approval ledger')
     if type(cfg['units']) is not list or len(cfg['units'])>30:raise ValueError('bounded service policy required')
     for name in cfg['units']:validate('host_service',dict(service=name,action='start'))
+    diagnostic=cfg.get('diagnostic_units',[])
+    if (type(diagnostic) is not list or len(diagnostic)>30 or
+            any(type(name) is not str for name in diagnostic) or len(set(diagnostic))!=len(diagnostic)):
+        raise ValueError('bounded diagnostic service policy required')
+    from service_inventory import UNIT
+    if any(type(name) is not str or not UNIT.fullmatch(name) for name in diagnostic):
+        raise ValueError('invalid diagnostic service')
     for kind in ('configurations','databases','cleanup'):
         if type(cfg[kind]) is not dict or len(cfg[kind])>30:raise ValueError('bounded resource policy required')
         for name,item in cfg[kind].items():
@@ -133,6 +141,7 @@ class Host:
         return dict(status='resources_configured' if (enabled or owner_mode) and configured else 'provisioning_required',
             root_controller_connected=True,public_verifier_ready=bool(enabled),public_credentials_enabled_count=enabled,
             configured_mutation_kinds=configured,resource_effects_require_separate_verification=True,services=self.cfg['units'],
+            diagnostic_services=sorted(set(self.cfg['units'])|set(self.cfg.get('diagnostic_units',[]))),
             configurations={name:sorted(item['values']) for name,item in self.cfg['configurations'].items()},
             databases=sorted(self.cfg['databases']),cleanup_profiles=sorted(self.cfg['cleanup']),
             approval='authenticated_connector' if owner_mode else 'exact_transaction_passkey',
@@ -180,9 +189,17 @@ class Host:
         return dict(resource=resource,objects=objects,integrity=integrity,bytes=path.stat().st_size,execution_effect='none')
 
     def diagnostics(self,service,minutes=60):
-        if service not in self.cfg['units'] or type(minutes) is not int or not 1<=minutes<=1440:
+        from service_inventory import UNIT
+        if type(service) is not str or not UNIT.fullmatch(service) or type(minutes) is not int or not 1<=minutes<=1440:
             raise ValueError('invalid diagnostic scope')
-        result=run(['/usr/bin/journalctl','--no-pager','-u',service,'--since',f'{minutes} minutes ago','-n','3000','-o','cat'])
+        if service not in self.cfg['units'] and service not in self.cfg.get('diagnostic_units',[]):
+            return dict(service=service,journal_status='not_provisioned',execution_effect='none')
+        try:
+            result=run(['/usr/bin/journalctl','--no-pager','-u',service,'--since',f'{minutes} minutes ago','-n','3000','-o','cat'])
+        except (OSError,subprocess.SubprocessError) as error:
+            return dict(service=service,journal_status='unavailable',error_type=type(error).__name__,execution_effect='none')
+        if any(marker in result.stderr.lower() for marker in ('permission denied','not seeing messages','insufficient permissions')):
+            return dict(service=service,journal_status='permission_denied',execution_effect='none')
         lines=result.stdout.splitlines()
         return dict(service=service,state=service_state(service),journal_status='readable' if lines else 'empty',
             observed_lines=len(lines),bounded=True,counts={key:sum(key in line.lower() for line in lines)
@@ -201,7 +218,7 @@ class Host:
         validate(operation,args)
         if operation=='shell_run':
             from shell_runtime import binding
-            return binding(args)
+            return binding(args,host_view=True)
         if operation=='shell_cancel':
             from shell_jobs import Jobs
             return Jobs(self.operator).cancel_plan(args['job_id'])
@@ -262,7 +279,9 @@ class Host:
 
     def execute(self,operation,arguments,plan_digest,request_id,fingerprint):
         with self.lock():
-            if self.plan(operation,arguments)['plan_digest']!=plan_digest:raise PermissionError('host resources changed; new approval required')
+            # Authenticate the immutable request before creating any receipt.
+            # A valid request with changed resources must have durable evidence
+            # that no host effect was attempted, rather than becoming unknown.
             self.authorize(request_id,fingerprint,operation,arguments,plan_digest)
             ledger=self.root/'receipts.sqlite'
             if ledger.exists():trusted(ledger)
@@ -276,12 +295,18 @@ class Host:
                 # Persist uncertainty BEFORE any host effect; a failed socket or
                 # process never authorizes replay of a consumed request.
                 with db:db.execute('INSERT INTO claims(request_id,fingerprint,operator,operation,claimed_at,result,completed_at) VALUES (?,?,?,?,?,NULL,NULL)',(request_id,fingerprint,self.operator,operation,int(self.clock())))
+                effect_started=False
                 try:
+                    if self.plan(operation,arguments)['plan_digest']!=plan_digest:
+                        raise PermissionError('host resources changed; new approval required')
+                    effect_started=True
                     if operation in ('shell_run','shell_cancel'):
                         result=self.shell_effect(operation,arguments,request_id,fingerprint,plan_digest)
                     else:result=self.effect(operation,arguments)
                 except Exception as error:
-                    result=dict(status='failed',execution_effect='host_effect_unconfirmed',error_type=type(error).__name__)
+                    result=dict(status='failed',execution_effect='host_effect_unconfirmed' if effect_started else 'none',
+                                error_type=type(error).__name__)
+                    if not effect_started:result['reason']='precondition_failed'
                 with db:db.execute('UPDATE claims SET result=?,completed_at=? WHERE request_id=?',(canonical(result),int(self.clock()),request_id))
                 return self.status(request_id,fingerprint)
 

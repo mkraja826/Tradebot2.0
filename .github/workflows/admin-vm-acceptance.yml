@@ -1,7 +1,9 @@
 name: Admin VM connector acceptance
 on:
+  push:
+    branches: [codex/admin-production-repair]
   pull_request:
-    branches: [admin-v2-transaction-approval, admin-v2-secure-enrollment, codex/recover-admin-integration, codex/admin-owner-shell]
+    branches: [admin-v2-transaction-approval, admin-v2-secure-enrollment, codex/recover-admin-integration, codex/admin-owner-shell, admin-active-release-51e9894]
 permissions:
   contents: read
 jobs:
@@ -13,14 +15,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Provision disposable host and install signed MCP packages
         run: |
           set -euo pipefail
           node admin_mcp/test_vm_approval_page.cjs
           sudo groupadd --system recover-rollback-ipc
           for account in tb2-admin recover-approval recover-rollback recover-operations; do
-            sudo useradd --system --user-group --no-create-home "$account"
+            sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$account"
           done
           sudo usermod -aG recover-rollback-ipc recover-approval
           base=/opt/recover-admin-v2

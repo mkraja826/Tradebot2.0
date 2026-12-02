@@ -9,7 +9,7 @@ class ShellDispatchTests(unittest.TestCase):
         self.assertIn('--property=KillMode=control-group',argv)
         self.assertIn('--property=StandardOutput=null',argv)
         self.assertIn('--property=StandardError=null',argv)
-        self.assertEqual(argv[-4:],['-I','/opt/recover-admin-v2/bootstrap/shell_job_runner.py','run','a'*32])
+        self.assertEqual(argv[-5:],['-I','-B','/opt/recover-admin-v2/bootstrap/shell_job_runner.py','run','a'*32])
         self.assertEqual(sum(x=='--' for x in argv),1)
 
     def test_caller_cannot_inject_systemd_arguments(self):
