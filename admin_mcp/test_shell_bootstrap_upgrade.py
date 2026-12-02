@@ -57,6 +57,7 @@ class BootstrapUpgradeTests(unittest.TestCase):
 
     def authorization(self,**changes):
         auth=dict(root=str(self.base),**{'from':self.new,'to':self.old},nonce='c'*64,created=100,expires=200,target=self.target)
+        auth.update(from_manifest_sha256=json.loads(self.manifest)['package_sha256'],to_manifest_sha256=self.old_manifest)
         auth.update(changes);raw=upgrade.canonical(auth)
         return raw,self.undo.sign(upgrade.ROLLBACK_DOMAIN+raw)
 
@@ -164,7 +165,7 @@ class BootstrapUpgradeTests(unittest.TestCase):
     def test_rollback_expiry_scope_independent_key_and_nonce(self):
         self.activate()
         for changes in ({'expires':149},{'expires':401},{'to':'d'*40},{'root':'/wrong'},
-                        {'target':dict(self.target,instance_id='2')}):
+                        {'target':dict(self.target,instance_id='2')},{'from_manifest_sha256':'e'*64}):
             with self.subTest(changes=changes):
                 with self.assertRaises(PermissionError):self.rollback(**changes)
         raw,sig=self.authorization()

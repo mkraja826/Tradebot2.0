@@ -9,7 +9,7 @@ import time
 
 POLICY=Path('/etc/recover-admin-v2/connector-authorization.json')
 FIELD='_trusted_connector_authorization'
-ACTIONS={'admin_operation','initialize_admin','upgrade_admin','rollback_version'}
+ACTIONS={'admin_operation','initialize_admin','upgrade_admin','rollback_version','rollback_bootstrap'}
 
 
 def validate(grant,operator,now=None):

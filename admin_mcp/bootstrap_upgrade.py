@@ -14,12 +14,12 @@ import re
 import stat
 import tarfile
 import time
+from bootstrap_rollback import DOMAIN as ROLLBACK_DOMAIN
 
 from approval_activation_guard import activation_lock, sync_directory
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 DOMAIN = b'recover-admin-bootstrap-v1\0'
-ROLLBACK_DOMAIN = b'recover-admin-bootstrap-rollback-v1\0'
 PREFIX = 'recover-release-admin/'
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -254,7 +254,8 @@ def rollback(base, authorization, signature, rollback_key, release_key, observed
     if rollback_key==release_key:raise PermissionError('independent rollback key required')
     Ed25519PublicKey.from_public_bytes(rollback_key).verify(signature,ROLLBACK_DOMAIN+authorization)
     auth=json.loads(authorization);now=int(time.time()) if now is None else now
-    if (canonical(auth)!=authorization or set(auth)!={'root','from','to','nonce','created','expires','target'} or
+    if (canonical(auth)!=authorization or set(auth)!={'root','from','to','nonce','created','expires','target',
+                                                    'from_manifest_sha256','to_manifest_sha256'} or
             auth['root']!=str(base) or not re.fullmatch('[0-9a-f]{64}',auth['nonce']) or
             type(auth['created']) is not int or type(auth['expires']) is not int or
             not auth['created']<=now<auth['expires']<=auth['created']+300):
@@ -266,6 +267,8 @@ def rollback(base, authorization, signature, rollback_key, release_key, observed
         if auth['target']!=observed_target or observed_target!=record['target_identity']:
             raise PermissionError('wrong independently verified rollback VM')
         if (auth['from'],auth['to'])!=(record['target'],record['source']):raise PermissionError('wrong rollback revisions')
+        if (auth['from_manifest_sha256'],auth['to_manifest_sha256'])!=(record['target_manifest'],record['source_manifest']):
+            raise PermissionError('wrong rollback manifests')
         inventory(base/'bootstrap',record['target_manifest'])
         if record['backup']!='.bootstrap-'+str(record['sequence']):raise ValueError('invalid backup location')
         backup=base/record['backup'];inventory(backup,record['source_manifest'])
@@ -279,6 +282,40 @@ def rollback(base, authorization, signature, rollback_key, release_key, observed
         inventory(base/'bootstrap',record['source_manifest'])
         record['status']='rolled_back';publish(base/'.bootstrap-upgrade.json',canonical(record))
         return record
+
+
+def request_rollback(base, operator, observed_target, *, mode='offline'):
+    """Obtain public signed evidence from the distinct protected signer UID.
+
+    Failure is never retried here: the signer may already have consumed a
+    request. Its durable ledger must be inspected before a new owner request.
+    """
+    import subprocess
+    import sys
+    from vm_release import trusted
+    if os.geteuid()!=0:raise PermissionError('authenticated root maintenance required')
+    state=reconcile(base);record=state['journal']
+    if state['reconciliation_required'] or not record or record['status']!='completed':
+        raise PermissionError('completed bootstrap upgrade required')
+    if record['target_identity']!=observed_target:raise PermissionError('wrong rollback VM')
+    scope=dict(root=str(base),from_commit=record['target'],commit_sha=record['source'],
+               from_manifest_sha256=record['target_manifest'],to_manifest_sha256=record['source_manifest'],
+               target=observed_target)
+    if mode not in ('offline','socket'):raise ValueError('explicit protected signer mode required')
+    if Path(__file__).resolve().parent!=base/'bootstrap':raise PermissionError('installed signed rollback client required')
+    inventory(base/'bootstrap',record['target_manifest'])
+    account='recover-rollback' if mode=='offline' else 'recover-approval'
+    filename='bootstrap_rollback.py' if mode=='offline' else 'bootstrap_rollback_client.py'
+    client=trusted(base/'bootstrap'/filename)
+    result=subprocess.run(['/usr/sbin/runuser','-u',account,'--',sys.executable,
+                           '-I','-B',str(client),'--operator',operator],input=canonical(scope),
+                          capture_output=True,timeout=15,check=False)
+    if result.returncode!=0 or len(result.stdout)>8192:
+        raise RuntimeError('independent bootstrap authorization denied or unconfirmed; do not retry')
+    response=json.loads(result.stdout)
+    if type(response) is not dict or set(response)!={'authorization','signature'}:
+        raise ValueError('invalid independent bootstrap response')
+    return canonical(response['authorization']),bytes.fromhex(response['signature'])
 
 
 def main():
@@ -297,8 +334,11 @@ def main():
     resolution.add_argument('--expected-journal-sha256',required=True)
     resolution.add_argument('--expected-active-commit',required=True)
     undo=sub.add_parser('rollback')
-    undo.add_argument('--authorization',type=Path,required=True)
-    undo.add_argument('--signature',type=Path,required=True)
+    authority=undo.add_mutually_exclusive_group(required=True)
+    authority.add_argument('--authorization',type=Path)
+    authority.add_argument('--operator')
+    undo.add_argument('--signature',type=Path)
+    undo.add_argument('--signer-mode',choices=('offline','socket'),default='offline')
     args=parser.parse_args()
     if os.geteuid()!=0:raise PermissionError('authenticated root maintenance required')
     base=Path('/opt/recover-admin-v2')
@@ -318,8 +358,15 @@ def main():
                             args.source_revision,args.source_manifest_sha256)
         else:
             rollback_key=regular(trusted(Path('/etc/recover-admin-v2/rollback.pub')),32)
-            result=rollback(base,regular(trusted(args.authorization),16384),
-                            regular(trusted(args.signature),64),rollback_key,key,metadata_target())
+            target=metadata_target()
+            if args.operator:
+                if args.signature is not None:raise ValueError('do not mix signer and file authorizations')
+                authorization,signature=request_rollback(base,args.operator,target,mode=args.signer_mode)
+            else:
+                if args.signature is None:raise ValueError('detached signature required')
+                authorization=regular(trusted(args.authorization),16384)
+                signature=regular(trusted(args.signature),64)
+            result=rollback(base,authorization,signature,rollback_key,key,target)
     print(json.dumps(result,sort_keys=True))
 
 

@@ -89,10 +89,29 @@ Only an already authenticated owner maintenance session may invoke it.
 Rollback additionally requires a distinct existing rollback key and a signed
 five-minute, one-use authorization bound to root, source/target revisions,
 independently verified VM identity and nonce.
-Domain: `recover-admin-bootstrap-rollback-v1` followed by NUL. The existing
-protected signer has not yet been commissioned for this new domain; isolated
-fixture signatures are not production authorization. No trusted key is replaced
-and no action is added to the owner grant by this candidate.
+Domain: `recover-admin-bootstrap-rollback-v1` followed by NUL. The authorization
+also binds both complete package-manifest digests. `bootstrap_rollback.py`
+provides the typed `rollback_bootstrap` intent and independent one-use issuer.
+The existing protected socket accepts new bootstrap request/issue messages only
+from its configured approval UID. The root consumer verifies the existing
+independent public key and exact VM/revisions/manifests before exchange.
+
+An offline maintenance issuer runs only as the existing `recover-rollback` UID,
+reads its existing protected key/policy/database in that process, and returns
+only public authorization/signature evidence. This avoids needing to restart the
+old signer service merely to authorize the first bootstrap rollback. The root
+CLI `rollback --operator OPERATOR` uses this path by default; `--signer-mode
+socket` explicitly selects the protected socket client. There is no automatic
+retry or fallback after an unconfirmed claim. Root verifies the installed signed
+client inventory before invoking either dedicated UID.
+
+Both trusted owner and independent signer policies must explicitly enable
+`rollback_bootstrap`. Existing production grants do not enable it. The candidate
+does not modify either policy, add a public endpoint/MCP tool, migrate a signer
+database, import a passkey row, replace a trusted key or export a private key.
+Actual production signer provisioning remains unverified; isolated fixture
+signatures are not production authorization. Review the policy change and
+confirm the existing private signer identity/key pairing before commissioning.
 
 The candidate fails closed on unlisted bytecode caches. Inventory the installed
 tree before deployment; do not delete caches or other files merely to pass this
@@ -116,7 +135,7 @@ internal binding code. Review this boundary explicitly, including ProtectHome
 interaction, mount topology and pinned descriptors. An attacker already able to
 mutate root code/mounts remains outside the demonstrated guarantee.
 
-Still required: production signer integration for bootstrap rollback, reviewed
+Still required: reviewed production signer policy provisioning for bootstrap rollback, reviewed
 Admin unit installation/reload and rollback choreography, release signing,
 installed file/ACL/identity checks, health/rollback drill, actual ChatGPT shell
 execution and durable receipts, every-tool acceptance matrix, diagnostics and
