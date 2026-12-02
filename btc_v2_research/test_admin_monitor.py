@@ -17,6 +17,16 @@ class MonitorTests(unittest.TestCase):
         result=monitor.sanitized(value)
         self.assertEqual(result['intelligence_diagnostics']['feature_diagnostics']['macro']['reason'],'provider_not_configured')
         self.assertNotIn('must_not_escape',json.dumps(result))
+    def test_adaptive_qa_fields_survive(self):
+        value=dict(conditions=dict(confirmation=False,cooldown=True,market_freshness=True),
+            failed_conditions=["confirmation"],selected_quantity=16,cooldown_remaining=0,
+            immediate_confirmation=False,raw_bullish=36,raw_bearish=8,allocation_per_entry="0.05",
+            api_key="private")
+        result=monitor.sanitized(value)
+        self.assertEqual(result["conditions"],value["conditions"])
+        self.assertEqual(result["selected_quantity"],16)
+        self.assertEqual(result["raw_bullish"],36)
+        self.assertNotIn("api_key",result)
     def test_registration_has_only_fixed_read_tools(self):
         names=[]
         class Server:

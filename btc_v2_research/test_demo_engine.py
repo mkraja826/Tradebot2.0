@@ -288,9 +288,17 @@ class EngineTests(unittest.TestCase):
     def test_entry_qa_records_every_gate_without_enabling_transmission(self):
         self.engine.authorize=lambda a,s,t:False
         context=dict(status="observed",asof=NOW,atr=300,hour_trend=1,
-            regime=dict(trend="bullish",volatility="normal"),candidates=dict(continuation=1),checks={})
-        weighted=dict(side=1,coverage=90,bullish=80,bearish=5,details={})
-        result=self.engine.cycle(self.snapshot(),dict(context=context,weighted=weighted))
+            regime=dict(trend="bullish",volatility="normal"),candidates=dict(continuation=1),
+            checks=dict(ema9_15m=60000,ema21_15m=59900,prior_high=61000,prior_low=59000))
+        from btc_v2_research.weighted_entry import WEIGHTS
+        weighted=dict(asof=NOW,features=dict.fromkeys(WEIGHTS,.8))
+        end=NOW//300*300
+        five=[dict(time=end-(22-i)*300,open=60000,high=60100,low=59900,close=60000) for i in range(22)]
+        first=self.engine.cycle(self.snapshot(),dict(context=context,weighted=weighted,five=five))
+        self.assertFalse(first["conditions"]["confirmation"])
+        self.now+=15
+        context["asof"]=weighted["asof"]=self.now
+        result=self.engine.cycle(self.snapshot(),dict(context=context,weighted=weighted,five=five))
         self.assertEqual(result["status"],"disabled")
         conditions=next(x for x in self.journal.qa_recent() if x["event"]=="entry_conditions")
         self.assertTrue(all(conditions["conditions"].values()))

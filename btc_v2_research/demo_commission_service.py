@@ -18,7 +18,7 @@ from btc_v2_research.demo_transport import DemoTransport
 from btc_v2_research.demo_product_commission import verify_product
 from btc_v2_research.demo_live_candles import collect
 from btc_v2_research.demo_market_context import market_context
-from btc_v2_research.regime_selector import select
+from btc_v2_research.adaptive_signals import shadow_decision
 from btc_v2_research.demo_takeover import inspect_protection
 from btc_v2_research.demo_account_binding import Binding
 
@@ -95,21 +95,24 @@ def check_evidence(evidence, wallet, *, now=None,identity_authorization=None):
 
 def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=None, engine=None):
     report = dict(mode="read_only_commissioning", execution_eligible=False,
-                  symbol="BTCUSD", required_leverage=20, allocation_per_entry="0.20",
+                  symbol="BTCUSD", required_leverage=20, allocation_per_entry="0",
                   account_identity_verified=False, parent_membership_verified=False,
                   gold_main_isolation_verified=False)
     # Evaluate market data independently from account commissioning failure.
     try:
         candles = candle_collector()
         context = market_context(**candles) if intelligence is None else intelligence.evaluate(candles)
-        decision = select(context["context"], context["weighted"])
-        weighted = context["weighted"]
+        context["five"]=candles["five"]
+        adaptive=shadow_decision(candles["five"],context)
+        decision=adaptive["decision"]
+        weighted=adaptive["evidence"]
         report.update(market_status=context["context"]["status"],
                       strategy=decision.get("strategy"), decision=decision["reason"],
-                      weighted_coverage=weighted["coverage"],
+                      weighted_coverage=weighted["coverage"], allocation_per_entry=decision["allocation"],
                       bullish_score=weighted["bullish"], bearish_score=weighted["bearish"],
-                      observation_time=candles["asof"],
-                      unavailable_features=[k for k, v in weighted["details"].items()
+                      observation_time=context["context"].get("asof",candles["asof"]),
+                      raw_bullish=weighted["raw_bullish"],raw_bearish=weighted["raw_bearish"],
+                      unavailable_features=[k for k, v in weighted["feature_details"].items()
                                             if v["status"] == "unavailable"])
         if 'intelligence_diagnostics' in context:
             report['intelligence_diagnostics']=context['intelligence_diagnostics']
@@ -168,6 +171,8 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
                           available_margin_verified=snapshot["sizing"]["quantity"]>0)
             outcome=engine.cycle(snapshot,context) if report.get("market_status")=="observed" else engine.reconcile(snapshot)
             report["engine_status"]=outcome.get("status",outcome.get("event"))
+            for key in ("conditions","failed_conditions","selected_quantity","cooldown_remaining","immediate_confirmation","allocation_per_entry","strategy","decision","recovery_status"):
+                if key in outcome:report[key]=outcome[key]
             report["execution_eligible"]=bool(approved and outcome.get("execution_eligible") is True)
             saved=engine.journal.state("position")
             report["orders_adopted"]=bool(saved and saved.get("adoption_fingerprint"))

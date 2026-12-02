@@ -13,13 +13,14 @@ from urllib.request import Request
 from btc_v2_research.demo_execution_contract import DEMO_HOST, AccountIdentity
 from btc_v2_research.demo_account_binding import Binding
 from btc_v2_research.demo_commission_service import check_evidence
-from btc_v2_research.demo_capital import capital
+from btc_v2_research.demo_capital import capital, ALLOCATION_TIERS
 from btc_v2_research.demo_schema import number
 from btc_v2_research.demo_gateway import DemoGateway
 from btc_v2_research.demo_http_executor import DemoHTTPExecutor
 from btc_v2_research.demo_takeover import inspect_protection
 from btc_v2_research.demo_protection import plan as adaptive_plan
-from btc_v2_research.regime_selector import select
+from btc_v2_research.adaptive_signals import shadow_decision
+from btc_v2_research.adaptive_timing import observe, record_attempt
 from btc_v2_research.adaptive_exits import initial_stop
 
 
@@ -100,9 +101,11 @@ def capture(transport, evidence, *, clock=time.time,identity_authorization=None)
     if clock()-started > 30 or clock() < started or not 0<=number(clock())-stamp<=10:
         raise ValueError("snapshot_expired")
     # Verify settlement even when sizing cannot authorize a new entry.
-    sizing = capital(binding=binding, wallet=wallet, product=product, leverage=leverage, mark=mark)
+    sizing_by_allocation = {format(tier,".2f"): capital(binding=binding, wallet=wallet, product=product,
+        leverage=leverage, mark=mark, allocation=tier) for tier in ALLOCATION_TIERS}
+    sizing = sizing_by_allocation["0.20"]
     return dict(wallet=wallet["result"], product=product, positions=positions,
-                orders=orders, mark=str(mark), sizing=sizing, identity=identity,
+                orders=orders, mark=str(mark), sizing=sizing, sizing_by_allocation=sizing_by_allocation, identity=identity,
                 captured_at=clock(), quote_at=float(stamp), binding=binding)
 
 
@@ -387,7 +390,10 @@ class Engine:
                                  and o["unfilled_size"]>0 for o in snapshot["orders"]):
             return self.qa("execution",status="blocked",action=action,reason="exit_fill_in_progress")
         if action=="entry":
-            if recovery["status"]!="flat" or fields["size"]!=snapshot["sizing"]["quantity"] or fields["size"]<=0:
+            if (recovery["status"]!="flat" or type(fields["size"]) is not int
+                    or fields["size"]!=snapshot["sizing"]["quantity"] or fields["size"]<=0
+                    or snapshot["sizing"].get("entry_sizing_verified") is not True
+                    or snapshot.get("sizing_by_allocation",{}).get(snapshot["sizing"]["allocation"])!=snapshot["sizing"]):
                 raise ValueError("entry_state_or_sizing_mismatch")
             sign=1 if fields["side"]=="buy" else -1 if fields["side"]=="sell" else 0
             mark=number(snapshot["mark"]);stop=number(fields["stop"]);take=number(fields["target"])
@@ -429,6 +435,8 @@ class Engine:
         payload=dict(symbol="BTCUSD",action=action,target=target,fields=fields,
                      prepared_at=snapshot["captured_at"])
         reviewed=dict(account=self.journal.account,event=event,action=action,target=target,fields=fields,product_id=84)
+        if action=="entry":
+            reviewed["entry_allocation"]=snapshot["sizing"]["allocation"]
         reviewed=json.loads(json.dumps(reviewed,sort_keys=True,separators=(",",":"),allow_nan=False))
         transaction=dict(payload=reviewed,fingerprint=hashlib.sha256(
             json.dumps(reviewed,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest())
@@ -511,30 +519,44 @@ class Engine:
 
     def cycle(self,snapshot,market):
         self._fresh(snapshot)
-        decision=select(market["context"],market["weighted"])
-        weighted=market["weighted"]
         recovery=self.reconcile(snapshot)
+        # Existing positions are managed independently of new entry evidence.
+        if snapshot["positions"]:
+            observe(self.journal,now=self.clock(),flat=False)
+            if market["context"].get("status")!="observed":
+                return self.qa("management",status="blocked",reason="market_context_unavailable")
+            return self.manage(snapshot,atr=market["context"]["atr"],
+                aligned=market["context"].get("hour_trend")== (1 if snapshot["positions"][0]["size"]>0 else -1))
+        result=shadow_decision(market["five"],market)
+        decision,weighted=result["decision"],result["evidence"]
+        allocation=decision["allocation"]
+        sizing=snapshot["sizing_by_allocation"].get(allocation)
+        asof=market["context"].get("asof")
+        fresh=type(asof) in (int,float) and 0<=self.clock()-asof<=90
         conditions=dict(identity=all(snapshot["identity"].get(k) is True for k in (
                 "account_identity_verified","parent_membership_verified","gold_main_isolation_verified")),
             fixed_leverage=snapshot["sizing"]["leverage"]==20,
-            capital=snapshot["sizing"]["entry_sizing_verified"],
-            recovery=recovery["status"]=="flat",coverage=weighted["coverage"]>=70,
-            score=max(weighted["bullish"],weighted["bearish"])>=65,
-            score_margin=abs(weighted["bullish"]-weighted["bearish"])>=15,
-            strategy=decision.get("side") in (-1,1))
+            capital=bool(sizing and sizing["entry_sizing_verified"]),
+            recovery=recovery["status"]=="flat",market_freshness=fresh,
+            **weighted["conditions"],strategy=decision.get("side") in (-1,1))
+        pacing=observe(self.journal,now=self.clock(),asof=asof,decision=decision,evidence=weighted,
+            qualified=all(v is True for v in conditions.values()),flat=recovery["status"]=="flat")
+        conditions.update(confirmation=pacing["confirmation"],cooldown=pacing["cooldown"])
         report=self.qa("entry_conditions",conditions=conditions,
             failed_conditions=[k for k,v in conditions.items() if v is not True],
             strategy=decision.get("strategy"),regime=market["context"].get("regime"),
-            feature_details=weighted["details"],decision=decision["reason"],
+            feature_details=weighted["feature_details"],decision=decision["reason"],
+            bullish_score=weighted["bullish"],bearish_score=weighted["bearish"],
+            raw_bullish=weighted["raw_bullish"],raw_bearish=weighted["raw_bearish"],
+            weighted_coverage=weighted["coverage"],allocation_per_entry=allocation,
+            selected_quantity=sizing["quantity"] if sizing else 0,
+            cooldown_remaining=pacing["cooldown_remaining"],immediate_confirmation=pacing["immediate_confirmation"],
             price_condition_checks=market["context"].get("checks",{}),
             recovery_status=recovery["status"],execution_eligible=bool(
                 all(v is True for v in conditions.values()) and
                 getattr(self,"activation_provider",None) is not None and self.activation_provider.active()))
-        if snapshot["positions"]:
-            if market["context"].get("status")!="observed":return report
-            return self.manage(snapshot,atr=market["context"]["atr"],
-                               aligned=market["context"].get("hour_trend")== (1 if snapshot["positions"][0]["size"]>0 else -1))
         if not all(v is True for v in conditions.values()):return report
+        snapshot=dict(snapshot,sizing=sizing)
         side=decision["side"];mark=number(snapshot["mark"])
         bracket=initial_stop(float(mark),side,float(market["context"]["atr"]))
         if not bracket.get("research_eligible"):
@@ -543,6 +565,7 @@ class Engine:
         tick=Decimal("0.1")
         stop=(number(bracket["stop"])/tick).to_integral_value(rounding=ROUND_FLOOR if side>0 else ROUND_CEILING)*tick
         target=(number(bracket["target"])/tick).to_integral_value(rounding=ROUND_CEILING if side>0 else ROUND_FLOOR)*tick
-        return self.execute(snapshot,event=f"entry:{int(market['context']['asof'])//300}",action="entry",
-                            side="buy" if side>0 else "sell",size=snapshot["sizing"]["quantity"],
+        record_attempt(self.journal,strength=weighted["strength"])
+        return self.execute(snapshot,event=f"entry:v31:{int(asof)//15}",action="entry",
+                            side="buy" if side>0 else "sell",size=sizing["quantity"],
                             stop=str(stop),target=str(target))

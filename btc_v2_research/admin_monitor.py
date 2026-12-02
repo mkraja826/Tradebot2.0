@@ -19,7 +19,7 @@ SAFE_KEYS=frozenset(("event","status","action","stage","reason","error_type","ex
     "unknown_order_count","duplicate","partial_fill","filled_contracts","trend","volatility",
     "structure","flow","depth","open_interest","liquidations","macro","positioning",
     "weight","long_points","short_points","identity","fixed_leverage","capital","recovery",
-    "coverage","score","score_margin","ema9_15m","ema21_15m","prior_high","prior_low",
+    "coverage","score","score_margin","market_freshness","confirmation","cooldown","cooldown_remaining","immediate_confirmation","raw_bullish","raw_bearish","selected_quantity","ema9_15m","ema21_15m","prior_high","prior_low",
     "sweep_up","sweep_down","mode","symbol","required_leverage","allocation_per_entry",
     "account_identity_verified","parent_membership_verified","gold_main_isolation_verified",
     "market_status","weighted_coverage","bullish_score","bearish_score","observation_time",
