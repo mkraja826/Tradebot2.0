@@ -51,9 +51,14 @@ key, exact commit, complete file inventory, independently observed target VM,
 source manifest and increasing sequence. It rejects writable ancestors, ACLs,
 hardlinks, symlinks, unlisted code and unexpected mount devices. It fsyncs staged
 files/directories and a prepared journal before atomic Linux directory exchange.
-The old tree is retained. An interrupted exchange or fsync failure stays
-unreconciled and cannot silently be retried. `inspect` reports observed content
-and journal separately; it does not declare interrupted work successful.
+The old tree is retained and its files are fsynced before exchange. An interrupted
+exchange or fsync failure stays unreconciled and cannot silently be retried.
+`inspect` reports observed content and journal separately. A distinct owner
+`resolve` action requires the expected journal digest and observed revision,
+reverifies both complete trees, the signed manifest and independently observed
+VM identity, then establishes durability now without exchanging trees or
+restarting services. Its record retains the original outcome as `unknown`.
+It does not retroactively declare an interrupted operation successful.
 
 Signed bootstrap manifest, canonical UTF-8 JSON with sorted keys and compact
 separators:

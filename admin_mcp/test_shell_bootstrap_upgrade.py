@@ -135,6 +135,32 @@ class BootstrapUpgradeTests(unittest.TestCase):
         self.assertTrue(state['reconciliation_required'])
         with self.assertRaises(PermissionError):self.activate()
 
+    def test_explicit_reconciliation_preserves_unknown_and_verifies_both_trees(self):
+        real=upgrade.exchange
+        def interrupted(*args):real(*args);raise OSError('fixture interruption')
+        with patch('bootstrap_upgrade.exchange',side_effect=interrupted):
+            with self.assertRaises(OSError):self.activate()
+        pin=upgrade.sha((self.base/'.bootstrap-upgrade.json').read_bytes())
+        with self.assertRaises(PermissionError):
+            upgrade.resolve(self.base,self.public,self.target,'0'*64,self.new)
+        with self.assertRaises(PermissionError):
+            upgrade.resolve(self.base,self.public,self.target,pin,self.old)
+        result=upgrade.resolve(self.base,self.public,self.target,pin,self.new)
+        self.assertEqual(result['status'],'completed')
+        self.assertEqual(result['prior_outcome'],'unknown')
+        self.assertFalse(upgrade.reconcile(self.base)['reconciliation_required'])
+        with self.assertRaises(PermissionError):
+            upgrade.resolve(self.base,self.public,self.target,pin,self.new)
+
+    def test_explicit_reconciliation_before_exchange_aborts_without_replay(self):
+        with patch('bootstrap_upgrade.exchange',side_effect=OSError('fixture failure')):
+            with self.assertRaises(OSError):self.activate()
+        pin=upgrade.sha((self.base/'.bootstrap-upgrade.json').read_bytes())
+        result=upgrade.resolve(self.base,self.public,self.target,pin,self.old)
+        self.assertEqual(result['status'],'aborted')
+        self.assertEqual(result['prior_outcome'],'unknown')
+        with self.assertRaises(PermissionError):self.activate()
+
     def test_rollback_expiry_scope_independent_key_and_nonce(self):
         self.activate()
         for changes in ({'expires':149},{'expires':401},{'to':'d'*40},{'root':'/wrong'},

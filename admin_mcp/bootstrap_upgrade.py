@@ -91,6 +91,17 @@ def inventory(path, expected=None):
     return revision['commit'],sha(raw)
 
 
+def sync_tree(path, expected):
+    inventory(path,expected)
+    for item in path.rglob('*'):
+        if item.is_file():
+            fd=os.open(item,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+    if (path/'systemd').exists():sync_directory(path/'systemd')
+    sync_directory(path)
+
+
 def unpack(raw, manifest, signature, key):
     if len(raw)>MAX_BYTES or len(manifest)>16384:raise ValueError('oversized package')
     Ed25519PublicKey.from_public_bytes(key).verify(signature,DOMAIN+manifest)
@@ -148,7 +159,50 @@ def reconcile(base):
     journal=base/'.bootstrap-upgrade.json'
     state=json.loads(regular(journal,65536)) if journal.exists() else None
     return dict(current_commit=current[0],current_manifest_sha256=current[1],journal=state,
-                reconciliation_required=bool(state and state['status'] not in ('completed','rolled_back')))
+                reconciliation_required=bool(state and state['status'] not in ('completed','rolled_back','aborted')))
+
+
+def resolve(base, key, observed_target, expected_journal_sha256, expected_active_commit):
+    """Explicit new owner maintenance action, never an automatic retry.
+
+    Reverify both complete trees and signed evidence, then establish durability
+    now. Preserve that the interrupted action's original outcome was unknown.
+    """
+    if os.geteuid()!=0:raise PermissionError('authenticated root maintenance required')
+    protected_tree(base)
+    with activation_lock(base):
+        journal=base/'.bootstrap-upgrade.json'
+        raw=regular(journal,65536)
+        if sha(raw)!=expected_journal_sha256:raise PermissionError('reconciliation journal changed')
+        record=json.loads(raw)
+        if record['status'] not in ('prepared','rollback_prepared'):raise PermissionError('no interrupted exchange')
+        if (type(record['sequence']) is not int or record['sequence']<1 or
+                record['backup']!='.bootstrap-'+str(record['sequence'])):
+            raise ValueError('invalid reconciliation scope')
+        evidence=base/('.bootstrap-evidence-'+str(record['sequence']));protected_tree(evidence)
+        manifest=regular(evidence/'manifest.json',16384)
+        Ed25519PublicKey.from_public_bytes(key).verify(regular(evidence/'manifest.sig',64),DOMAIN+manifest)
+        spec=json.loads(manifest)
+        if (sha(manifest)!=record['signed_manifest_sha256'] or
+                (spec['sequence'],spec['commit'],spec['package_sha256'],spec['target'])!=
+                (record['sequence'],record['target'],record['target_manifest'],observed_target) or
+                observed_target!=record['target_identity']):
+            raise PermissionError('reconciliation signed scope mismatch')
+        current=inventory(base/'bootstrap');backup=inventory(base/record['backup'])
+        source=(record['source'],record['source_manifest'])
+        target=(record['target'],record['target_manifest'])
+        if current[0]!=expected_active_commit or (current,backup) not in ((source,target),(target,source)):
+            raise PermissionError('reconciliation trees changed')
+        # No exchange, service restart or replay. Commit only the verified
+        # presently observed state, after retrying the durability barrier.
+        sync_tree(base/'bootstrap',current[1]);sync_tree(base/record['backup'],backup[1]);sync_directory(base)
+        old_status=record['status']
+        record.update(status=('completed' if current==target else
+                              'rolled_back' if old_status=='rollback_prepared' else 'aborted'),
+                      prior_status=old_status,prior_outcome='unknown',
+                      reconciled_at=int(time.time()),reconciled_active_commit=current[0])
+        publish(journal,canonical(record))
+        return record
 
 
 def activate(base, raw, manifest, signature, key, target, source, source_manifest):
@@ -163,6 +217,8 @@ def activate(base, raw, manifest, signature, key, target, source, source_manifes
             raise PermissionError('source changed; new owner authorization required')
         previous=state['journal']
         if previous and spec['sequence']<=previous['sequence']:raise PermissionError('bootstrap sequence replay')
+        # Establish durability of the verified rollback baseline as well.
+        sync_tree(base/'bootstrap',source_manifest)
         stage=base/('.bootstrap-'+str(spec['sequence']))
         stage.mkdir(mode=0o700)
         for relative,data in files.items():
@@ -237,6 +293,9 @@ def main():
     for field in ('approved-revision','source-revision','source-manifest-sha256','release-key-sha256'):
         upgrade.add_argument('--'+field,required=True)
     sub.add_parser('inspect')
+    resolution=sub.add_parser('resolve')
+    resolution.add_argument('--expected-journal-sha256',required=True)
+    resolution.add_argument('--expected-active-commit',required=True)
     undo=sub.add_parser('rollback')
     undo.add_argument('--authorization',type=Path,required=True)
     undo.add_argument('--signature',type=Path,required=True)
@@ -246,7 +305,9 @@ def main():
     if args.command=='inspect':result=reconcile(base)
     else:
         key=regular(trusted(Path('/etc/recover-admin-v2/release.pub')),32)
-        if args.command=='activate':
+        if args.command=='resolve':
+            result=resolve(base,key,metadata_target(),args.expected_journal_sha256,args.expected_active_commit)
+        elif args.command=='activate':
             if sha(key)!=args.release_key_sha256:raise PermissionError('release key pin mismatch')
             raw=regular(trusted(args.archive))
             manifest=regular(trusted(args.manifest),16384)
