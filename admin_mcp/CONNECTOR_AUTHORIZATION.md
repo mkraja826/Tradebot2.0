@@ -46,6 +46,12 @@ Bot execution authorization must be updated and tested in the deployed bot's
 actual revision; no historical risk, account identity or test evidence may be
 invented to remove a passkey prompt.
 
+Shell provisioning accepts the same root-selected mode only when its actions
+include `admin_operation`. It then has no legacy passkey-registry dependency.
+A malformed, wrong-host or wrong-owner policy fails closed rather than falling
+back to a public passkey record. Without this policy, provisioning continues to
+require the existing enabled production public record for the configured owner.
+
 The passkey implementation remains available only for legacy deployments that
 have not selected the owner-requested connector mode. Existing passkey and
 enrollment data need not be deleted to stop prompting, and is not used as a
