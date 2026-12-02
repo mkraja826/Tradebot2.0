@@ -429,6 +429,8 @@ class Engine:
         payload=dict(symbol="BTCUSD",action=action,target=target,fields=fields,
                      prepared_at=snapshot["captured_at"])
         reviewed=dict(account=self.journal.account,event=event,action=action,target=target,fields=fields,product_id=84)
+        if action=="entry":
+            reviewed["entry_allocation"]=snapshot["sizing"]["allocation"]
         reviewed=json.loads(json.dumps(reviewed,sort_keys=True,separators=(",",":"),allow_nan=False))
         transaction=dict(payload=reviewed,fingerprint=hashlib.sha256(
             json.dumps(reviewed,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest())

@@ -19,7 +19,9 @@ import time
 RP_ID = "tradingbot.micirql.com"
 ORIGIN = "https://tradingbot.micirql.com"
 POLICY = dict(symbol="BTCUSD", product_id=84, environment="delta_demo",
-              leverage=20, allocation="0.20", legacy_position="preserve_until_flat",
+              leverage=20, allocation="adaptive_v31", allocation_tiers=["0.05","0.10","0.15","0.20"],
+              entry_policy=dict(min_coverage=60,min_normalized_score=40,min_normalized_margin=8),
+              legacy_position="preserve_until_flat",
               actions=["entry", "exit", "protect", "amend"], cancel_allowed=False,
               adaptive_sl_tp=True)
 GATES = ("execution_acceptance", "account_isolation", "position_recovery", "sizing")
@@ -64,7 +66,7 @@ def review_request(*, revision, account, evidence, now=None, duration=3600,ident
         raise ValueError("acceptance_artifact_hashes_required")
     return dict(version=2, action="activate_btc_v3_demo", revision=revision,
                 account_sha256=hashlib.sha256(str(account).encode()).hexdigest(),
-                policy=POLICY.copy(), evidence=evidence, nonce=b64(secrets.token_bytes(32)),
+                policy=json.loads(encoded(POLICY)), evidence=evidence, nonce=b64(secrets.token_bytes(32)),
                 issued_at=now, approval_expires_at=now+300,
                 execution_expires_at=now+duration if duration is not None else None,
                 lifetime="time_limited" if duration is not None else "until_revoked",
@@ -226,7 +228,12 @@ class AuthorizationProvider:
                     and payload["account"] == self.account and payload["product_id"] == 84
                     and transaction["fingerprint"] == digest(payload)
                     and snapshot["binding"].btc_id == self.account
-                    and sizing["leverage"] == 20 and sizing["allocation"] == "0.20"
+                    and sizing["leverage"] == 20 and sizing["allocation"] in POLICY["allocation_tiers"]
+                    and (action != "entry" or (sizing.get("entry_sizing_verified") is True
+                         and type(sizing.get("quantity")) is int and sizing["quantity"] > 0
+                         and type(payload["fields"].get("size")) is int
+                         and payload["fields"]["size"] == sizing["quantity"]
+                         and payload.get("entry_allocation") == sizing["allocation"]))
                     and sizing["settlement"] == "USD"
                     and all(snapshot["identity"].get(k) is True for k in (
                         "account_identity_verified", "parent_membership_verified", "gold_main_isolation_verified")))
