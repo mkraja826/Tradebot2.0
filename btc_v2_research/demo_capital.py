@@ -1,10 +1,16 @@
-"""Authenticated USD settlement and conservative 20x / 20% contract sizing."""
+"""Authenticated USD settlement and conservative 20x contract sizing with explicit allocation tiers."""
 from decimal import Decimal, ROUND_FLOOR
 from btc_v2_research.demo_schema import number
 from btc_v2_research.demo_product_commission import verify_product
 
 
-def capital(*, binding, wallet, product, leverage, mark):
+ALLOCATION_TIERS = tuple(Decimal(x) for x in ("0.05", "0.10", "0.15", "0.20"))
+
+
+def capital(*, binding, wallet, product, leverage, mark, allocation="0.20"):
+    allocation = number(allocation)
+    if allocation not in ALLOCATION_TIERS:
+        raise ValueError("unsupported_allocation_tier")
     verify_product(product)
     binding.check_wallet(wallet["result"])
     if (product.get("settling_asset", {}).get("symbol") != "USD"
@@ -27,7 +33,7 @@ def capital(*, binding, wallet, product, leverage, mark):
     threshold = number(product.get("max_leverage_notional", "0"))
     if min(equity, price, multiplier) <= 0 or min(available, fee, base_rate, scaling, threshold) < 0:
         raise ValueError("invalid_margin_inputs")
-    budget = equity * Decimal("0.20")
+    budget = equity * allocation
     per_contract = price * multiplier
     def margin(quantity):
         exposure = per_contract * quantity
@@ -48,5 +54,5 @@ def capital(*, binding, wallet, product, leverage, mark):
             high = middle-1
     return dict(quantity=low, equity_usd=str(equity), available_usd=str(available),
                 margin_budget_usd=str(budget), required_margin_usd=str(margin(low)),
-                leverage=20, allocation="0.20", settlement="USD", lot_size=1,
+                leverage=20, allocation=format(allocation, ".2f"), settlement="USD", lot_size=1,
                 entry_sizing_verified=low > 0)
