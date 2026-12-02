@@ -3,7 +3,7 @@ on:
   push:
     branches: [admin-v2-transaction-approval]
   pull_request:
-    branches: [admin-v2-secure-enrollment]
+    branches: [admin-v2-secure-enrollment, admin-active-release-51e9894]
 permissions:
   contents: read
 jobs:
