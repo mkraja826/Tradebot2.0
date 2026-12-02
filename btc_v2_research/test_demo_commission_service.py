@@ -66,11 +66,10 @@ class CommissionServiceTests(unittest.TestCase):
             def get(self, path):
                 raise PermissionError("do not log this private error")
         market = dict(context=dict(status="observed", regime={}, candidates={}),
-                      weighted=dict(coverage=25, bullish=25, bearish=0,
-                                    details={"flow": {"status": "unavailable"}}))
+                      weighted=dict(asof=100,features={"structure":1}))
         with patch.object(self.service, "market_context", return_value=market):
             report = self.service.cycle(FailedTransport(),
-                                       candle_collector=lambda: dict(asof=100))
+                                       candle_collector=lambda: dict(asof=100,five=[]))
         self.assertEqual(report["market_status"], "observed")
         self.assertEqual(report["account_error_type"], "PermissionError")
         self.assertFalse(report["execution_eligible"])

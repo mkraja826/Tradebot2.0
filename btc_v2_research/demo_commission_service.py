@@ -110,7 +110,8 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
                       strategy=decision.get("strategy"), decision=decision["reason"],
                       weighted_coverage=weighted["coverage"], allocation_per_entry=decision["allocation"],
                       bullish_score=weighted["bullish"], bearish_score=weighted["bearish"],
-                      observation_time=candles["asof"],
+                      observation_time=context["context"].get("asof",candles["asof"]),
+                      raw_bullish=weighted["raw_bullish"],raw_bearish=weighted["raw_bearish"],
                       unavailable_features=[k for k, v in weighted["feature_details"].items()
                                             if v["status"] == "unavailable"])
         if 'intelligence_diagnostics' in context:
@@ -170,6 +171,8 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
                           available_margin_verified=snapshot["sizing"]["quantity"]>0)
             outcome=engine.cycle(snapshot,context) if report.get("market_status")=="observed" else engine.reconcile(snapshot)
             report["engine_status"]=outcome.get("status",outcome.get("event"))
+            for key in ("conditions","failed_conditions","selected_quantity","cooldown_remaining","immediate_confirmation","allocation_per_entry","strategy","decision","recovery_status"):
+                if key in outcome:report[key]=outcome[key]
             report["execution_eligible"]=bool(approved and outcome.get("execution_eligible") is True)
             saved=engine.journal.state("position")
             report["orders_adopted"]=bool(saved and saved.get("adoption_fingerprint"))
