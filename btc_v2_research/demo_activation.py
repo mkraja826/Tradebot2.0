@@ -188,6 +188,26 @@ class ActivationStore:
             raise ValueError("activation_not_approved")
         return json.loads(row[0])
 
+    def authorize_owner(self,request,policy,*,revision,account,now=None):
+        """Authenticated owner path; real root ledger claim, no fabricated assertion."""
+        from btc_v2_research.demo_owner_authorization import validate
+        if os.geteuid()!=0:raise PermissionError('root_owner_authorization_required')
+        now=int(time.time() if now is None else now)
+        validate_request(request,revision=revision,account=account,now=now,approval=True)
+        validate(policy,request,revision=revision,account=account,now=now,
+                 machine_id=Path('/etc/machine-id').read_text().strip())
+        try:
+            self.db.execute('BEGIN IMMEDIATE')
+            row=self.db.execute('SELECT payload,used FROM requests WHERE nonce=?',(request['nonce'],)).fetchone()
+            if row!=(encoded(request).decode(),0):raise ValueError('unissued_changed_or_replayed_activation')
+            grant=dict(version=1,authorization='authenticated_owner',request=request,request_sha256=digest(request),
+                       operator=policy['operator'],authorized_at=now,policy_sha256=digest(policy))
+            self.db.execute('UPDATE requests SET used=1 WHERE nonce=?',(request['nonce'],))
+            self.db.execute('INSERT INTO grants VALUES (?,?)',(request['nonce'],encoded(grant).decode()))
+            self.db.commit();return grant
+        except BaseException:
+            self.db.rollback();raise
+
 
 class AuthorizationProvider:
     def __init__(self, *, revision, account, clock=time.time, grant_path=GRANT, operators_path=OPERATORS):
@@ -203,6 +223,10 @@ class AuthorizationProvider:
                 identity=secure_document(IDENTITY)
                 if (identity.get('btc_id')!=self.account or identity.get('binding_revoked',False) is not False
                         or binding_digest(identity)!=request['identity_binding_sha256']):return False
+            if grant.get('authorization')=='authenticated_owner':
+                from btc_v2_research.demo_owner_authorization import approved
+                return approved(grant,revision=self.revision,account=self.account,now=self.clock(),
+                                read_document=secure_document,machine_id=Path('/etc/machine-id').read_text().strip())
             if not request["issued_at"] <= grant["approved_at"] < request["approval_expires_at"]:
                 return False
             records = secure_document(self.operators_path)["credentials"]
@@ -254,7 +278,7 @@ def main():
     import argparse
     import grp
     parser=argparse.ArgumentParser()
-    parser.add_argument("operation",choices=("prepare","approve","export"))
+    parser.add_argument("operation",choices=("prepare","approve","owner-authorize","export"))
     parser.add_argument("--revision",required=True)
     parser.add_argument("--artifacts",type=Path)
     parser.add_argument("--assertion",type=Path)
@@ -276,16 +300,30 @@ def main():
             request=review_request(revision=args.revision,account=identity["btc_id"],
                                    evidence=artifacts,duration=None if args.continuous else args.duration,
                                    identity_binding_sha256=binding_digest(identity))
+            from btc_v2_research.demo_owner_authorization import POLICY_PATH,validate as validate_owner
+            owner_mode=POLICY_PATH.exists()
+            if owner_mode:
+                validate_owner(secure_document(POLICY_PATH),request,revision=args.revision,account=identity['btc_id'],
+                               now=time.time(),machine_id=Path('/etc/machine-id').read_text().strip())
             store.issue(request)
+            if owner_mode:
+                print(json.dumps(dict(request=request,nonce=request['nonce'],fingerprint=digest(request),
+                                      authorization='authenticated_owner',status='ready_to_authorize',transmission_enabled=False)))
+                return
             print(json.dumps(dict(request=request,challenge=b64(challenge(request)),rp_id=RP_ID,
                                   origin=ORIGIN,user_verification="required",transmission_enabled=False)))
             return
-        if args.operation=="approve":
+        if args.operation in ('approve','owner-authorize'):
             row=store.db.execute("SELECT payload FROM requests WHERE nonce=?",(args.nonce,)).fetchone()
             if row is None:raise ValueError("unissued_activation")
-            request=json.loads(row[0]);assertion=secure_document(args.assertion)
-            record=next(r for r in secure_document(OPERATORS)["credentials"] if r["id"]==assertion["id"])
-            grant=store.approve(request,assertion,record,revision=args.revision,account=identity["btc_id"])
+            request=json.loads(row[0])
+            if args.operation=='owner-authorize':
+                from btc_v2_research.demo_owner_authorization import POLICY_PATH
+                grant=store.authorize_owner(request,secure_document(POLICY_PATH),revision=args.revision,account=identity['btc_id'])
+            else:
+                assertion=secure_document(args.assertion)
+                record=next(r for r in secure_document(OPERATORS)["credentials"] if r["id"]==assertion["id"])
+                grant=store.approve(request,assertion,record,revision=args.revision,account=identity["btc_id"])
         else:
             grant=store.export(args.nonce)
             validate_request(grant["request"],revision=args.revision,account=identity["btc_id"],now=time.time())
