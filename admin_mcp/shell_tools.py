@@ -7,10 +7,10 @@ TOOL_NAMES=('shell_prepare','shell_execute','shell_status','shell_output','shell
 
 def register(server, manager):
     def shell_prepare(script:str,cwd:str,identity:str='user',timeout_seconds:int=300,output_limit_bytes:int=65536):
-        """Prepare exact Bash bytes for transaction-bound passkey approval. No execution occurs.
+        """Prepare exact Bash bytes under the configured owner authorization. No execution occurs.
 
         identity is user or root. Never put credentials in a script. Bash syntax
-        is unrestricted; execution requires the displayed transaction approval.
+        is unrestricted. Authenticated connector mode has no per-command approval prompt.
         """
         if type(timeout_seconds) is not int or type(output_limit_bytes) is not int:
             raise ValueError('integer shell resource limits required')
@@ -19,7 +19,7 @@ def register(server, manager):
         return manager.request('shell_run',args)
 
     def shell_execute(request_id:str,fingerprint:str):
-        """Consume an exact approved shell launch or cancellation once. Dispatch is asynchronous."""
+        """Execute an exact authorized shell launch or cancellation once. Dispatch is asynchronous."""
         if any(type(v) is not str or not re.fullmatch(r'[0-9a-f]{64}',v) for v in (request_id,fingerprint)):
             raise ValueError('exact shell approval binding required')
         # A dedicated method checks operation type before consuming any claim.
@@ -38,7 +38,7 @@ def register(server, manager):
         return manager.inspect('shell_output',dict(job_id=job_id,stream=stream,offset=offset,limit=limit))
 
     def shell_cancel(job_id:str):
-        """Prepare passkey approval to stop this exact job. Use shell_execute after approval."""
+        """Prepare cancellation of this exact job. Use shell_execute with the returned binding."""
         return manager.request('shell_cancel',validate('shell_cancel',dict(job_id=job_id)))
 
     def shell_history(before:str='',limit:int=5):

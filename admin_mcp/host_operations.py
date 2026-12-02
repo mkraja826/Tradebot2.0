@@ -228,10 +228,15 @@ class Host:
             if len(rows)>1000:raise ValueError('cache cleanup exceeds bound')
         return rows
 
+    def authorization_digest(self):
+        from connector_authorization import load
+        grant=load(self.operator)
+        return digest(dict(authorization=grant)) if grant is not None else digest(self.records())
+
     def plan(self,operation,arguments):
         state=self.resource(operation,arguments)
         return dict(plan_digest=digest(dict(operation=operation,arguments=arguments,configuration=self.cfg,state=state,
-                                           trusted_operators=digest(self.records()))))
+                                           trusted_operators=self.authorization_digest())))
 
     def authorize(self,rid,fp,operation,args,plan):
         if any(not isinstance(v,str) or len(v)!=64 for v in (rid,fp)):raise PermissionError('invalid approval binding')
@@ -241,6 +246,9 @@ class Host:
             check_intent(intent)
             if actual!=fp or intent['parameters']!=dict(operation=operation,arguments=args,plan_digest=plan):
                 raise PermissionError('host approval scope mismatch')
+            from connector_authorization import configured_policy,connector_authorized
+            policy=configured_policy(dict(operators=[self.operator],allowed_actions=['admin_operation']),self.operator)
+            if connector_authorized(policy,self.operator,intent):return
             row=db.execute('SELECT a.approved_at FROM recorded_approvals a JOIN credentials c ON c.id=a.credential_id AND c.operator=a.operator WHERE a.request_id=? AND a.operator=? AND a.fingerprint=?',
                 (rid,self.operator,fp)).fetchone()
             if not row or not intent['created']<=row[0]<=int(self.clock())<intent['expires']:
@@ -277,7 +285,7 @@ class Host:
         jobs=Jobs(self.operator)
         state=self.resource(operation,args)
         actual=digest(dict(operation=operation,arguments=args,configuration=self.cfg,state=state,
-                           trusted_operators=digest(self.records())))
+                           trusted_operators=self.authorization_digest()))
         if actual!=plan_digest:raise PermissionError('shell launch binding changed')
         if operation=='shell_cancel':return jobs.cancel(args['job_id'])
         return jobs.launch(uuid.uuid4().hex,request_id,fingerprint,state)

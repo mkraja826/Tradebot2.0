@@ -31,6 +31,9 @@ class ControlClient:
 
 
 class OperationClient(ControlClient):
+    def authorization_mode(self):
+        return self.call('operation_authorization')['mode']
+
     def execute_shell(self,request_id,fingerprint):
         return self.call('shell_execute',request_id,fingerprint)
 

@@ -13,9 +13,9 @@ def issue(db,policy,operator,request_id,fingerprint,private_key):
         intent,actual=approval_intent.load(db,request_id,operator)
         if operator not in policy["operators"] or "rollback_version" not in policy["allowed_actions"] or intent["action"]!="rollback_version" or not secrets.compare_digest(actual,fingerprint):
             raise PermissionError("rollback denied")
-        row=db.execute("""SELECT a.approved_at FROM recorded_approvals a JOIN credentials c ON c.id=a.credential_id AND c.operator=a.operator WHERE a.request_id=? AND a.operator=? AND a.fingerprint=?""",(request_id,operator,fingerprint)).fetchone()
+        from connector_authorization import require_authorization
+        require_authorization(db,policy,operator,intent,fingerprint)
         now=int(time.time())
-        if not row or not intent["created"]<=row[0]<=now<intent["expires"]: raise PermissionError("approval unavailable")
         if db.execute("SELECT 1 FROM execution_claims WHERE request_id=?",(request_id,)).fetchone(): raise PermissionError("already claimed")
         p=intent["parameters"]
         auth={"root":p["root"],"from":p["from_commit"],"to":p["commit_sha"],"nonce":request_id,"expires":intent["expires"]}

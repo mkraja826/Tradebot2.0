@@ -27,12 +27,9 @@ def claim(db, policy, operator, rid, fingerprint):
         if (operator not in policy["operators"] or ACTION not in policy["allowed_actions"]
                 or not isinstance(fingerprint, str) or not secrets.compare_digest(actual, fingerprint)):
             raise PermissionError("operation approval binding denied")
-        row = db.execute("""SELECT a.approved_at FROM recorded_approvals a
-            JOIN credentials c ON c.id=a.credential_id AND c.operator=a.operator
-            WHERE a.request_id=? AND a.operator=? AND a.fingerprint=?""", (rid, operator, fingerprint)).fetchone()
+        from connector_authorization import require_authorization
+        require_authorization(db,policy,operator,intent,fingerprint)
         now = int(time.time())
-        if not row or not intent["created"] <= row[0] <= now < intent["expires"]:
-            raise PermissionError("passkey approval unavailable")
         if db.execute("SELECT 1 FROM operation_claims WHERE request_id=?", (rid,)).fetchone():
             raise PermissionError("operation already claimed")
         db.execute("INSERT INTO operation_claims(request_id,operator,fingerprint,claimed_at,outcome) VALUES (?,?,?,?,?)",
@@ -70,6 +67,10 @@ class OperationManager:
         with closing(self.connect()) as db:
             initialize(db)
             rid, fp = approval_intent.create(db, self.policy, self.operator, ACTION, parameters)
+        from connector_authorization import connector_authorized
+        if connector_authorized(self.policy,self.operator,intent=dict(operator=self.operator,action=ACTION,created=int(time.time()))):
+            return dict(request_id=rid,fingerprint=fp,operation=operation,status='ready_to_execute',
+                        authorization='authenticated_connector',execution_effect='none')
         return {"request_id":rid, "fingerprint":fp, "operation":operation,
                 "status":"pending_passkey_approval", "execution_effect":"none",
                 "approval_url":"https://tradingbot.micirql.com/admin/approve?request="+rid}

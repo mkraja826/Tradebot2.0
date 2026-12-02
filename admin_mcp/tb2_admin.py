@@ -443,9 +443,14 @@ def register(server, release_manager=None, operation_manager=None):
                 if operation_manager is not None:
                     from shell_tools import TOOL_NAMES
                     names += ["sync_source", "execute_operation", "operation_status",'host_resources','engine_configuration','host_database_inspect',*TOOL_NAMES]
+                mode='pending_local_approval'
+                if operation_manager is not None:
+                    try:mode=operation_manager.authorization_mode()
+                    except (AttributeError,OSError,RuntimeError,KeyError):mode='unverified'
+                    if mode not in ('authenticated_connector','transaction_bound_passkey'):mode='unverified'
                 return {"version":VERSION,"tools":names,"tool_count":len(names),
                         "transport_tools_reported_separately":True,
-                        "approval_mode":"transaction_bound_passkey" if operation_manager else "pending_local_approval",
+                        "approval_mode":mode,
                         "release_execution_connected":release_manager is not None,
                         "administrative_execution_connected":operation_manager is not None,
                         "executor_resources_require_provisioning":True,"execution_effect":"none"}

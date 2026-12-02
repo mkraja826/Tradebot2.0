@@ -37,13 +37,9 @@ def claim(db, policy, operator, request_id, fingerprint, commit_sha, *, activati
             raise PermissionError("fingerprint mismatch")
         if intent["action"] != action or intent["parameters"] != parameters or not isinstance(commit_sha,str) or not re.fullmatch(r"[0-9a-f]{40}",commit_sha):
             raise PermissionError("target mismatch")
-        row = db.execute("""SELECT a.approved_at FROM recorded_approvals a
-            JOIN credentials c ON c.id=a.credential_id AND c.operator=a.operator
-            WHERE a.request_id=? AND a.operator=? AND a.fingerprint=?""",
-            (request_id,operator,fingerprint)).fetchone()
+        from connector_authorization import require_authorization
+        require_authorization(db,policy,operator,intent,fingerprint)
         now = int(time.time())
-        if not row or not intent["created"] <= row[0] <= now < intent["expires"]:
-            raise PermissionError("approval unavailable")
         if db.execute("SELECT 1 FROM execution_claims WHERE request_id=?",(request_id,)).fetchone():
             raise PermissionError("already claimed")
         db.execute("INSERT INTO execution_claims VALUES (?,?,?,?,?)",
