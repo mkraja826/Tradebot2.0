@@ -98,7 +98,7 @@ class ApprovalWebTests(unittest.TestCase):
                    counter_before=0,counter_after=1,approved_at=self.now)
         provider=a.AuthorizationProvider(revision="a"*40,account="11",clock=lambda:self.now)
         from btc_v2_research.demo_account_binding import Binding
-        snapshot=dict(binding=Binding("11","22","33"),sizing=dict(leverage=20,allocation="0.20",settlement="USD"),
+        snapshot=dict(binding=Binding("11","22","33"),sizing=dict(leverage=20,allocation="0.20",settlement="USD",quantity=10,entry_sizing_verified=True),
             identity=dict(account_identity_verified=True,parent_membership_verified=True,gold_main_isolation_verified=True))
         def document(path):return grant if path==a.GRANT else dict(credentials=[self.record])
         with patch.object(a,"secure_document",side_effect=document):
@@ -106,7 +106,7 @@ class ApprovalWebTests(unittest.TestCase):
                 # One valid scope grant authorizes distinct independently bound
                 # transactions; no per-trade assertion or manual prompt exists.
                 provider=a.AuthorizationProvider(revision="a"*40,account="11",clock=lambda:self.now)
-                payload=dict(account="11",product_id=84,action="entry",event=event,fields={})
+                payload=dict(account="11",product_id=84,action="entry",event=event,fields={"size":10},entry_allocation="0.20")
                 self.assertTrue(provider("entry",snapshot,dict(payload=payload,fingerprint=a.digest(payload))))
             self.record["enabled"]=False;self.assertFalse(provider.active());self.record["enabled"]=True
             self.now=self.request["execution_expires_at"];self.assertFalse(provider.active())
