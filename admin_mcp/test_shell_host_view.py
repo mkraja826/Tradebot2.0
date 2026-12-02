@@ -5,14 +5,36 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import shutil
 import unittest
 import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from shell_binding import open_cwd, verify_cwd
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux directory descriptors required')
 class RootDescriptorTests(unittest.TestCase):
+    def test_host_view_fails_closed_for_missing_writable_or_wrong_root(self):
+        import shell_runtime
+        with patch('shell_runtime.open_cwd',side_effect=FileNotFoundError):
+            with self.assertRaises(FileNotFoundError):shell_runtime.host_root()
+        with tempfile.TemporaryDirectory() as directory:
+            # A plain directory must never silently substitute for the mount.
+            opened=[]
+            def fixture_open(path):
+                self.assertEqual(path,'/run/recover-admin-host-root')
+                fd=open_cwd(directory);opened.append(fd);return fd
+            info=os.stat(directory)
+            with patch('shell_runtime.open_cwd',side_effect=fixture_open):
+                with self.assertRaises(PermissionError):shell_runtime.host_root()
+                with patch('shell_runtime.os.stat',return_value=info), \
+                     patch('shell_runtime.os.fstatvfs',return_value=SimpleNamespace(f_flag=0)):
+                    with self.assertRaises(PermissionError):shell_runtime.host_root()
+            for fd in opened:
+                with self.assertRaises(OSError):os.fstat(fd)
+
     def test_pinned_root_walk_preserves_symlink_and_replacement_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -43,7 +65,13 @@ ENABLED = (sys.platform == 'linux' and os.geteuid() == 0 and
 @unittest.skipUnless(ENABLED, 'opt-in disposable root systemd host required')
 class HostNamespaceTests(unittest.TestCase):
     def test_independent_private_tmp_plans_match_real_runner_cwd(self):
-        source = str(Path(__file__).resolve().parent)
+        fixture = tempfile.TemporaryDirectory(prefix='recover-host-view-',dir='/var/lib')
+        self.addCleanup(fixture.cleanup)
+        # ProtectHome deliberately hides the GitHub checkout under /home.
+        # Copy fixture modules to a protected path, just like installation.
+        source = fixture.name
+        for module in Path(__file__).resolve().parent.glob('*.py'):
+            shutil.copyfile(module,Path(source)/module.name)
         # Only identity/policy fixtures are supplied. The real binding, inode
         # walking, protected-view validation and systemd namespaces are used.
         script = f'''import sys,os,json,pwd
@@ -76,7 +104,8 @@ print(json.dumps(result))
                           'RuntimeMaxSec=20','MemoryMax=128M','TasksMax=8'):
                 command += ['--property='+value]
             output = subprocess.run(command+[sys.executable,'-I','-B','-c',script],
-                                    capture_output=True,text=True,timeout=30,check=True)
+                                    capture_output=True,text=True,timeout=30)
+            self.assertEqual(output.returncode,0,output.stderr)
             results.append(json.loads(output.stdout))
         actual = os.stat('/tmp')
         expected = dict(device=actual.st_dev,inode=actual.st_ino)
