@@ -201,7 +201,7 @@ class Host:
         validate(operation,args)
         if operation=='shell_run':
             from shell_runtime import binding
-            return binding(args)
+            return binding(args,host_view=True)
         if operation=='shell_cancel':
             from shell_jobs import Jobs
             return Jobs(self.operator).cancel_plan(args['job_id'])

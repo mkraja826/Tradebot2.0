@@ -21,12 +21,37 @@ def configuration():
     return policy,provisioned['target']
 
 
-def binding(arguments):
+def host_root():
+    """Open systemd's fixed read-only host view, never a caller-selected root.
+
+    Each socket activation has its own PrivateTmp. Planning must stat the
+    directory the host runner will actually enter, not that private /tmp.
+    Missing/misconfigured mounts fail closed; no namespace-local fallback.
+    """
+    import stat
+    fd=open_cwd('/run/recover-admin-host-root')
+    try:
+        info=os.fstat(fd)
+        actual=os.stat('/')
+        if (info.st_uid != 0 or info.st_mode & (stat.S_IWGRP|stat.S_IWOTH) or
+                (info.st_dev,info.st_ino) != (actual.st_dev,actual.st_ino) or
+                not os.fstatvfs(fd).f_flag & os.ST_RDONLY):
+            raise PermissionError('protected read-only host root view required')
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def binding(arguments, *, host_view=False):
     import pwd
     policy,target=configuration()
     user=pwd.getpwnam(policy['user'])
     groups=os.getgrouplist(user.pw_name,user.pw_gid)
-    fd=open_cwd(arguments['cwd'])
+    root=host_root() if host_view else None
+    try:fd=open_cwd(arguments['cwd'],root_fd=root)
+    finally:
+        if root is not None:os.close(root)
     try:return prepare(arguments,policy,target,user,groups,os.fstat(fd))
     finally:os.close(fd)
 
@@ -35,7 +60,7 @@ def capabilities(operator):
     try:
         policy,target=configuration()
         # Exercise all provisioning/identity checks without preparing an effect.
-        binding(dict(script=':',cwd='/',identity='user',timeout_seconds='1',output_limit_bytes='1'))
+        binding(dict(script=':',cwd='/',identity='user',timeout_seconds='1',output_limit_bytes='1'),host_view=True)
         Jobs(operator).protected()
         from connector_authorization import load
         mode='authenticated_connector' if load(operator) is not None else 'transaction_bound_independent_passkey'
