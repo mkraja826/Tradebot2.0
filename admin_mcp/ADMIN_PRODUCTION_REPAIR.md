@@ -189,6 +189,31 @@ cross-project/other-principal audit limitations remain explicitly unresolved.
 
 ## Scoped diagnostic correction
 
+### Initial signer provisioning attempt
+
+The signed `877e46d0e93952a3024165984a8baed0f47d6e0f` candidate was staged
+under `/var/lib/recover-admin-maintenance/candidate-877e46d0e939`. Both release
+signatures and all 129 bootstrap entries verified on the VM. It was not activated.
+Initial provisioning exited 1. A subsequent authenticated read-only connector
+probe found no signer state, policy directory or public key. It found an existing
+locked non-login UID 993/GID 983 with only its dedicated group and home
+`/var/lib/recover-rollback`. The installer rejected this home because it accepted
+only `/nonexistent`; no account profile is changed to get past that check.
+
+The correction accepts exactly these two service homes while preserving UID,
+locked-password, non-login-shell, dedicated-group and no-running-process checks.
+The create-only provisioner still rejects existing or partial private state
+before account inspection. Tests cover reuse without account-mutating commands
+and rejection of other homes, interactive shells, extra groups, unlocked accounts
+and live processes. Latest-head CI and a newly signed candidate are required.
+
+Protected service PIDs were unchanged across staging. Temporary key fingerprint
+`SHA256:n2U+9YhJMxG78uotMjX47txGweS7rOFWQU9CjRzvipQ` was created
+17:54:12.943947 UTC, verified 17:54:22.013596 UTC, with expiry 18:24:12 UTC.
+Cleanup at 17:54:40.400251 UTC verified metadata/key removal, no established SSH
+and fresh authentication denial. Retain the failed maintenance report; do not
+rerun its phase or overwrite the staged candidate.
+
 The optional `diagnostic_units` policy list is separate from mutation `units`.
 Existing policy files remain valid. A unit listed for diagnostics can return
 only bounded journal counts/state; it is not authorized for start, stop or

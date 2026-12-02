@@ -87,6 +87,37 @@ class SignerInstallTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
 
+@unittest.skipUnless(sys.platform=='linux','Linux service identity validation required')
+class SignerAccountProfileTests(unittest.TestCase):
+    def check(self,*,home='/var/lib/recover-rollback',shell='/usr/sbin/nologin',
+              groups=(983,),locked='L',processes=''):
+        import install_bootstrap_rollback as installer
+        from types import SimpleNamespace
+        account=SimpleNamespace(pw_name='recover-rollback',pw_uid=993,pw_gid=983,
+                                pw_dir=home,pw_shell=shell)
+        responses=[SimpleNamespace(stdout='recover-rollback '+locked+' metadata'),
+                   SimpleNamespace(stdout=processes)]
+        with patch.object(installer.pwd,'getpwnam',return_value=account),\
+             patch.object(installer.os,'getgrouplist',return_value=list(groups)),\
+             patch.object(installer.subprocess,'run',side_effect=responses) as run:
+            result=installer.signer_account()
+            self.assertEqual(run.call_count,2)
+            self.assertTrue(all(call.args[0][0] in ('/usr/bin/passwd','/usr/bin/ps')
+                                for call in run.call_args_list))
+            return result
+
+    def test_exact_existing_state_home_and_nonexistent_home_are_reused_without_account_mutation(self):
+        for home in ('/var/lib/recover-rollback','/nonexistent'):
+            with self.subTest(home=home):self.assertEqual(self.check(home=home).pw_dir,home)
+
+    def test_other_homes_interactive_shell_extra_groups_unlocked_or_live_identity_denied(self):
+        for changes in (dict(home='/home/support'),dict(home='/var/lib/other'),
+                        dict(shell='/bin/bash'),dict(groups=(983,27)),
+                        dict(locked='P'),dict(processes='123\n')):
+            with self.subTest(changes=changes):
+                with self.assertRaises(PermissionError):self.check(**changes)
+
+
 @unittest.skipUnless(sys.platform=='linux','Linux protected bootstrap entry points required')
 class IsolatedEntrypointTests(unittest.TestCase):
     def test_actual_isolated_python_cli_imports_without_source_cwd_or_pythonpath(self):

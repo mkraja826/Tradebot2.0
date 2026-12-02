@@ -36,7 +36,12 @@ def signer_account():
                         '--home-dir','/nonexistent','--shell','/usr/sbin/nologin','recover-rollback'],
                        check=True,capture_output=True,timeout=15)
         record=pwd.getpwnam('recover-rollback')
-    if (record.pw_uid<100 or record.pw_gid<100 or record.pw_dir!='/nonexistent' or
+    # The original installer creates this locked service identity with its
+    # dedicated state directory as home. Reuse that exact profile without
+    # changing the account. provision() independently rejects any existing
+    # state and verifies its protected parent before this function is called.
+    if (record.pw_uid<100 or record.pw_gid<100 or
+            record.pw_dir not in ('/nonexistent','/var/lib/recover-rollback') or
             record.pw_shell not in ('/usr/sbin/nologin','/sbin/nologin') or
             set(os.getgrouplist(record.pw_name,record.pw_gid))!={record.pw_gid}):
         raise PermissionError('dedicated non-login signer identity required')
