@@ -1,0 +1,260 @@
+"""Root-only signed bootstrap exchange; never changes units or restarts services.
+
+Invoke only from an independently authenticated owner maintenance session.
+Release signatures authenticate code, not permission to execute this utility.
+Production paths are fixed in main; the library accepts isolated CI fixtures.
+"""
+import ctypes
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tarfile
+import time
+
+from approval_activation_guard import activation_lock, sync_directory
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+DOMAIN = b'recover-admin-bootstrap-v1\0'
+ROLLBACK_DOMAIN = b'recover-admin-bootstrap-rollback-v1\0'
+PREFIX = 'recover-release-admin/'
+MAX_BYTES = 32 * 1024 * 1024
+
+
+def canonical(value):
+    return json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+
+
+def sha(data):return hashlib.sha256(data).hexdigest()
+
+
+def regular(path, limit=MAX_BYTES):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    with os.fdopen(fd,'rb') as stream:
+        info=os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode & 0o022 or
+                info.st_nlink!=1 or info.st_size>limit):
+            raise PermissionError('protected bounded regular input required')
+        if any(name.startswith('system.posix_acl_') for name in os.listxattr(stream.fileno())):
+            raise PermissionError('extended ACL requires separate review')
+        data=stream.read(limit+1)
+        if len(data)>limit:raise ValueError('oversized input')
+        return data
+
+
+def protected_tree(path):
+    """Refuse symlinks, writable ancestors, ACLs and unexpected submounts."""
+    for entry in (*reversed(path.parents),path):
+        info=entry.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or info.st_mode & 0o022:
+            raise PermissionError('protected root directory required')
+        if any(name.startswith('system.posix_acl_') for name in os.listxattr(entry,follow_symlinks=False)):
+            raise PermissionError('extended ACL requires separate review')
+
+
+def name(value):
+    if (not isinstance(value,str) or not re.fullmatch(
+            r'(?:systemd/[A-Za-z0-9_.@-]+\.(?:service|socket)|[A-Za-z0-9_.-]+)',value)
+            or value in ('.','..')):
+        raise ValueError('invalid bootstrap member')
+    return value
+
+
+def inventory(path, expected=None):
+    protected_tree(path)
+    raw=regular(path/'PACKAGE-SHA256.json',1024*1024)
+    if expected is not None and sha(raw)!=expected:raise PermissionError('bootstrap manifest mismatch')
+    manifest=json.loads(raw)
+    if type(manifest) is not dict or not manifest:raise ValueError('bootstrap inventory required')
+    files=set()
+    device=path.stat().st_dev
+    for item in path.rglob('*'):
+        info=item.lstat()
+        if info.st_dev!=device:raise PermissionError('unexpected bootstrap mount')
+        if stat.S_ISDIR(info.st_mode):
+            protected_tree(item)
+            if item.relative_to(path).as_posix()!='systemd':raise ValueError('unexpected bootstrap directory')
+        else:
+            relative=item.relative_to(path).as_posix();name(relative)
+            data=regular(item)
+            files.add(relative)
+            if relative!='PACKAGE-SHA256.json' and (relative not in manifest or sha(data)!=manifest[relative]):
+                raise PermissionError('bootstrap file mismatch')
+    if files!=set(manifest)|{'PACKAGE-SHA256.json'}:raise ValueError('bootstrap inventory mismatch')
+    revision=json.loads(regular(path/'BUILD-REVISION.json',1024))
+    if (set(revision)!={'commit','source'} or revision['source']!='committed_git_objects' or
+            not re.fullmatch('[0-9a-f]{40}',revision['commit'])):
+        raise ValueError('committed bootstrap required')
+    return revision['commit'],sha(raw)
+
+
+def unpack(raw, manifest, signature, key):
+    if len(raw)>MAX_BYTES or len(manifest)>16384:raise ValueError('oversized package')
+    Ed25519PublicKey.from_public_bytes(key).verify(signature,DOMAIN+manifest)
+    spec=json.loads(manifest)
+    if (canonical(spec)!=manifest or set(spec)!=
+            {'version','commit','sequence','archive_sha256','package_sha256','target'} or
+            spec['version']!=1 or type(spec['sequence']) is not int or spec['sequence']<1 or
+            not re.fullmatch('[0-9a-f]{40}',spec['commit']) or
+            any(not re.fullmatch('[0-9a-f]{64}',spec[k]) for k in ('archive_sha256','package_sha256')) or
+            spec['archive_sha256']!=sha(raw)):
+        raise ValueError('invalid signed bootstrap release')
+    files={};size=0
+    with tarfile.open(fileobj=io.BytesIO(raw),mode='r:gz') as archive:
+        for member in archive:
+            if not member.isfile() or not member.name.startswith(PREFIX):raise ValueError('regular package members required')
+            relative=name(member.name[len(PREFIX):])
+            size+=member.size
+            if relative in files or len(files)>=512 or member.size<0 or size>MAX_BYTES:
+                raise ValueError('bounded unique package required')
+            files[relative]=archive.extractfile(member).read()
+    package=files.get('PACKAGE-SHA256.json',b'')
+    if sha(package)!=spec['package_sha256']:raise PermissionError('signed inventory mismatch')
+    hashes=json.loads(package)
+    if type(hashes) is not dict or set(files)!=set(hashes)|{'PACKAGE-SHA256.json'}:
+        raise ValueError('package inventory mismatch')
+    if any(sha(files[n])!=value for n,value in hashes.items()):raise PermissionError('package content mismatch')
+    if json.loads(files['BUILD-REVISION.json'])!={'commit':spec['commit'],'source':'committed_git_objects'}:
+        raise PermissionError('package revision mismatch')
+    return spec,files
+
+
+def publish(path, data):
+    temporary=path.with_name(path.name+'.new')
+    fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,'wb') as stream:stream.write(data);stream.flush();os.fsync(stream.fileno())
+    os.replace(temporary,path);sync_directory(path.parent)
+
+
+def exchange(left,right):
+    libc=ctypes.CDLL(None,use_errno=True)
+    call=libc.renameat2
+    call.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint]
+    call.restype=ctypes.c_int
+    if call(-100,os.fsencode(left),-100,os.fsencode(right),2)!=0:
+        error=ctypes.get_errno();raise OSError(error,os.strerror(error))
+
+
+def reconcile(base):
+    """Read only: report observed content after an interrupted exchange/fsync.
+
+    Never retry or infer a successful durable commit from a process crash.
+    """
+    protected_tree(base)
+    current=inventory(base/'bootstrap')
+    journal=base/'.bootstrap-upgrade.json'
+    state=json.loads(regular(journal,65536)) if journal.exists() else None
+    return dict(current_commit=current[0],current_manifest_sha256=current[1],journal=state,
+                reconciliation_required=bool(state and state['status'] not in ('completed','rolled_back')))
+
+
+def activate(base, raw, manifest, signature, key, target, source, source_manifest):
+    if os.geteuid()!=0:raise PermissionError('authenticated root maintenance required')
+    protected_tree(base)
+    spec,files=unpack(raw,manifest,signature,key)
+    if spec['target']!=target:raise PermissionError('wrong independently verified VM')
+    with activation_lock(base):
+        state=reconcile(base)
+        if state['reconciliation_required']:raise PermissionError('prior upgrade requires reconciliation')
+        if (state['current_commit'],state['current_manifest_sha256'])!=(source,source_manifest):
+            raise PermissionError('source changed; new owner authorization required')
+        previous=state['journal']
+        if previous and spec['sequence']<=previous['sequence']:raise PermissionError('bootstrap sequence replay')
+        stage=base/('.bootstrap-'+str(spec['sequence']))
+        stage.mkdir(mode=0o700)
+        for relative,data in files.items():
+            path=stage/relative
+            path.parent.mkdir(mode=0o755,exist_ok=True)
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o644)
+            with os.fdopen(fd,'wb') as stream:stream.write(data);stream.flush();os.fsync(stream.fileno())
+        if (stage/'systemd').exists():sync_directory(stage/'systemd')
+        sync_directory(stage);sync_directory(base)
+        inventory(stage,spec['package_sha256'])
+        record=dict(status='prepared',sequence=spec['sequence'],source=source,source_manifest=source_manifest,
+                    target=spec['commit'],target_manifest=spec['package_sha256'],backup=stage.name,
+                    signed_manifest_sha256=sha(manifest),target_identity=target)
+        # Persist the exact signed evidence and ambiguous state before exchange.
+        evidence=base/('.bootstrap-evidence-'+str(spec['sequence']))
+        evidence.mkdir(mode=0o700)
+        publish(evidence/'manifest.json',manifest);publish(evidence/'manifest.sig',signature)
+        publish(base/'.bootstrap-upgrade.json',canonical(record))
+        exchange(base/'bootstrap',stage)
+        sync_directory(base)
+        inventory(base/'bootstrap',spec['package_sha256']);inventory(stage,source_manifest)
+        record['status']='completed'
+        publish(base/'.bootstrap-upgrade.json',canonical(record))
+        return record
+
+
+def rollback(base, authorization, signature, rollback_key, release_key, now=None):
+    if os.geteuid()!=0:raise PermissionError('authenticated root maintenance required')
+    protected_tree(base)
+    if rollback_key==release_key:raise PermissionError('independent rollback key required')
+    Ed25519PublicKey.from_public_bytes(rollback_key).verify(signature,ROLLBACK_DOMAIN+authorization)
+    auth=json.loads(authorization);now=int(time.time()) if now is None else now
+    if (canonical(auth)!=authorization or set(auth)!={'root','from','to','nonce','created','expires'} or
+            auth['root']!=str(base) or not re.fullmatch('[0-9a-f]{64}',auth['nonce']) or
+            type(auth['created']) is not int or type(auth['expires']) is not int or
+            not auth['created']<=now<auth['expires']<=auth['created']+300):
+        raise PermissionError('invalid rollback scope or lifetime')
+    with activation_lock(base):
+        state=reconcile(base);record=state['journal']
+        if state['reconciliation_required'] or not record or record['status']!='completed':
+            raise PermissionError('unreconciled upgrade')
+        if (auth['from'],auth['to'])!=(record['target'],record['source']):raise PermissionError('wrong rollback revisions')
+        inventory(base/'bootstrap',record['target_manifest'])
+        if record['backup']!='.bootstrap-'+str(record['sequence']):raise ValueError('invalid backup location')
+        backup=base/record['backup'];inventory(backup,record['source_manifest'])
+        nonce=base/('.bootstrap-used-'+auth['nonce'])
+        fd=os.open(nonce,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+        sync_directory(base)
+        record['status']='rollback_prepared';publish(base/'.bootstrap-upgrade.json',canonical(record))
+        exchange(base/'bootstrap',backup);sync_directory(base)
+        inventory(base/'bootstrap',record['source_manifest'])
+        record['status']='rolled_back';publish(base/'.bootstrap-upgrade.json',canonical(record))
+        return record
+
+
+def main():
+    import argparse
+    from install_shell_operations import metadata_target
+    from vm_release import trusted
+    parser=argparse.ArgumentParser(description=__doc__)
+    sub=parser.add_subparsers(dest='command',required=True)
+    upgrade=sub.add_parser('activate')
+    for field in ('archive','manifest','signature'):
+        upgrade.add_argument('--'+field,type=Path,required=True)
+    for field in ('approved-revision','source-revision','source-manifest-sha256','release-key-sha256'):
+        upgrade.add_argument('--'+field,required=True)
+    sub.add_parser('inspect')
+    undo=sub.add_parser('rollback')
+    undo.add_argument('--authorization',type=Path,required=True)
+    undo.add_argument('--signature',type=Path,required=True)
+    args=parser.parse_args()
+    if os.geteuid()!=0:raise PermissionError('authenticated root maintenance required')
+    base=Path('/opt/recover-admin-v2')
+    if args.command=='inspect':result=reconcile(base)
+    else:
+        key=regular(trusted(Path('/etc/recover-admin-v2/release.pub')),32)
+        if args.command=='activate':
+            if sha(key)!=args.release_key_sha256:raise PermissionError('release key pin mismatch')
+            raw=regular(trusted(args.archive))
+            manifest=regular(trusted(args.manifest),16384)
+            signature=regular(trusted(args.signature),64)
+            spec,_=unpack(raw,manifest,signature,key)
+            if spec['commit']!=args.approved_revision:raise PermissionError('unapproved target revision')
+            result=activate(base,raw,manifest,signature,key,metadata_target(),
+                            args.source_revision,args.source_manifest_sha256)
+        else:
+            rollback_key=regular(trusted(Path('/etc/recover-admin-v2/rollback.pub')),32)
+            result=rollback(base,regular(trusted(args.authorization),16384),
+                            regular(trusted(args.signature),64),rollback_key,key)
+    print(json.dumps(result,sort_keys=True))
+
+
+if __name__=='__main__':main()

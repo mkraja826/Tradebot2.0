@@ -1,0 +1,111 @@
+# Admin production repair evidence and deployment gates
+
+## Established cause (2 December 2026 UTC)
+
+The consumed requests listed in the goal used `/tmp`. Root IPC creates a new
+`recover-admin-host@` connection with `PrivateTmp=yes`. `shell_runtime.binding`
+previously pinned the IPC process's `/tmp` inode, rather than the host runner's
+directory. A read-only production probe requested two plans per identity:
+normal and root `/tmp` digests changed; normal `/` digests matched. No job or
+approval was executed by that probe. The deployed source checksum matched the
+active `51e9894dca9282e8ba81e1cfe1bbaa6e2948fd9b` release.
+
+`Host.execute` compares the newly computed plan before authorization/claim
+storage and raises `PermissionError('host resources changed; new approval
+required')` on mismatch. This explains the absence of root claims and shell
+jobs. This exception path is established from verified source and observed
+plan mismatch; a historical traceback for the two old requests is unavailable.
+Their existing unknown receipts must not be rewritten or replayed.
+
+The correction keeps PrivateTmp, capability bounds, identity checks, one-use
+authorization and runner inode revalidation. Systemd supplies a fixed read-only
+host-root bind for planning. No caller chooses this root. Missing, writable,
+wrong-root or symlink views fail closed. The actual production sandbox probe
+confirmed host `/tmp` device 34/inode 1, a different private `/tmp` inode, and a
+read-only view without additional capabilities. Direct `/proc/1/root` access
+inside the existing sandbox was denied; the implementation does not depend on it.
+
+## Evidence and preservation
+
+Cloud Shell retains `admin_namespace_plan_probe_v1-report.json` and
+`admin_readonly_host_view_v1-report.json` under the existing private commissioning
+directory. Latest probe key fingerprint:
+`SHA256:S1TLJ4dVAGWSrONWuPhCgLNMowbIxslzK1m0qFufqj0`.
+Created 13:31:50.180019, verified 13:32:00.692697, expiry 14:01:50,
+cleanup 13:32:16.147717 UTC. Metadata absent, private key removed, no established
+SSH and fresh authentication denied were all verified. This is not proof of
+access to other principals' inaccessible OS Login profiles or projects.
+
+At that probe, unchanged active PIDs were BTC 2388132, Gold demo 1518634,
+Gold hybrid 1340983 and Gold shadow 1205199. No trading changes were made.
+Dashboard/Admin were not restarted by the probe. Later health must be checked
+again for final commissioning; these timestamps are not a continuing guarantee.
+
+## Bootstrap deployment candidate
+
+The connector archive omits root bootstrap modules. `install_shell_operations`
+verifies already installed files; it is not an upgrade tool. The new
+`bootstrap_upgrade.py` is a separate root maintenance candidate. It verifies a
+domain-separated Ed25519 signed archive manifest against the existing release
+key, exact commit, complete file inventory, independently observed target VM,
+source manifest and increasing sequence. It rejects writable ancestors, ACLs,
+hardlinks, symlinks, unlisted code and unexpected mount devices. It fsyncs staged
+files/directories and a prepared journal before atomic Linux directory exchange.
+The old tree is retained. An interrupted exchange or fsync failure stays
+unreconciled and cannot silently be retried. `inspect` reports observed content
+and journal separately; it does not declare interrupted work successful.
+
+Signed bootstrap manifest, canonical UTF-8 JSON with sorted keys and compact
+separators:
+
+```
+version: 1
+commit: exact reviewed Git SHA
+sequence: increasing positive integer
+archive_sha256: exact committed bootstrap archive digest
+package_sha256: digest of its PACKAGE-SHA256.json bytes
+target: independently verified project/zone/instance/instance_id
+```
+
+Signing domain: `recover-admin-bootstrap-v1` followed by NUL. Signing private
+keys remain outside the VM. Root CLI accepts protected inputs only and requires
+an independently supplied release public-key fingerprint. It does not grant
+authorization, install units, update browser files outside bootstrap, restart
+services, change cloud IAM, or activate the separately signed MCP connector.
+Only an already authenticated owner maintenance session may invoke it.
+
+Rollback additionally requires a distinct existing rollback key and a signed
+five-minute, one-use authorization bound to root, source, target and nonce.
+Domain: `recover-admin-bootstrap-rollback-v1` followed by NUL. The existing
+protected signer has not yet been commissioned for this new domain; isolated
+fixture signatures are not production authorization. No trusted key is replaced
+and no action is added to the owner grant by this candidate.
+
+The candidate fails closed on unlisted bytecode caches. Inventory the installed
+tree before deployment; do not delete caches or other files merely to pass this
+gate. Root host and shell runner invocations now use `-B` to avoid generating new
+bytecode in signed source trees. Existing derived artifacts need separately
+verified safe cleanup while Admin is quiescent. Retain all production journals,
+credentials, backups and rollback artifacts.
+
+## Review gates still open
+
+`INSTALLATION_SECURITY_REVIEW.md` remains HOLD. Owner deployment authorization
+does not establish independent review or effective repository rules. GitHub
+reported the current release branch unprotected, effective rules `[]`, and PR
+123 reviews `[]` during this review. No repository/IAM settings were changed.
+Require reviewed workflow/root-controller changes, effective protected-branch
+rules and independent latest-head approval before production deployment.
+
+The fixed host view is broader filesystem visibility inside root IPC for
+directory metadata planning; it remains read-only and is used only by the
+internal binding code. Review this boundary explicitly, including ProtectHome
+interaction, mount topology and pinned descriptors. An attacker already able to
+mutate root code/mounts remains outside the demonstrated guarantee.
+
+Still required: production signer integration for bootstrap rollback, reviewed
+Admin unit installation/reload and rollback choreography, release signing,
+installed file/ACL/identity checks, health/rollback drill, actual ChatGPT shell
+execution and durable receipts, every-tool acceptance matrix, diagnostics and
+monitoring resource repair, disk review and final trading PID comparison.
+Neither CI nor this document establishes production readiness.

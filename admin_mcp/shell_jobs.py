@@ -37,8 +37,8 @@ def dispatch_argv(job_id, timeout_seconds):
             '--property=KillMode=control-group','--property=TimeoutStopSec=5',
             '--property=RuntimeMaxSec='+str(timeout_seconds),
             '--property=StandardOutput=null','--property=StandardError=null',
-            '--property=ExecStopPost='+PYTHON+' -I '+RUNNER+' finalize '+job_id,
-            '--',PYTHON,'-I',RUNNER,'run',job_id]
+            '--property=ExecStopPost='+PYTHON+' -I -B '+RUNNER+' finalize '+job_id,
+            '--',PYTHON,'-I','-B',RUNNER,'run',job_id]
 
 
 def command(argv):
