@@ -100,6 +100,30 @@ class RecoveryJournal(OrderJournal):
             self.db.execute("INSERT OR IGNORE INTO operation_receipts VALUES (?,?,?,?)",
                             (intent, target, action, "{}"))
 
+    def record_pre_send_abort(self, intent, reason):
+        """Retire only the current caller's positively unsent reservation.
+
+        Caller must be before claim(), not a historical recovery scan.
+        The conditional update prevents retiring a concurrently claimed intent.
+        """
+        if reason not in ("authorization_withdrawn", "preparation_failed"):
+            raise ValueError("invalid_pre_send_abort_reason")
+        with self.db:
+            changed=self.db.execute(
+                "UPDATE intents SET state='rejected' WHERE id=? AND state='reserved'",
+                (intent,)).rowcount
+            if changed!=1:
+                return False
+            receipt=self.db.execute(
+                "SELECT payload FROM operation_receipts WHERE intent=?", (intent,)).fetchone()
+            if (receipt is not None and json.loads(receipt[0])!={}
+                    or self.db.execute("SELECT 1 FROM venue_orders WHERE client_id=?",(intent,)).fetchone()):
+                raise ValueError("conflicting_pre_send_evidence")
+            self.db.execute("INSERT INTO recovery_state VALUES (?,?)",
+                            ("pre_send_abort:"+intent,encoded(dict(reason=reason,
+                                execution_effect="none",prior_state="reserved"))))
+        return True
+
     def acknowledged_entry(self, intent):
         """Read a positively acknowledged entry ID, never infer it from a position."""
         row=self.db.execute('SELECT r.payload FROM operation_receipts r JOIN intents i ON i.id=r.intent '
