@@ -42,6 +42,30 @@ def fixture(partial=False,reduced=False,closed=False):
 def run(args,complete=True):return reconcile(*args,now=NOW,complete=complete)
 
 class EpisodeTests(unittest.TestCase):
+    def test_position_row_created_after_fill_before_observation(self):
+        a=fixture();a[4]['positions'][0]['created_at']=ts(B+3.095)
+        self.assertEqual(run(a)['status'],'owned_open')
+
+    def test_position_creation_uses_integer_observation_precision(self):
+        a=fixture();a[4]['positions'][0]['created_at']=ts(B+3.095);a[4]['observed']=B+3
+        self.assertEqual(reconcile(*a,now=B+3,complete=True)['status'],'owned_open')
+
+    def test_preexisting_or_future_position_row_still_rejected(self):
+        for created in (B,NOW+1,NOW+60):
+            a=fixture();a[4]['positions'][0]['created_at']=ts(created)
+            with self.subTest(created=created):
+                self.assertEqual(run(a)['status'],'position_lineage_unverified')
+
+    def test_later_row_does_not_bypass_fill_price_size_or_bracket_proof(self):
+        a=fixture();a[4]['positions'][0]['created_at']=ts(B+3.095)
+        self.assertEqual(run(a,False)['status'],'fill_window_incomplete')
+        a[4]['positions'][0]['entry_price']=101
+        self.assertEqual(run(a)['status'],'entry_price_unverified')
+        a[4]['positions'][0]['entry_price']=100;a[4]['positions'][0]['size']=3
+        self.assertEqual(run(a)['status'],'position_mismatch')
+        a[4]['positions'][0]['size']=4;a[4]['active_orders'].pop()
+        self.assertEqual(run(a)['status'],'bracket_coverage_unverified')
+
     def test_split_entry(self):
         x=run(fixture())
         self.assertEqual((x["status"],x["size"],x["first_full_bar_close"]),("owned_open",4,B+600))
