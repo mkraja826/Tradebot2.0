@@ -496,24 +496,33 @@ class Engine:
         intent,state=self.journal.reserve(event,payload)
         if state!="reserved":
             return self.qa("execution",status=state,action=action,duplicate=True)
-        self.journal.record_operation(intent,action,target)
-        if target:
-            outgoing=dict(id=target,product_id=84,stop_price=str(fields["trigger"]),size=fields["size"])
-            request=self._signed("PUT",outgoing)
-        else:
-            outgoing=dict(product_id=84,side=fields["side"],size=fields["size"],order_type="market_order",
-                          client_order_id=intent,reduce_only=action!="entry")
-            if action=="entry":
-                outgoing.update(bracket_stop_loss_price=str(fields["stop"]),bracket_take_profit_price=str(fields["target"]),
-                                bracket_stop_trigger_method="mark_price")
-            if action=="protect":
-                outgoing.update(stop_order_type=fields["kind"],stop_price=str(fields["trigger"]),stop_trigger_method="mark_price")
-            request=self._signed("POST",outgoing)
-        # Recheck authorization immediately before claiming the durable intent.
-        self._fresh(snapshot)
-        if not 0<=self.clock()-snapshot["quote_at"]<=10:
-            raise ValueError("stale_execution_quote")
-        if self.authorize(action,snapshot,transaction) is not True or not self.journal.claim(intent):
+        try:
+            self.journal.record_operation(intent,action,target)
+            if target:
+                outgoing=dict(id=target,product_id=84,stop_price=str(fields["trigger"]),size=fields["size"])
+                request=self._signed("PUT",outgoing)
+            else:
+                outgoing=dict(product_id=84,side=fields["side"],size=fields["size"],order_type="market_order",
+                              client_order_id=intent,reduce_only=action!="entry")
+                if action=="entry":
+                    outgoing.update(bracket_stop_loss_price=str(fields["stop"]),bracket_take_profit_price=str(fields["target"]),
+                                    bracket_stop_trigger_method="mark_price")
+                if action=="protect":
+                    outgoing.update(stop_order_type=fields["kind"],stop_price=str(fields["trigger"]),stop_trigger_method="mark_price")
+                request=self._signed("POST",outgoing)
+            # Recheck authorization immediately before claiming the durable intent.
+            self._fresh(snapshot)
+            if not 0<=self.clock()-snapshot["quote_at"]<=10:
+                raise ValueError("stale_execution_quote")
+            authorized=self.authorize(action,snapshot,transaction) is True
+        except Exception:
+            self.journal.record_pre_send_abort(intent,"preparation_failed")
+            raise
+        if not authorized:
+            self.journal.record_pre_send_abort(intent,"authorization_withdrawn")
+            return self.qa("execution",status="blocked_before_send",action=action)
+        # A failed or ambiguous claim must never be interpreted as an unsent abort.
+        if not self.journal.claim(intent):
             return self.qa("execution",status="blocked_before_send",action=action)
         try:
             reply=self.sender.send(request)
