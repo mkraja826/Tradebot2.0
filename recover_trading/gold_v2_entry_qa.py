@@ -22,6 +22,13 @@ def explain(primary, report):
              "data_quality": report["data_quality"], "setups": {},
              "engine_candidates": [(c["family"], c["direction"]) for c in report["candidates"]],
              "matches_engine": None}
+    audit["data_blockers"] = [dict(frame_seconds=int(frame), **detail)
+        for frame, detail in report["data_quality"].items()
+        if detail["status"] not in ("observed", "historical_volatility_corroborated")]
+    audit["input_windows"] = {str(frame): dict(bars=len(bars),
+        last_closed_at=bars[-1].ts if bars else None,
+        age_seconds=report["as_of"]-bars[-1].ts if bars else None)
+        for frame, bars in primary.items()}
     if report["status"] != "observed":
         return audit
     bars = primary[300]
@@ -108,6 +115,9 @@ def summary(path, since):
     from collections import Counter
     totals = Counter()
     failures = Counter()
+    data_failures = Counter()
+    outcomes = Counter()
+    errors = Counter()
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         rows = db.execute("""SELECT detail FROM scans JOIN
             (SELECT boundary, max(started) AS started FROM scans WHERE boundary >= ?
@@ -116,8 +126,14 @@ def summary(path, since):
             event = json.loads(detail)
             totals["entry_boundaries_recorded"] += 1
             scan = event["scan"]
+            outcomes[(event.get("controller") or {}).get("status") or "no_controller_result"] += 1
+            for key, value in event.get("errors", {}).items():
+                errors[f"{key}:{value}"] += 1
             if scan is None or scan["data_status"] != "observed":
                 totals["rules_not_evaluated"] += 1
+                for frame, detail in (scan or {}).get("data_quality", {}).items():
+                    if detail["status"] not in ("observed", "historical_volatility_corroborated"):
+                        data_failures[f"{frame}s:{detail['status']}"] += 1
                 continue
             totals["candidate" if scan["engine_candidates"] else "no_candidate"] += 1
             totals["qa_disagreements"] += int(not scan["matches_engine"])
@@ -126,7 +142,10 @@ def summary(path, since):
                     for name, condition in conditions.items():
                         if condition["passed"] is False:
                             failures[f"{direction} {family} {name}"] += 1
-    return {"totals": dict(totals), "failed_condition_counts": dict(failures.most_common())}
+    return {"totals": dict(totals), "failed_condition_counts": dict(failures.most_common()),
+            "data_failure_counts": dict(data_failures.most_common()),
+            "latest_attempt_outcomes": dict(outcomes), "error_counts": dict(errors),
+            "counting": "latest attempt per five-minute boundary; condition failures overlap"}
 
 
 if __name__ == "__main__":
