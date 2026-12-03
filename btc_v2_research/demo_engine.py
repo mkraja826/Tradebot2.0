@@ -679,7 +679,9 @@ class Engine:
         pacing=observe(self.journal,now=self.clock(),asof=asof,decision=decision,evidence=weighted,
             qualified=all(v is True for v in conditions.values()),flat=recovery["status"]=="flat")
         conditions.update(confirmation=pacing["confirmation"],cooldown=pacing["cooldown"])
+        from btc_v2_research.entry_diagnostics import explain
         report=self.qa("entry_conditions",conditions=conditions,
+            entry_diagnostics=explain(conditions,decision,sizing,pacing),
             failed_conditions=[k for k,v in conditions.items() if v is not True],
             strategy=decision.get("strategy"),regime=market["context"].get("regime"),
             feature_details=weighted["feature_details"],decision=decision["reason"],
