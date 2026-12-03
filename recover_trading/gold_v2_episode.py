@@ -110,7 +110,13 @@ def reconcile(seed,receipt,fills,reductions,snapshot,*,now,complete):
             return out("bracket_trigger_unverified")
         pos=snapshot["positions"][0];ident=identity(snapshot)
         if ident is None or str(pos.get("product_id"))!=str(pid):return out("position_identity_unverified")
-        if timestamp(pos["created_at"])<anchor or timestamp(pos["created_at"])>last_entry:
+        # The exchange may create its position row after recording the fill.
+        # Lineage is established above by the verified flat seed, exact entry
+        # receipt, complete linked fills, net size and weighted entry price.
+        # Bound row creation by the authenticated observation, not fill time.
+        # observed is integer seconds, representing [observed, observed+1).
+        created=timestamp(pos["created_at"])
+        if not anchor<=created<v["observed"]+1:
             return out("position_lineage_unverified")
         initial_sl=d(seed["stop_loss"]);initial_tp=d(seed["take_profit"])
         if min(initial_sl,initial_tp)<=0 or d(receipt["bracket_stop_loss_price"])!=initial_sl or d(receipt["bracket_take_profit_price"])!=initial_tp:
