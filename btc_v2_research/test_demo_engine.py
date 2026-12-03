@@ -246,6 +246,81 @@ class EngineTests(unittest.TestCase):
         self.assertIsNotNone(self.journal.owned_order(200))
         self.assertIsNotNone(self.journal.owned_order(201))
 
+    def atomic_children(self, *, created_at=None):
+        size=self.venue.positions[0]['size']
+        stop=protective(200,trigger='59000',size=size)
+        target=protective(201,kind='take_profit_order',trigger='62000',size=size)
+        for row in (stop,target):
+            row['side']='sell'
+            if created_at is not None:row['created_at']=created_at
+        self.venue.orders.update({200:stop,201:target})
+
+    def test_closed_parent_numeric_id_and_iso_children_survive_restart_without_resending(self):
+        self.entry();self.atomic_children(created_at=datetime.fromtimestamp(NOW,timezone.utc).isoformat())
+        self.journal.close();self.journal=RecoveryJournal(self.directory.name,'11');self.engine.journal=self.journal
+        original=self.venue.get
+        def read(path,*args,**kwargs):
+            if '/client_order_id/' in path:raise AssertionError('closed parent must use acknowledged numeric ID')
+            return original(path,*args,**kwargs)
+        before=len(self.venue.calls)
+        with patch.object(self.venue,'get',side_effect=read):
+            self.assertEqual(self.engine.reconcile(self.snapshot())['status'],'protected')
+        self.assertEqual(len(self.venue.calls),before)
+        for oid in (200,201):self.assertIsNotNone(self.journal.owned_order(oid))
+        self.assertTrue(self.journal.state('position')['position_seen'])
+
+    def test_iso_child_timestamps_are_accepted_in_the_original_entry_window(self):
+        self.entry();self.atomic_children(created_at=datetime.fromtimestamp(NOW+.25,timezone.utc).isoformat())
+        self.assertEqual(self.engine.reconcile(self.snapshot())['status'],'protected')
+
+    def test_invalid_naive_old_or_future_child_timestamps_remain_unowned(self):
+        self.entry();self.atomic_children()
+        for value in ('not-a-timestamp',datetime.fromtimestamp(NOW,timezone.utc).replace(tzinfo=None).isoformat(),
+                      datetime.fromtimestamp(NOW-2,timezone.utc).isoformat(),
+                      datetime.fromtimestamp(NOW+2,timezone.utc).isoformat()):
+            with self.subTest(timestamp=value):
+                self.venue.orders[200]['created_at']=value
+                self.assertEqual(self.engine.reconcile(self.snapshot())['reason'],'unowned_orders')
+                self.assertIsNone(self.journal.owned_order(200));self.assertIsNone(self.journal.owned_order(201))
+
+    def test_missing_acknowledged_parent_never_claims_matching_children(self):
+        self.entry();self.atomic_children()
+        with self.journal.db:self.journal.db.execute("UPDATE operation_receipts SET payload='{}'")
+        self.assertEqual(self.engine.reconcile(self.snapshot())['reason'],'unowned_orders')
+        self.assertIsNone(self.journal.owned_order(200));self.assertIsNone(self.journal.owned_order(201))
+
+    def test_numeric_parent_response_identity_mismatch_never_claims_children(self):
+        self.entry();self.atomic_children()
+        parent=next(o for o in self.venue.orders.values() if o.get('client_order_id'))
+        parent['client_order_id']='another-entry'
+        self.assertEqual(self.engine.reconcile(self.snapshot())['reason'],'unowned_orders')
+        self.assertIsNone(self.journal.owned_order(200));self.assertIsNone(self.journal.owned_order(201))
+
+    def test_numeric_parent_wrong_account_or_order_id_never_claims_children(self):
+        self.entry();self.atomic_children()
+        original=self.venue.get
+        for changes in (dict(user_id='22'),dict(id=999)):
+            def read(path,*args,**kwargs):
+                value=original(path,*args,**kwargs)
+                return dict(value,**changes) if path.startswith('/v2/orders/') else value
+            with self.subTest(changes=changes),patch.object(self.venue,'get',side_effect=read):
+                self.assertEqual(self.engine.reconcile(self.snapshot())['reason'],'unowned_orders')
+                self.assertIsNone(self.journal.owned_order(200));self.assertIsNone(self.journal.owned_order(201))
+
+    def test_parent_read_failure_is_redacted_and_does_not_retry_or_write(self):
+        self.entry();self.atomic_children();original=self.venue.get;reads=[];before=len(self.venue.calls)
+        def read(path,*args,**kwargs):
+            if path.startswith('/v2/orders/'):
+                reads.append(path);raise ConnectionError('private upstream token must not appear')
+            return original(path,*args,**kwargs)
+        with patch.object(self.venue,'get',side_effect=read):
+            self.assertEqual(self.engine.reconcile(self.snapshot())['reason'],'unowned_orders')
+        self.assertEqual(len(reads),1);self.assertEqual(len(self.venue.calls),before)
+        report=next(r for r in self.journal.qa_recent() if r['event']=='bracket_reconciliation')
+        self.assertEqual(report['stage'],'authenticated_parent_read')
+        self.assertEqual(report['error_type'],'ConnectionError')
+        self.assertNotIn('private upstream',json.dumps(report))
+
     def test_restart_retains_original_entry_time_for_bracket_ownership(self):
         self.venue.mode="timeout_after";self.entry();self.venue.mode=None;self.now+=60
         size=self.venue.positions[0]["size"]

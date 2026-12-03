@@ -89,6 +89,18 @@ class RecoveryJournal(OrderJournal):
             self.db.execute("INSERT OR IGNORE INTO operation_receipts VALUES (?,?,?,?)",
                             (intent, target, action, "{}"))
 
+    def acknowledged_entry(self, intent):
+        """Read a positively acknowledged entry ID, never infer it from a position."""
+        row=self.db.execute('SELECT r.payload FROM operation_receipts r JOIN intents i ON i.id=r.intent '
+                            "WHERE r.intent=? AND r.action='entry' AND i.state='confirmed'",(intent,)).fetchone()
+        if row is None:return None
+        value=json.loads(row[0])
+        if (type(value) is not dict or type(value.get('id')) is not int or value['id']<=0
+                or value.get('product_id')!=84 or value.get('product_symbol','BTCUSD')!='BTCUSD'
+                or value.get('client_order_id')!=intent):
+            return None
+        return value
+
     def acknowledge(self, intent, row, position_state=None):
         with self.db:
             self.db.execute("UPDATE operation_receipts SET payload=? WHERE intent=?", (encoded(row), intent))

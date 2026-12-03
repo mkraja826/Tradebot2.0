@@ -17,7 +17,8 @@ from btc_v2_research.demo_capital import capital, ALLOCATION_TIERS
 from btc_v2_research.demo_schema import number
 from btc_v2_research.demo_gateway import DemoGateway
 from btc_v2_research.demo_http_executor import DemoHTTPExecutor
-from btc_v2_research.demo_takeover import inspect_protection
+from btc_v2_research.demo_takeover import inspect_bracket_protection
+from btc_v2_research.demo_broker_journal import stamp
 from btc_v2_research.demo_protection import plan as adaptive_plan
 from btc_v2_research.adaptive_signals import shadow_decision
 from btc_v2_research.adaptive_timing import observe, record_attempt
@@ -203,22 +204,7 @@ class Engine:
                 size=row["unfilled_size"], reduce_only=row["reduce_only"], side=row["side"],
                 kind={"stop_loss_order":"stop","take_profit_order":"take_profit"}.get(row["stop_order_type"],"unknown"),
                 trigger_method=row["stop_trigger_method"], trigger=row["stop_price"]))
-        # Existing takeover helper accepts a single stop. TP presence is checked
-        # separately and may not hide an additional non-protective order.
-        stops=[o for o in orders if o["kind"]=="stop"]
-        result=inspect_protection(positions=snapshot["positions"],orders=stops,mark=snapshot["mark"])
-        if not snapshot["positions"]:
-            return inspect_protection(positions=[],orders=orders,mark=snapshot["mark"])
-        p=snapshot["positions"][0]
-        if len(orders)>2 or any(o["kind"] not in ("stop","take_profit") or
-            o["reduce_only"] is not True or o["size"]!=abs(p["size"]) or
-            o["side"]!=("sell" if p["size"]>0 else "buy") for o in orders):
-            return dict(takeover_candidate=False,reason="ambiguous_protection")
-        for o in orders:
-            if o["kind"]=="take_profit" and (o["trigger_method"]!="mark_price" or
-                    number(o["trigger"])<=0 or (number(o["trigger"])-number(snapshot["mark"]))*p["size"]<=0):
-                return dict(takeover_candidate=False,reason="invalid_target")
-        return result
+        return inspect_bracket_protection(positions=snapshot['positions'],orders=orders,mark=snapshot['mark'])
 
     def reconcile(self, snapshot):
         self._fresh(snapshot)
@@ -302,24 +288,44 @@ class Engine:
         otherwise empty account order set are required. Ambiguity remains blocked.
         """
         fields=saved["entry_fields"];intent=saved["entry_intent"]
+        def blocked(reason):
+            return self.qa('bracket_reconciliation',status='blocked',reason=reason)
+        stage='acknowledged_parent'
         try:
-            parent=normalized_order(self.transport.get("/v2/orders/client_order_id/"+intent))
-            if not self._matches("entry",fields,parent,intent,None):return
+            # Closed parents can disappear from Delta's client-ID lookup. Use
+            # only the numeric ID in our durable, confirmed acknowledgement.
+            acknowledged=self.journal.acknowledged_entry(intent)
+            if acknowledged is None or not self._matches('entry',fields,acknowledged,intent,None):
+                return blocked('acknowledged_parent_unavailable_or_mismatched')
+            stage='authenticated_parent_read'
+            raw=self.transport.get('/v2/orders/'+str(acknowledged['id']))
+            if 'user_id' in raw and str(raw['user_id'])!=self.journal.account:
+                return blocked('parent_account_mismatch')
+            parent=normalized_order(raw)
+            if parent['id']!=acknowledged['id'] or not self._matches('entry',fields,parent,intent,None):
+                return blocked('authenticated_parent_mismatch')
+            stage='child_validation'
             p=snapshot["positions"][0]
-            if p["size"]*saved["direction"]<=0 or abs(p["size"])>saved["maximum_size"]:return
+            if p["size"]*saved["direction"]<=0 or abs(p["size"])>saved["maximum_size"]:
+                return blocked('position_scope_mismatch')
             children=[o for o in snapshot["orders"] if o["id"]!=parent["id"]]
-            if len(children)!=2:return
+            if len(children)!=2:return blocked('unexpected_child_count')
             kinds={o["stop_order_type"] for o in children}
-            if kinds!={"stop_loss_order","take_profit_order"}:return
+            if kinds!={'stop_loss_order','take_profit_order'}:return blocked('unexpected_child_kinds')
             for o in children:
                 trigger=fields["stop"] if o["stop_order_type"]=="stop_loss_order" else fields["target"]
                 if (o["reduce_only"] is not True or o["side"]!=("sell" if p["size"]>0 else "buy") or
                     o["unfilled_size"]!=abs(p["size"]) or o["stop_trigger_method"]!="mark_price" or
-                    number(o["stop_price"])!=number(trigger)):return
-                created=number(o["created_at"])/1_000_000
-                if not saved["entry_started_at"]-1<=created<=snapshot["captured_at"]+1:return
+                    number(o["stop_price"])!=number(trigger)):
+                    return blocked('child_scope_size_or_trigger_mismatch')
+                created=stamp(o["created_at"])/1_000_000
+                if not saved['entry_started_at']-1<=created<=snapshot['captured_at']+1:
+                    return blocked('child_outside_entry_window')
+            stage='durable_child_adoption'
             self.journal.adopt_snapshot(children,saved,origin="atomic_parent_bracket_match")
-        except Exception:
+        except Exception as exc:
+            self.qa('bracket_reconciliation',status='blocked',reason='parent_or_child_validation_failed',
+                    stage=stage,error_type=type(exc).__name__)
             return
 
     def _matches(self,action,fields,row,intent,target):
