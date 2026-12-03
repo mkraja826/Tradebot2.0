@@ -84,6 +84,17 @@ class RecoveryJournal(OrderJournal):
         row = self.db.execute("SELECT payload FROM venue_orders WHERE id=?", (order_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def close_proven_entry(self,intent,children,proof):
+        """One atomic evidence/ownership/flat commit; no invented observed position."""
+        with self.db:
+            current=self.state('position')
+            if not current or current.get('entry_intent')!=intent:
+                raise ValueError('closed_entry_state_changed')
+            for row in children:self._store_owned(row,'authenticated_closed_bracket')
+            self.db.execute("INSERT OR REPLACE INTO recovery_state VALUES (?,?)",
+                            ('closed_entry:'+intent,encoded(proof)))
+            self.db.execute("INSERT OR REPLACE INTO recovery_state VALUES ('position','null')")
+
     def record_operation(self, intent, action, target=None):
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO operation_receipts VALUES (?,?,?,?)",
