@@ -7,6 +7,27 @@ import time
 VERSION="gold-v2-mark-entry.1"
 MODEL="gold-v2-mark-model.2"
 
+
+def verified_positions(broker,pid,expected):
+    """Accept a compact scoped object only when an independent read agrees."""
+    response=broker.positions(pid)
+    compact=isinstance(response,dict)
+    rows=[{"product_id":pid,**response}] if compact else response
+    def validate(items):
+        if not isinstance(items,list):raise ValueError("unverified_positions")
+        for row in items:
+            if (not isinstance(row,dict) or row.get("product_id")!=pid
+                    or row.get("product_symbol","XAUTUSD")!="XAUTUSD"
+                    or row.get("symbol","XAUTUSD")!="XAUTUSD"
+                    or "user_id" in row and str(row["user_id"])!=expected):
+                raise ValueError("unverified_positions")
+            dec(row["size"])
+        return [dec(row["size"]) for row in items if dec(row["size"])!=0]
+    active=validate(rows)
+    if compact and active!=validate(broker.margined_positions(pid)):
+        raise ValueError("position_snapshots_disagree")
+    return rows
+
 def plan_mark(reference,ref_ticker,demo_ticker,product,wallet,*,reference_pid,allocation_fraction,now,
               adaptive_entry=False):
     def no(s):return {"version":VERSION,"status":s,"execution_effect":"none"}
@@ -62,10 +83,7 @@ def prepare_mark(broker,reference,ref_ticker,*,reference_pid,expected_gold_accou
     product=broker.product("XAUTUSD")
     if product.get("symbol")!="XAUTUSD" or type(product.get("id")) is not int:raise ValueError("wrong_product")
     pid=product["id"]
-    positions=broker.positions(pid)
-    if isinstance(positions,dict):positions=[positions]
-    if not isinstance(positions,list) or any(p.get("product_id")!=pid for p in positions):
-        raise ValueError("unverified_positions")
+    positions=verified_positions(broker,pid,expected)
     page=broker.active_orders_page(pid)
     if not isinstance(page.get("result"),list) or not isinstance(page.get("meta"),dict) or page["meta"].get("after"):
         return {"status":"incomplete_orders","execution_effect":"none"},None
