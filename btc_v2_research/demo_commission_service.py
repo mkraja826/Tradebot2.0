@@ -19,7 +19,7 @@ from btc_v2_research.demo_product_commission import verify_product
 from btc_v2_research.demo_live_candles import collect
 from btc_v2_research.demo_market_context import market_context
 from btc_v2_research.adaptive_signals import shadow_decision
-from btc_v2_research.demo_takeover import inspect_protection
+from btc_v2_research.demo_takeover import inspect_bracket_protection
 from btc_v2_research.demo_account_binding import Binding
 
 
@@ -60,7 +60,7 @@ def protection_snapshot(positions, orders, mark):
             kind={"stop_loss_order": "stop", "take_profit_order": "take_profit"}.get(
                 row.get("stop_order_type"), "unknown"),
             trigger_method=row.get("stop_trigger_method"), trigger=row.get("stop_price")))
-    candidate = inspect_protection(positions=mapped_positions, orders=mapped_orders, mark=mark)
+    candidate = inspect_bracket_protection(positions=mapped_positions, orders=mapped_orders, mark=mark)
     return dict(position_count=len(mapped_positions), open_order_count=len(mapped_orders),
                 protection_status=candidate["reason"],
                 protection_structure_verified=candidate["takeover_candidate"],

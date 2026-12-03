@@ -75,6 +75,25 @@ class CommissionServiceTests(unittest.TestCase):
         self.assertFalse(report["execution_eligible"])
         self.assertNotIn("private error", json.dumps(report))
 
+    def test_atomic_stop_and_target_health_matches_engine_structure_without_adopting(self):
+        positions=[dict(product_id=84,product_symbol='BTCUSD',size=8)]
+        stop=dict(id=1,product_id=84,product_symbol='BTCUSD',size=8,unfilled_size=8,
+                  side='sell',reduce_only=True,stop_order_type='stop_loss_order',
+                  stop_trigger_method='mark_price',stop_price='59000')
+        target=dict(stop,id=2,stop_order_type='take_profit_order',stop_price='62000')
+        result=self.service.protection_snapshot(positions,[stop,target],'60000')
+        self.assertTrue(result['protection_structure_verified'])
+        self.assertFalse(result['orders_adopted']);self.assertFalse(result['account_identity_verified'])
+        for changes in (dict(reduce_only=False),dict(side='buy'),dict(unfilled_size=7),
+                        dict(stop_trigger_method='last_traded_price'),dict(stop_price='59999'),
+                        dict(product_symbol='XAUTUSD'),dict(stop_order_type='unknown')):
+            with self.subTest(changes=changes):
+                bad=dict(target,**changes)
+                self.assertFalse(self.service.protection_snapshot(positions,[stop,bad],'60000')
+                                 ['protection_structure_verified'])
+        self.assertFalse(self.service.protection_snapshot(positions,[stop,dict(stop,id=3)],'60000')
+                         ['protection_structure_verified'])
+
     def test_market_failure_does_not_stop_account_protection_inspection(self):
         class ReadTransport:
             def get(self, path):
