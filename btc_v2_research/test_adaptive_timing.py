@@ -24,6 +24,29 @@ class TimingTests(unittest.TestCase):
     def test_long_gap_resets(self):
         self.check(100)
         self.assertFalse(self.check(300)["confirmation"])
+    def test_trace_differentiates_not_evaluated_and_waiting(self):
+        r=self.check(100,qualified=False)
+        self.assertFalse(r['confirmation_evaluated'])
+        self.assertEqual(r['confirmation_reason'],'prerequisites_failed')
+        r=self.check(115)
+        self.assertTrue(r['confirmation_evaluated'])
+        self.assertEqual(r['confirmation_reason'],'first_observation')
+        r=self.check(115)
+        self.assertEqual(r['confirmation_reason'],'duplicate_or_too_soon')
+    def test_confirmation_survives_restart_without_replaying_duplicate(self):
+        self.check(100)
+        self.j.close();self.j=RecoveryJournal(self.tmp.name,"11")
+        self.assertFalse(self.check(100)['confirmation'])
+        r=self.check(115)
+        self.assertTrue(r['confirmation'])
+        self.assertEqual(r['confirmation_reason'],'second_observation')
+        self.assertEqual(r['prior_candidate']['asof'],100)
+    def test_trace_reset_and_gap(self):
+        self.check(100)
+        self.assertEqual(self.check(115,side=-1)['confirmation_reason'],'candidate_changed')
+        self.assertEqual(self.check(300,side=-1)['confirmation_reason'],'observation_gap')
+        self.check(315,qualified=False)
+        self.assertEqual(self.check(330,side=-1)['confirmation_reason'],'first_observation')
     def test_strong_breakout_immediate(self):
         self.assertTrue(self.check(100,strategy="breakout_retest",strength=75)["confirmation"])
     def test_durable_cooldown(self):

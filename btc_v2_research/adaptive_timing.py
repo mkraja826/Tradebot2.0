@@ -15,29 +15,44 @@ def observe(journal, *, now, asof=None, decision=None, evidence=None, qualified=
     remaining=max(0,state.get("cooldown_until",0)-now)
     confirmed=False
     immediate=False
+    previous=state.get("candidate")
+    prior=None if previous is None else dict(previous)
+    reason="position_open" if not flat else "cooldown_active" if remaining else "prerequisites_failed"
+    elapsed=None
     if qualified and flat and not remaining:
         if not isinstance(asof,(float,int)) or not math.isfinite(asof) or not 0<=now-asof<=90:
             raise ValueError("invalid_observation_time")
         key=[decision["side"],decision["strategy"]]
         previous=state.get("candidate")
+        reason="first_observation"
         immediate=(decision["strategy"]=="breakout_retest" and evidence["strength"]>=70
                    and evidence["margin"]>=18 and evidence["coverage"]>=80)
         if previous and previous["key"]==key:
             elapsed=asof-previous["asof"]
             if 15<=elapsed<=120:
                 confirmed=True
+                reason="second_observation"
             elif elapsed<0 or elapsed>120:
+                reason="observation_reversed" if elapsed<0 else "observation_gap"
                 previous=None
+            else:
+                reason="duplicate_or_too_soon"
         else:
+            if previous:reason="candidate_changed"
             previous=None
         if not previous or confirmed:
             state["candidate"]=dict(key=key,asof=asof)
         confirmed=confirmed or immediate
+        if immediate:reason="strong_breakout_immediate"
     else:
         state["candidate"]=None
     journal.save_state(KEY,state)
     return dict(confirmation=confirmed,cooldown=remaining==0,
-                cooldown_remaining=remaining,immediate_confirmation=immediate)
+                cooldown_remaining=remaining,immediate_confirmation=immediate,
+                confirmation_evaluated=bool(qualified and flat and not remaining),
+                confirmation_reason=reason,observation_asof=asof,
+                prior_candidate=prior,candidate=state.get("candidate"),
+                observation_elapsed=elapsed)
 
 def record_attempt(journal, *, strength):
     # Called before transmission. A crash or ambiguous send conservatively

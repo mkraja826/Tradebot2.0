@@ -25,6 +25,18 @@ class AdaptiveRuntimeTests(unittest.TestCase):
         r=self.engine.cycle(self.snapshot(),self.market(.1))
         self.assertFalse(r["conditions"]["score"])
         self.assertFalse(self.venue.calls)
+        d=r['entry_diagnostics']
+        self.assertEqual(d['checks']['confirmation']['status'],'not_evaluated')
+        self.assertEqual(d['checks']['capital']['status'],'not_evaluated')
+        self.assertEqual(d['sizing_reason'],'not_evaluated_no_selected_strategy')
+    def test_confirmation_trace_tracks_valid_candidate(self):
+        r=self.engine.cycle(self.snapshot(),self.market())
+        d=r['entry_diagnostics']
+        self.assertEqual(d['checks']['capital']['status'],'passed')
+        self.assertEqual(d['checks']['confirmation']['status'],'failed')
+        self.assertEqual(d['confirmation']['confirmation_reason'],'first_observation')
+        self.assertEqual(d['sizing_reason'],'verified')
+        self.assertFalse(self.venue.calls)
     def test_wrong_sizing_rejected(self):
         s=self.snapshot()
         s["sizing"]=dict(s["sizing_by_allocation"]["0.05"],quantity=17)
