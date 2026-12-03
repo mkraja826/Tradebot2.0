@@ -66,3 +66,20 @@ class MarkLoopTests(unittest.TestCase):
         self.assertEqual(event["execution_effect"], "none")
         observe.assert_not_called()
         self.c.cycle.assert_not_called()
+    @patch("recover_trading.gold_v2_mark_runtime.outstanding",return_value=[])
+    @patch("recover_trading.gold_v2_mark_runtime.observe_mark")
+    def test_adaptive_entry_is_explicit_and_forwarded(self,observe,owned):
+        observe.return_value=envelope()
+        self.loop.adaptive_entry=True
+        self.loop.cycle()
+        self.assertTrue(observe.call_args.kwargs["adaptive_entry"])
+
+    @patch("recover_trading.gold_v2_mark_runtime.outstanding",return_value=[("cid",{})])
+    @patch("recover_trading.gold_v2_mark_runtime.collect",return_value=[])
+    @patch("recover_trading.gold_v2_mark_runtime.observe_mark")
+    def test_adaptive_entry_never_changes_owned_management_path(self,observe,collect,owned):
+        self.loop.adaptive_entry=True
+        self.c.cycle.return_value={"status":"reconciled"}
+        self.assertEqual(self.loop.cycle()["controller"]["status"],"reconciled")
+        observe.assert_not_called()
+        self.c.cycle.assert_called_once_with({},[],demo_as_of=NOW)
