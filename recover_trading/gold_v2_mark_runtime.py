@@ -6,6 +6,7 @@ cooperative; operator must establish exclusive ownership before execution.
 import argparse,json,math,os,signal,threading,time,traceback
 from pathlib import Path
 from contextlib import ExitStack
+from .gold_v2_entry_hours import entry_pause_reason
 from .broker import DeltaDemo
 from .engine import Journal
 from .gold_v2_episode import EpisodeJournal
@@ -22,8 +23,9 @@ VERSION="gold-v2-mark-runtime.1"
 DATA_ROOT=Path("/var/lib/recover-trading/gold-v2-mark-execution")
 
 class Loop:
-    def __init__(self,controller,demo,reference,root,*,clock=time.time,entry_qa=False):
+    def __init__(self,controller,demo,reference,root,*,clock=time.time,entry_qa=False,adaptive_entry=False):
         self.entry_qa=entry_qa
+        self.adaptive_entry=adaptive_entry is True
         self.controller=controller;self.demo=demo;self.reference=reference
         self.root=Path(root);self.clock=clock;self.last_entry_boundary=None
 
@@ -47,11 +49,15 @@ class Loop:
                                  "5m",300,boundary,750)
                 except Exception as exc:event["errors"]["demo_history"]=type(exc).__name__
                 result=self.controller.cycle({},bars,demo_as_of=now)
+            elif (pause := entry_pause_reason(now)) is not None:
+                result = {"status": "entry_scanning_paused", "pause_reason": pause}
+                event["execution_effect"] = "none"
             elif boundary==self.last_entry_boundary:
                 result={"status":"entry_boundary_already_observed"}
             else:
                 entry_scan=True
                 capture = {"capture": lambda bars, report: snapshots.append((bars, report))} if self.entry_qa else {}
+                if self.adaptive_entry:capture["adaptive_entry"]=True
                 stage="observe_mark"
                 reference=observe_mark(self.demo,self.reference,now,**capture)
                 report=reference["mark_report"]
@@ -72,7 +78,9 @@ class Loop:
                     if result["status"] in ("entry_dispatch","entry_bar_already_reserved","conflicting_candidates",
                                             "conflicting_bracket_parameters","incompatible_bracket"):
                         self.last_entry_boundary=boundary
-            event["controller"]={k:result.get(k) for k in ("status","execution_status","management_status","attempted","post_entry_observation")}
+            if result.get("pause_reason"):
+                event["pause_reason"] = result["pause_reason"]
+            event["controller"]={k:result.get(k) for k in ("status","execution_status","management_status","attempted","post_entry_observation","entry_scoring")}
         except Exception as exc:
             event["errors"]["cycle"]=type(exc).__name__
             frame=traceback.extract_tb(exc.__traceback__)[-1]
@@ -103,6 +111,7 @@ def main():
     mode.add_argument("--execute-demo",action="store_true")
     p.add_argument("--legacy-gold-stopped",action="store_true")
     p.add_argument("--entry-qa",action="store_true",help="Journal entry conditions after each scan")
+    p.add_argument("--adaptive-entry",action="store_true",help="Opt in to reviewed Gold V2.1 entry scoring")
     p.add_argument("--interval",type=float,default=15)
     args=p.parse_args()
     if not math.isfinite(args.interval) or not 10<=args.interval<=60:p.error("interval must be 10 to 60 seconds")
@@ -121,10 +130,11 @@ def main():
             print(json.dumps(state),flush=True)
             if args.preflight:return 0
             controller=MarkController(broker,orders,episodes,expected_account=gold,
-                                      allocation_fraction=allocation,enabled=True)
+                                      allocation_fraction=allocation,enabled=True,adaptive_entry=args.adaptive_entry)
             stop=threading.Event()
             for sig in (signal.SIGINT,signal.SIGTERM):signal.signal(sig,lambda *_:stop.set())
-            Loop(controller,public_client(),ReferenceClient(),DATA_ROOT,entry_qa=args.entry_qa).run(stop,args.interval)
+            Loop(controller,public_client(),ReferenceClient(),DATA_ROOT,entry_qa=args.entry_qa,
+                 adaptive_entry=args.adaptive_entry).run(stop,args.interval)
             return 0
     except Exception as exc:
         print(json.dumps({"version":VERSION,"status":"runtime_stopped","error":type(exc).__name__,

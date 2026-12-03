@@ -12,6 +12,42 @@ from test_gold_v2_mark_model import NOW, frame
 
 
 class EntryQATests(unittest.TestCase):
+    def test_data_blockers_and_input_age_are_not_strategy_rejections(self):
+        bars={s:frame(s) for s in (300,900,3600)}
+        report=evaluate_mark(bars,{},[],NOW)
+        report['status']='data_unusable'
+        report['data_quality']['3600']=dict(status='historical_extreme_range_unverified',
+            strict_quality='historical_extreme_range_unverified',unverified=[NOW-3600])
+        audit=explain(bars,report)
+        self.assertEqual(audit['setups'],{})
+        self.assertEqual(audit['data_blockers'][0]['frame_seconds'],3600)
+        self.assertEqual(audit['data_blockers'][0]['unverified'],[NOW-3600])
+        self.assertEqual(audit['input_windows']['300']['age_seconds'],0)
+        self.assertEqual(audit['input_windows']['300']['bars'],len(bars[300]))
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            event=dict(timestamp=NOW,version='test',symbol='XAUTUSD',errors={},
+                       controller=dict(status='data_unusable'))
+            record(root,NOW,NOW,event,(bars,report))
+            r=summary(root/'entry_qa.sqlite',NOW)
+            self.assertEqual(r['data_failure_counts'],{'3600s:historical_extreme_range_unverified':1})
+            self.assertEqual(r['failed_condition_counts'],{})
+            self.assertEqual(r['latest_attempt_outcomes'],{'data_unusable':1})
+
+    def test_summary_preserves_legacy_records_and_deduplicates_errors(self):
+        event=dict(timestamp=NOW,version='test',symbol='XAUTUSD',
+                   errors={'cycle':'ValueError'})
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            record(root,NOW,NOW,event,None)
+            event['errors']={};event['controller']={'status':'no_candidate'}
+            bars={s:frame(s) for s in (300,900,3600)}
+            record(root,NOW,NOW+15,event,(bars,evaluate_mark(bars,{},[],NOW)))
+            r=summary(root/'entry_qa.sqlite',NOW)
+            self.assertEqual(r['totals']['entry_boundaries_recorded'],1)
+            self.assertEqual(r['error_counts'],{})
+            self.assertEqual(r['latest_attempt_outcomes'],{'no_candidate':1})
+
     def test_long_short_and_no_candidate(self):
         for low, high, close, expected in [(96, 101, 100.8, "LONG"), (99, 104, 99.2, "SHORT"),
                                            (99, 101, 100, None)]:

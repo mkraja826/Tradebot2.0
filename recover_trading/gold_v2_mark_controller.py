@@ -15,6 +15,10 @@ def management_report(bars,as_of):
 
 class MarkController(Controller):
     """Same account-scoped episode lifecycle, with explicit mark entry preparation."""
+    def __init__(self,*args,adaptive_entry=False,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.adaptive_entry=adaptive_entry is True
+
     def entry_cycle(self,reference,*,ref_ticker=None,reference_pid=None):
         if not self.enabled:return status("disabled",execution_effect="none")
         account=verify_account(self.broker,self.expected)
@@ -26,11 +30,14 @@ class MarkController(Controller):
             return status("wrong_mark_source")
         anchor=self.clock()
         result,context=prepare_mark(self.broker,reference,ref_ticker,reference_pid=reference_pid,
-             expected_gold_account=account,allocation_fraction=self.allocation,clock=self.clock)
-        if result["status"]!="proposed":return status(result["status"])
+             expected_gold_account=account,allocation_fraction=self.allocation,clock=self.clock,
+             adaptive_entry=self.adaptive_entry)
+        if result["status"]!="proposed":
+            return status(result["status"],**({"entry_scoring":result["entry_scoring"]} if "entry_scoring" in result else {}))
         if result.get("version")!=ENTRY_VERSION or result.get("model_version")!=MODEL or result.get("signal_source")!=MARK_SOURCE:
             raise ValueError("wrong_prepared_source")
         provenance={k:result[k] for k in ("signal_source","model_version","entry_family","research_quote_pair")}
+        if "entry_scoring" in result:provenance["entry_scoring"]=result["entry_scoring"]
         return self._dispatch_prepared(reference["mark_report"],result,context,account,anchor,
                                        result["signal_atr"],provenance=provenance)
 
