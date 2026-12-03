@@ -7,13 +7,26 @@ import time
 VERSION="gold-v2-mark-entry.1"
 MODEL="gold-v2-mark-model.2"
 
-def plan_mark(reference,ref_ticker,demo_ticker,product,wallet,*,reference_pid,allocation_fraction,now):
+def plan_mark(reference,ref_ticker,demo_ticker,product,wallet,*,reference_pid,allocation_fraction,now,
+              adaptive_entry=False):
     def no(s):return {"version":VERSION,"status":s,"execution_effect":"none"}
     if reference.get("signal_source")!=MARK_SOURCE or reference.get("execution_eligible") is not False:
         return no("wrong_source")
     report=reference.get("mark_report",{})
     if report.get("version")!=MODEL or report.get("execution_eligible") is not False:
         return no("wrong_model")
+    scoring=None
+    if adaptive_entry:
+        from .gold_v21_scoring import selected_reference
+        reference,scoring=selected_reference(reference)
+        if not scoring["eligible"]:
+            return dict(no(scoring["reason"]),entry_scoring=scoring)
+        report=reference["mark_report"]
+        cap=positive(allocation_fraction)
+        if cap>1:raise ValueError("invalid_allocation")
+        allocation_fraction=min(cap,positive(scoring["allocation_fraction"]))
+    elif report.get("entry_policy") is not None:
+        return no("adaptive_entry_not_enabled")
     preview=preview_mark(reference,ref_ticker,demo_ticker,reference_pid=reference_pid,
                          demo_pid=product["id"],tick_size=product["tick_size"],now=now)
     if preview["status"]!="hypotheses_observed":return no(preview["status"])
@@ -36,10 +49,11 @@ def plan_mark(reference,ref_ticker,demo_ticker,product,wallet,*,reference_pid,al
         return no("translated_bracket_mismatch")
     return dict(result,version=VERSION,signal_source=MARK_SOURCE,model_version=MODEL,
                 signal_atr=p["translated_atr"],research_quote_pair=preview["quotes"],
-                entry_family=p["family"],dispatch_supported=False)
+                entry_family=p["family"],dispatch_supported=False,
+                **({"entry_scoring":scoring} if scoring is not None else {}))
 
 def prepare_mark(broker,reference,ref_ticker,*,reference_pid,expected_gold_account,
-                 allocation_fraction,clock=time.time):
+                 allocation_fraction,clock=time.time,adaptive_entry=False):
     expected=str(expected_gold_account)
     if not expected.isdigit() or int(expected)<=0 or int(expected)==26679287:
         raise ValueError("invalid_gold_account")
@@ -59,6 +73,6 @@ def prepare_mark(broker,reference,ref_ticker,*,reference_pid,expected_gold_accou
         return {"status":"existing_exposure","execution_effect":"none"},None
     ticker=broker.ticker("XAUTUSD");now=clock()
     result=plan_mark(reference,ref_ticker,ticker,product,wallet,reference_pid=reference_pid,
-                     allocation_fraction=allocation_fraction,now=now)
+                     allocation_fraction=allocation_fraction,now=now,adaptive_entry=adaptive_entry)
     return result,{"product":{"id":pid,"symbol":"XAUTUSD"},
                    "decision_quote":quote_evidence(ticker,"XAUTUSD",pid,int(now*1e6))}

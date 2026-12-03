@@ -37,9 +37,13 @@ def explain(primary, report):
         [b.ts, b.o, b.h, b.l, b.c] for b in bars[-22:]]
     audit["features"] = features
     predicted = set()
+    from .gold_v21_scoring import VERSION as POLICY,score
+    adaptive=report.get("entry_policy")==POLICY
+    if adaptive:audit["entry_scoring"]=score(report)
     for side, direction in ((1, "LONG"), (-1, "SHORT")):
         aligned = {"hour_direction": check(features[3600]["direction"], "==", side),
                    "quarter_hour_direction": check(features[900]["direction"], "==", side)}
+        if adaptive:aligned={}
         trend = dict(aligned, ema21_50_gap_atr=check(features[900]["separation_atr"], ">=", .5))
         def level(window, high):
             return max(b.h for b in window) if high else min(b.l for b in window)

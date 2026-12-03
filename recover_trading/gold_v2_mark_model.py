@@ -33,7 +33,7 @@ def corroborate(primary,other,fine,*,seconds,as_of):
         out["status"]="historical_volatility_corroborated"
     return out
 
-def evaluate_mark(primary,peer,fine,as_of):
+def evaluate_mark(primary,peer,fine,as_of,*,adaptive_entry=False):
     """Separate mark-only candidate families; no volume, no order, no quality override."""
     out={"version":VERSION,"symbol":"XAUTUSD","signal_source":"corroborated_production_mark",
         "execution_eligible":False,"execution_effect":"none","as_of":as_of,"candidates":[]}
@@ -56,17 +56,24 @@ def evaluate_mark(primary,peer,fine,as_of):
     prev9=ema([x.c for x in b[:-1]],9)
     side=f[3600]["direction"]
     signals=[]
-    if side and f[900]["direction"]==side and f[900]["separation_atr"]>=.5:
-        if side*(prior.c-prev9)<=0 and side*(last.c-e9)>0 and side*(e9-e21)>0:
-            signals.append(("mark_trend_pullback",side))
-        hi=max(x.h for x in b[-21:-1]);lo=min(x.l for x in b[-21:-1])
-        level=hi if side==1 else lo
-        if side*(last.c-level)>.15*a and f[300]["adx"] is not None and f[300]["adx"]>=25:
-            signals.append(("mark_structure_breakout",side))
-    signals.extend(patterns(b,f[300],higher=side,mid=f[900]['direction'],atr=a))
+    for direction in ((1,-1) if adaptive_entry else (side,)):
+        if direction and (adaptive_entry or f[900]["direction"]==direction) and f[900]["separation_atr"]>=.5:
+            if direction*(prior.c-prev9)<=0 and direction*(last.c-e9)>0 and direction*(e9-e21)>0:
+                signals.append(("mark_trend_pullback",direction))
+            hi=max(x.h for x in b[-21:-1]);lo=min(x.l for x in b[-21:-1])
+            level=hi if direction==1 else lo
+            if direction*(last.c-level)>.15*a and f[300]["adx"] is not None and f[300]["adx"]>=25:
+                signals.append(("mark_structure_breakout",direction))
+    signals.extend(patterns(b,f[300],higher=f[3600]['direction'],mid=f[900]['direction'],atr=a,
+                            soft_alignment=adaptive_entry))
     for family,s in signals:
         out["candidates"].append({"family":family,"direction":"LONG" if s==1 else "SHORT",
             "atr":a,"reference_close":last.c,"stop_distance_atr_hypothesis":1.5,
             "target_distance_atr_hypothesis":3.0})
-    return dict(out,status="observed",features=f,conflicting_directions=len({s for _,s in signals})>1,
+    report=dict(out,status="observed",features=f,conflicting_directions=len({s for _,s in signals})>1,
                 corroboration="same_exchange_environments_not_independent")
+    if adaptive_entry:
+        from .gold_v21_scoring import VERSION as POLICY,score
+        report.update(entry_policy=POLICY,macro_context="missing")
+        report["entry_scoring"]=score(report)
+    return report
