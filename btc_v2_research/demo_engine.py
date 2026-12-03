@@ -264,7 +264,7 @@ class Engine:
             return self.qa("recovery",status="blocked",reason="flat_with_remaining_orders")
         if saved:
             if not saved.get("position_seen",bool(saved.get("position"))):
-                return self.qa("recovery",status="blocked",reason="entry_position_not_observed")
+                return self._closed_entry(snapshot,saved)
             since=saved.get("flat_since")
             if since is None:
                 saved["flat_since"]=snapshot["captured_at"];self.journal.save_state("position",saved)
@@ -273,6 +273,41 @@ class Engine:
                 return self.qa("recovery",status="blocked",reason="flat_confirmation_pending")
         self.journal.save_state("position",None)
         return self.qa("recovery",status="flat",reason="authenticated_flat")
+
+    def _closed_entry(self,snapshot,saved):
+        """Recover a missed round trip only from complete authenticated evidence."""
+        try:
+            from btc_v2_research.demo_closed_entry import prove
+            if snapshot['positions'] or snapshot['orders'] or not all(snapshot['identity'].get(k) is True for k in
+                    ('account_identity_verified','parent_membership_verified','gold_main_isolation_verified')):
+                raise ValueError('closed_entry_snapshot_unverified')
+            intent=saved['entry_intent'];fields=saved['entry_fields']
+            ack=self.journal.acknowledged_entry(intent)
+            if ack is None or not self._matches('entry',fields,ack,intent,None):
+                raise ValueError('closed_entry_acknowledgement_unverified')
+            parent=self.transport.get('/v2/orders/'+str(ack['id']))
+            if parent.get('id')!=ack['id']:raise ValueError('closed_parent_identity_mismatch')
+            start=int((saved['entry_started_at']-1)*1_000_000);end=int(snapshot['captured_at']*1_000_000)
+            if not 0<end-start<=86_400_000_000:raise ValueError('bounded_closed_entry_window_required')
+            params=dict(product_ids='84',start_time=start,end_time=end)
+            orders=self.transport.pages('/v2/orders/history',params)
+            fills=self.transport.pages('/v2/fills',params)
+            proof,fp=prove(parent=parent,orders=orders,fills=fills,account=self.journal.account,
+                intent=intent,fields=fields,started_at=saved['entry_started_at'],now=snapshot['captured_at'])
+            self._fresh(snapshot)
+            prior=saved.get('closed_entry_confirmation',{})
+            if prior.get('fingerprint')!=fp:
+                saved['closed_entry_confirmation']=dict(fingerprint=fp,observed_at=snapshot['captured_at'])
+                self.journal.save_state('position',saved)
+                return self.qa('recovery',status='blocked',reason='closed_entry_flat_confirmation_pending')
+            if snapshot['captured_at']-prior['observed_at']<10:
+                return self.qa('recovery',status='blocked',reason='closed_entry_flat_confirmation_pending')
+            self.journal.close_proven_entry(intent,[normalized_order(r) for r in proof['children']],proof)
+            return self.qa('recovery',status='flat',reason='authenticated_closed_bracket',
+                           entry_quantity=proof['entry_quantity'],exit_quantity=proof['exit_quantity'])
+        except Exception as exc:
+            return self.qa('recovery',status='blocked',reason='entry_position_not_observed',
+                           evidence_status='closed_entry_evidence_unverified',error_type=type(exc).__name__)
 
     def _entry_state(self,fields,snapshot,intent,*,started_at=None):
         return dict(position=[],entry_intent=intent,favorable=snapshot["mark"],
