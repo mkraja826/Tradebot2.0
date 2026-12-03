@@ -235,7 +235,30 @@ class EngineTests(unittest.TestCase):
         self.engine.authorize=permit
         self.assertEqual(self.entry()["status"],"blocked_before_send")
         self.assertFalse(self.venue.calls)
-        self.assertEqual(self.journal.pending()[0][3],"reserved")
+        self.assertFalse(self.journal.pending())
+        intent,state=self.journal.db.execute("SELECT id,state FROM intents").fetchone()
+        self.assertEqual(state,"rejected")
+        self.assertEqual(self.journal.state("pre_send_abort:"+intent)["reason"],"authorization_withdrawn")
+
+    def test_pre_send_preparation_error_does_not_strand_reservation(self):
+        with patch.object(self.engine,"_signed",side_effect=ValueError("synthetic signing failure")):
+            with self.assertRaises(ValueError):
+                self.entry()
+        self.assertFalse(self.venue.calls)
+        self.assertFalse(self.journal.pending())
+        intent,state=self.journal.db.execute("SELECT id,state FROM intents").fetchone()
+        self.assertEqual(state,"rejected")
+        self.assertEqual(self.journal.state("pre_send_abort:"+intent)["reason"],"preparation_failed")
+
+    def test_claimed_intent_cannot_be_retired_as_unsent(self):
+        self.venue.mode="network_before"
+        self.assertEqual(self.entry()["status"],"uncertain")
+        intent=self.journal.pending()[0][0]
+        self.assertFalse(self.journal.record_pre_send_abort(intent,"preparation_failed"))
+        self.assertEqual(self.journal.pending()[0][3],"uncertain")
+        self.assertIsNone(self.journal.state("pre_send_abort:"+intent))
+        self.assertEqual(len(self.venue.calls),1)
+
 
     def test_matching_atomic_children_are_durably_owned(self):
         self.entry();size=self.venue.positions[0]["size"]

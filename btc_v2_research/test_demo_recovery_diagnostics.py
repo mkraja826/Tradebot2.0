@@ -11,8 +11,8 @@ class RecoveryDiagnosticTests(unittest.TestCase):
         self.addCleanup(self.f.doCleanups)
 
     def test_reserved_intent_is_counted_and_preserved(self):
-        with patch.object(self.f.engine, "authorize", side_effect=[True, False]):
-            self.assertEqual(self.f.entry()["status"], "blocked_before_send")
+        # Simulate a legacy reservation left by a process interruption.
+        self.f.journal.reserve("legacy-reserved",dict(symbol="BTCUSD",action="entry"))
         before = self.f.journal.pending()
         self.assertEqual(before[0][3], "reserved")
         result = self.f.engine.reconcile(self.f.snapshot())

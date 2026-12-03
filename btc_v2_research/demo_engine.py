@@ -206,6 +206,75 @@ class Engine:
                 trigger_method=row["stop_trigger_method"], trigger=row["stop_price"]))
         return inspect_bracket_protection(positions=snapshot['positions'],orders=orders,mark=snapshot['mark'])
 
+    def _recovery_read(self, snapshot, read, *args):
+        """Bounded retries for transient read-only recovery failures.
+
+        No sender is reachable here. A stale snapshot or non-transient
+        failure must stop the attempt, not extend the authorization window.
+        """
+        from urllib.error import HTTPError, URLError
+        for attempt in range(3):
+            self._fresh(snapshot)
+            try:
+                result=read(*args)
+                self._fresh(snapshot)
+                return result
+            except HTTPError as exc:
+                if exc.code not in (408,429,500,502,503,504) or attempt==2:
+                    raise
+            except (TimeoutError,ConnectionError,URLError):
+                if attempt==2:
+                    raise
+            delay=0.25*(2**attempt)
+            if self.clock()-snapshot["captured_at"]+delay>=30:
+                raise ValueError("recovery_read_deadline")
+            time.sleep(delay)
+
+    def _historical_entry_ack(self, snapshot, intent, payload):
+        """Recover a positive filled-entry acknowledgement, never infer absence.
+
+        Only the immutable entry identity can use this fallback. Amendments,
+        exits, partial fills and ambiguous records retain their existing gates.
+        """
+        from btc_v2_research.demo_broker_journal import scope, fill_record
+        if payload.get("action")!="entry" or payload.get("target") is not None:
+            raise ValueError("historical_entry_only")
+        if not all(snapshot["identity"].get(k) is True for k in
+                ("account_identity_verified","parent_membership_verified","gold_main_isolation_verified")):
+            raise ValueError("historical_entry_identity_unverified")
+        if self.journal.state("position") is not None:
+            raise ValueError("historical_entry_position_state_present")
+        prepared=payload["prepared_at"]
+        start=int((prepared-1)*1_000_000);end=int(snapshot["captured_at"]*1_000_000)
+        if not 0<start<end or end-start>86_400_000_000:
+            raise ValueError("historical_entry_window_invalid")
+        params=dict(product_ids="84",start_time=start,end_time=end)
+        raw_orders=self._recovery_read(snapshot,self.transport.pages,"/v2/orders/history",params)
+        for order in raw_orders:
+            scope(order,self.journal.account)
+        matches=[o for o in raw_orders if o.get("client_order_id")==intent]
+        if len(matches)!=1:
+            raise ValueError("historical_entry_identity_ambiguous")
+        historical=matches[0]
+        row=normalized_order(historical)
+        if (row["state"]!="closed" or row["unfilled_size"]!=0 or
+                not self._matches("entry",payload["fields"],row,intent,None) or
+                not prepared-1<=stamp(historical["created_at"])/1_000_000<=prepared+10):
+            raise ValueError("historical_entry_fields_mismatch")
+        raw=self._recovery_read(snapshot,self.transport.get,"/v2/orders/"+str(row["id"]))
+        scope(raw,self.journal.account)
+        if normalized_order(raw)!=row:
+            raise ValueError("historical_entry_numeric_read_mismatch")
+        fills=[fill_record(f,self.journal.account) for f in self._recovery_read(snapshot,self.transport.pages,"/v2/fills",params)]
+        if len({f["id"] for f in fills})!=len(fills):
+            raise ValueError("historical_entry_duplicate_fills")
+        linked=[f for f in fills if f["order_id"]==row["id"]]
+        if (not linked or any(f["side"]!=row["side"] or not start<=f["filled_at_us"]<=end for f in linked)
+                or sum(f["quantity"] for f in linked)!=row["size"]):
+            raise ValueError("historical_entry_fills_unverified")
+        self._fresh(snapshot)
+        return row
+
     def reconcile(self, snapshot):
         self._fresh(snapshot)
         for intent, event, raw, state in self.journal.pending():
@@ -219,12 +288,20 @@ class Engine:
             target=payload.get("target")
             path=(f"/v2/orders/{target}" if target else f"/v2/orders/client_order_id/{intent}")
             try:
-                row=normalized_order(self.transport.get(path))
+                row=normalized_order(self._recovery_read(snapshot,self.transport.get,path))
             except Exception as exc:
                 self.qa("recovery",status="uncertain",action=action,error_type=type(exc).__name__)
                 self.qa("recovery_intent",status="blocked",intent_state="uncertain",
                         reason="broker_order_lookup_failed",error_type=type(exc).__name__)
-                continue
+                if action!="entry" or target is not None:
+                    continue
+                try:
+                    row=self._historical_entry_ack(snapshot,intent,payload)
+                except Exception as history_exc:
+                    self.qa("recovery_intent",status="blocked",intent_state="uncertain",
+                            reason="historical_entry_evidence_unverified",
+                            error_type=type(history_exc).__name__)
+                    continue
             try:
                 matched=self._matches(action,payload["fields"],row,intent,target)
             except (ValueError,KeyError,TypeError,ArithmeticError):
@@ -496,24 +573,33 @@ class Engine:
         intent,state=self.journal.reserve(event,payload)
         if state!="reserved":
             return self.qa("execution",status=state,action=action,duplicate=True)
-        self.journal.record_operation(intent,action,target)
-        if target:
-            outgoing=dict(id=target,product_id=84,stop_price=str(fields["trigger"]),size=fields["size"])
-            request=self._signed("PUT",outgoing)
-        else:
-            outgoing=dict(product_id=84,side=fields["side"],size=fields["size"],order_type="market_order",
-                          client_order_id=intent,reduce_only=action!="entry")
-            if action=="entry":
-                outgoing.update(bracket_stop_loss_price=str(fields["stop"]),bracket_take_profit_price=str(fields["target"]),
-                                bracket_stop_trigger_method="mark_price")
-            if action=="protect":
-                outgoing.update(stop_order_type=fields["kind"],stop_price=str(fields["trigger"]),stop_trigger_method="mark_price")
-            request=self._signed("POST",outgoing)
-        # Recheck authorization immediately before claiming the durable intent.
-        self._fresh(snapshot)
-        if not 0<=self.clock()-snapshot["quote_at"]<=10:
-            raise ValueError("stale_execution_quote")
-        if self.authorize(action,snapshot,transaction) is not True or not self.journal.claim(intent):
+        try:
+            self.journal.record_operation(intent,action,target)
+            if target:
+                outgoing=dict(id=target,product_id=84,stop_price=str(fields["trigger"]),size=fields["size"])
+                request=self._signed("PUT",outgoing)
+            else:
+                outgoing=dict(product_id=84,side=fields["side"],size=fields["size"],order_type="market_order",
+                              client_order_id=intent,reduce_only=action!="entry")
+                if action=="entry":
+                    outgoing.update(bracket_stop_loss_price=str(fields["stop"]),bracket_take_profit_price=str(fields["target"]),
+                                    bracket_stop_trigger_method="mark_price")
+                if action=="protect":
+                    outgoing.update(stop_order_type=fields["kind"],stop_price=str(fields["trigger"]),stop_trigger_method="mark_price")
+                request=self._signed("POST",outgoing)
+            # Recheck authorization immediately before claiming the durable intent.
+            self._fresh(snapshot)
+            if not 0<=self.clock()-snapshot["quote_at"]<=10:
+                raise ValueError("stale_execution_quote")
+            authorized=self.authorize(action,snapshot,transaction) is True
+        except Exception:
+            self.journal.record_pre_send_abort(intent,"preparation_failed")
+            raise
+        if not authorized:
+            self.journal.record_pre_send_abort(intent,"authorization_withdrawn")
+            return self.qa("execution",status="blocked_before_send",action=action)
+        # A failed or ambiguous claim must never be interpreted as an unsent abort.
+        if not self.journal.claim(intent):
             return self.qa("execution",status="blocked_before_send",action=action)
         try:
             reply=self.sender.send(request)
