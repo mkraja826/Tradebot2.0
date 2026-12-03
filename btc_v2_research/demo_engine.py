@@ -210,8 +210,9 @@ class Engine:
         self._fresh(snapshot)
         for intent, event, raw, state in self.journal.pending():
             if state != "uncertain":
-                # Reserved intents are definitely unsent. They remain explicit;
-                # recovery never invents permission to replay them after restart.
+                # Reserved intents remain explicit; recovery never replays them.
+                self.qa("recovery_intent",status="blocked",intent_state="reserved",
+                        reason="reserved_before_transmission")
                 continue
             payload=json.loads(raw)
             action=payload["action"]
@@ -221,6 +222,8 @@ class Engine:
                 row=normalized_order(self.transport.get(path))
             except Exception as exc:
                 self.qa("recovery",status="uncertain",action=action,error_type=type(exc).__name__)
+                self.qa("recovery_intent",status="blocked",intent_state="uncertain",
+                        reason="broker_order_lookup_failed",error_type=type(exc).__name__)
                 continue
             try:
                 matched=self._matches(action,payload["fields"],row,intent,target)
@@ -230,6 +233,9 @@ class Engine:
                 position_state=self._entry_state(payload["fields"],snapshot,intent,
                     started_at=payload["prepared_at"]) if action=="entry" else None
                 self.journal.acknowledge(intent,row,position_state)
+            else:
+                self.qa("recovery_intent",status="blocked",intent_state="uncertain",
+                        reason="broker_order_fields_mismatch")
         saved=self.journal.state("position")
         position=snapshot["positions"]
         if saved and saved.get("entry_intent") and position:
@@ -237,8 +243,12 @@ class Engine:
         unknown=[o for o in snapshot["orders"] if self.journal.owned_order(o["id"]) is None]
         if unknown:
             return self.qa("recovery",status="blocked",reason="unowned_orders",unknown_order_count=len(unknown))
-        if self.journal.pending():
-            return self.qa("recovery",status="blocked",reason="unresolved_intents")
+        pending=self.journal.pending()
+        if pending:
+            return self.qa("recovery",status="blocked",reason="unresolved_intents",
+                           pending_count=len(pending),
+                           reserved_count=sum(row[3]=="reserved" for row in pending),
+                           uncertain_count=sum(row[3]=="uncertain" for row in pending))
         if any(o["reduce_only"] is not True for o in snapshot["orders"]):
             return self.qa("recovery",status="blocked",reason="entry_fill_in_progress")
         if position and saved is None:
