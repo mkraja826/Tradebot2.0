@@ -206,6 +206,30 @@ class Engine:
                 trigger_method=row["stop_trigger_method"], trigger=row["stop_price"]))
         return inspect_bracket_protection(positions=snapshot['positions'],orders=orders,mark=snapshot['mark'])
 
+    def _recovery_read(self, snapshot, read, *args):
+        """Bounded retries for transient read-only recovery failures.
+
+        No sender is reachable here. A stale snapshot or non-transient
+        failure must stop the attempt, not extend the authorization window.
+        """
+        from urllib.error import HTTPError, URLError
+        for attempt in range(3):
+            self._fresh(snapshot)
+            try:
+                result=read(*args)
+                self._fresh(snapshot)
+                return result
+            except HTTPError as exc:
+                if exc.code not in (408,429,500,502,503,504) or attempt==2:
+                    raise
+            except (TimeoutError,ConnectionError,URLError):
+                if attempt==2:
+                    raise
+            delay=0.25*(2**attempt)
+            if self.clock()-snapshot["captured_at"]+delay>=30:
+                raise ValueError("recovery_read_deadline")
+            time.sleep(delay)
+
     def _historical_entry_ack(self, snapshot, intent, payload):
         """Recover a positive filled-entry acknowledgement, never infer absence.
 
@@ -225,7 +249,7 @@ class Engine:
         if not 0<start<end or end-start>86_400_000_000:
             raise ValueError("historical_entry_window_invalid")
         params=dict(product_ids="84",start_time=start,end_time=end)
-        raw_orders=self.transport.pages("/v2/orders/history",params)
+        raw_orders=self._recovery_read(snapshot,self.transport.pages,"/v2/orders/history",params)
         for order in raw_orders:
             scope(order,self.journal.account)
         matches=[o for o in raw_orders if o.get("client_order_id")==intent]
@@ -237,11 +261,11 @@ class Engine:
                 not self._matches("entry",payload["fields"],row,intent,None) or
                 not prepared-1<=stamp(historical["created_at"])/1_000_000<=prepared+10):
             raise ValueError("historical_entry_fields_mismatch")
-        raw=self.transport.get("/v2/orders/"+str(row["id"]))
+        raw=self._recovery_read(snapshot,self.transport.get,"/v2/orders/"+str(row["id"]))
         scope(raw,self.journal.account)
         if normalized_order(raw)!=row:
             raise ValueError("historical_entry_numeric_read_mismatch")
-        fills=[fill_record(f,self.journal.account) for f in self.transport.pages("/v2/fills",params)]
+        fills=[fill_record(f,self.journal.account) for f in self._recovery_read(snapshot,self.transport.pages,"/v2/fills",params)]
         if len({f["id"] for f in fills})!=len(fills):
             raise ValueError("historical_entry_duplicate_fills")
         linked=[f for f in fills if f["order_id"]==row["id"]]
@@ -264,7 +288,7 @@ class Engine:
             target=payload.get("target")
             path=(f"/v2/orders/{target}" if target else f"/v2/orders/client_order_id/{intent}")
             try:
-                row=normalized_order(self.transport.get(path))
+                row=normalized_order(self._recovery_read(snapshot,self.transport.get,path))
             except Exception as exc:
                 self.qa("recovery",status="uncertain",action=action,error_type=type(exc).__name__)
                 self.qa("recovery_intent",status="blocked",intent_state="uncertain",
