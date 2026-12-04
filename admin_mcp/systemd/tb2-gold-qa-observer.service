@@ -1,0 +1,24 @@
+[Unit]
+Description=Gold public-data QA observer (no trading authority)
+After=network-online.target
+[Service]
+Type=simple
+User=recovertrading
+Group=tb2-admin
+WorkingDirectory=/opt/tb2-admin
+Environment=PYTHONPATH=/opt/recover-gold-v2-execution/releases/gold-diagnostics-b2ad5d4d
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -B /opt/tb2-admin/gold_qa_observer.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+InaccessiblePaths=/var/lib/recover-trading /var/lib/recover-admin-shell /etc/recover-admin-v2
+ReadWritePaths=/var/lib/tb2-gold-qa-observer /var/lib/tb2-admin/qa /var/lib/recover-mcp-snapshots/gold-v2
+UMask=0027
+[Install]
+WantedBy=multi-user.target

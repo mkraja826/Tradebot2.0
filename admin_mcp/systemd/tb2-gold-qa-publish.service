@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish current sanitized Gold public QA evidence
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tb2-publish-gold-qa
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/tb2-admin

@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep live Gold QA report within connector freshness window
+[Timer]
+OnBootSec=5s
+OnUnitActiveSec=15s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

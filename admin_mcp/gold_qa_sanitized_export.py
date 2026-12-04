@@ -1,7 +1,7 @@
 """Export bounded, sanitized Gold QA evidence; never write the engine database."""
 import json, math, os, re, sqlite3, tempfile, time
 from pathlib import Path
-SOURCE=Path('/var/lib/recover-trading/gold-v2-mark-execution/entry_qa.sqlite')
+SOURCE=Path('/var/lib/tb2-gold-qa-observer/entry_qa.sqlite')
 REPORT=Path('/var/lib/tb2-admin/qa/gold-v2-qa.json')
 SNAPSHOT=Path('/var/lib/recover-mcp-snapshots/gold-v2/entry_qa.sqlite')
 NAME=re.compile(r'[a-z_0-9]{1,64}')
@@ -35,7 +35,7 @@ def export():
                     setups[direction][family][name]={k:c[k] for k in ('value','operator','threshold','passed') if k in c and scalar(c[k])}
                     key=direction.lower()+'_'+family.removeprefix('mark_')+'_'+name
                     if len(key)<=64 and type(c.get('passed')) is bool:conditions[key]=c['passed']
-        safe={'scan':{'data_status':'observed' if scan.get('data_status')=='observed' else 'unavailable',
+        safe={'provenance':'independent_public_market_qa','scan':{'data_status':'observed' if scan.get('data_status')=='observed' else 'unavailable',
                       'matches_engine':scan.get('matches_engine') if type(scan.get('matches_engine')) is bool else None,'setups':setups}}
         clean.append((boundary,started,finished,json.dumps(safe,allow_nan=False,separators=(',',':'))))
         scans.append({'timestamp':finished,'conditions':conditions})
@@ -50,7 +50,7 @@ def export():
         os.replace(name,SNAPSHOT)
     finally:
         if os.path.exists(name):os.unlink(name)
-    atomic_json(REPORT,{'schema_version':1,'generated_at':time.time(),'source_latest_finished':max((r[2] for r in clean),default=None),'scans':scans})
+    atomic_json(REPORT,{'schema_version':1,'source_kind':'independent_public_market_qa','generated_at':time.time(),'source_latest_finished':max((r[2] for r in clean),default=None),'scans':scans})
     for parent in (REPORT.parent,SNAPSHOT.parent):
         fd=os.open(parent,os.O_DIRECTORY)
         try:os.fsync(fd)
