@@ -318,9 +318,77 @@ class EngineTests(unittest.TestCase):
         self.entry();self.atomic_children()
         self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
         self.venue.orders[200]["stop_price"]="59500"
-        self.engine.reconcile(self.snapshot())
+        before=len(self.venue.calls)
+        result=self.engine.reconcile(self.snapshot())
         report=next(r for r in self.journal.qa_recent() if r["event"]=="bracket_reconciliation")
-        self.assertEqual(report["reason"],"child_scope_size_or_trigger_mismatch")
+        self.assertEqual(report["reason"],"external_tighter_stop_observed")
+        self.assertEqual(report["status"],"review_required")
+        self.assertTrue(result["protection_verified"])
+        self.assertEqual(result["status"],"blocked")
+        self.assertEqual(self.journal.owned_order(200)["stop_price"],"59000")
+        self.assertEqual(len(self.venue.calls),before)
+
+    def test_external_widened_stop_and_target_require_review(self):
+        self.entry();self.atomic_children()
+        self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
+        before=len(self.venue.calls)
+        for oid,trigger in ((200,"58500"),(201,"63000")):
+            original=self.venue.orders[oid]["stop_price"]
+            self.venue.orders[oid]["stop_price"]=trigger
+            self.assertEqual(self.engine.reconcile(self.snapshot())["reason"],
+                             "external_protection_change_requires_review")
+            self.assertEqual(self.journal.owned_order(oid)["stop_price"],original)
+            self.venue.orders[oid]["stop_price"]=original
+        self.assertEqual(len(self.venue.calls),before)
+
+    def test_external_change_signed_read_disagreement_is_not_accepted(self):
+        self.entry();self.atomic_children()
+        self.engine.reconcile(self.snapshot())
+        self.venue.orders[200]["stop_price"]="59500"
+        snapshot=self.snapshot()
+        self.venue.orders[200]["stop_price"]="59600"
+        self.assertEqual(self.engine.reconcile(snapshot)["reason"],
+                         "external_amendment_snapshot_disagreement")
+        self.assertEqual(self.journal.owned_order(200)["stop_price"],"59000")
+
+    def test_external_short_stop_tightening_preserves_original_receipt(self):
+        snap=self.snapshot()
+        self.engine.execute(snap,event="short-entry",action="entry",side="sell",
+            size=snap["sizing"]["quantity"],stop="61000",target="58000")
+        size=abs(self.venue.positions[0]["size"])
+        self.venue.orders.update({200:protective(200,trigger="61000",size=size),
+            201:protective(201,kind="take_profit_order",trigger="58000",size=size)})
+        self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
+        before=len(self.venue.calls)
+        receipts=self.journal.db.execute("SELECT count(*) FROM operation_receipts").fetchone()[0]
+        self.venue.orders[200]["stop_price"]="60300"
+        result=self.engine.reconcile(self.snapshot())
+        self.assertEqual(result["reason"],"external_tighter_stop_observed")
+        self.assertTrue(result["protection_verified"])
+        self.assertEqual(self.journal.owned_order(200)["stop_price"],"61000")
+        self.assertEqual(self.journal.db.execute("SELECT count(*) FROM operation_receipts").fetchone()[0],receipts)
+        self.assertEqual(len(self.venue.calls),before)
+
+    def test_external_stop_crossing_mark_requires_review(self):
+        self.entry();self.atomic_children()
+        self.engine.reconcile(self.snapshot())
+        self.venue.orders[200]["stop_price"]="61000"
+        before=len(self.venue.calls)
+        result=self.engine.reconcile(self.snapshot())
+        self.assertEqual(result["reason"],"external_protection_structure_unverified")
+        self.assertFalse(result["protection_verified"])
+        self.assertEqual(len(self.venue.calls),before)
+
+    def test_external_change_prevents_automatic_amendment(self):
+        self.entry();self.atomic_children()
+        self.engine.reconcile(self.snapshot())
+        self.venue.orders[200]["stop_price"]="59500"
+        before=len(self.venue.calls)
+        result=self.engine.execute(self.snapshot(),event="external-amend-test",
+                                   action="amend",order_id=200,trigger="59600")
+        self.assertEqual(result["status"],"blocked")
+        self.assertEqual(result["reason"],"external_tighter_stop_observed")
+        self.assertEqual(len(self.venue.calls),before)
         self.assertEqual(self.journal.owned_order(200)["stop_price"],"59000")
 
     def test_iso_child_timestamps_are_accepted_in_the_original_entry_window(self):
