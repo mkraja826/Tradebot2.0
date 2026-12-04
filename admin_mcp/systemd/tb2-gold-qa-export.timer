@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh sanitized Gold V2 QA evidence every 60 seconds
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=60s
+AccuracySec=1s
+Unit=tb2-gold-qa-export.service
+[Install]
+WantedBy=timers.target

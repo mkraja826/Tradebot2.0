@@ -73,8 +73,8 @@ def run(argv,timeout=30):
 
 
 def service_state(unit):
-    raw=run(['/usr/bin/systemctl','show','--property=LoadState,ActiveState,SubState,MainPID,NRestarts','--',unit]).stdout
-    fields={'LoadState','ActiveState','SubState','MainPID','NRestarts'}
+    raw=run(['/usr/bin/systemctl','show','--property=LoadState,ActiveState,SubState,MainPID,NRestarts,Type,Result,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic','--',unit]).stdout
+    fields={'LoadState','ActiveState','SubState','MainPID','NRestarts','Type','Result','ExecMainStatus','ExecMainStartTimestampMonotonic','ExecMainExitTimestampMonotonic'}
     return {k:v for line in raw.splitlines() for k,sep,v in [line.partition('=')] if sep and k in fields}
 
 
@@ -317,7 +317,16 @@ class Host:
             run(['/usr/bin/systemctl',args['action'],'--',args['service']],timeout=60)
             after=service_state(args['service']);active=after.get('ActiveState')=='active'
             passed=(not active and after.get('MainPID')=='0') if args['action']=='stop' else active and after.get('MainPID') not in ('0',None)
-            if args['action']=='restart' and before.get('MainPID') not in ('0',None):
+            if args['action'] in ('start','restart') and after.get('Type')=='oneshot':
+                # A completed oneshot normally has no surviving PID. Prove this
+                # invocation completed successfully, not an older cached result.
+                started=after.get('ExecMainStartTimestampMonotonic','0')
+                finished=after.get('ExecMainExitTimestampMonotonic','0')
+                passed=(after.get('Result')=='success' and after.get('ExecMainStatus')=='0'
+                        and started.isdigit() and finished.isdigit() and int(started)>0
+                        and int(finished)>=int(started)
+                        and started!=before.get('ExecMainStartTimestampMonotonic'))
+            if args['action']=='restart' and after.get('Type')!='oneshot' and before.get('MainPID') not in ('0',None):
                 passed=passed and after['MainPID']!=before['MainPID']
             return dict(status='succeeded' if passed else 'failed',execution_effect='service_'+args['action']+'_attempted',
                         service=args['service'],before=before,after=after,postcondition_verified=bool(passed))

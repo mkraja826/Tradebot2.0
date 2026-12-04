@@ -26,7 +26,15 @@ def binding(arguments):
     policy,target=configuration()
     user=pwd.getpwnam(policy['user'])
     groups=os.getgrouplist(user.pw_name,user.pw_gid)
-    fd=open_cwd(arguments['cwd'])
+    # Socket workers have separate PrivateTmp namespaces. Seal host identities
+    # through fixed read-only mounts; the runner opens the original host path.
+    cwd=arguments['cwd']
+    for prefix,alias in (('/tmp','/run/recover-admin-host-cwd/tmp'),
+                         ('/var/tmp','/run/recover-admin-host-cwd/var-tmp')):
+        if (cwd==prefix or cwd.startswith(prefix+'/')) and os.path.ismount(alias):
+            cwd=alias+cwd[len(prefix):]
+            break
+    fd=open_cwd(cwd)
     try:return prepare(arguments,policy,target,user,groups,os.fstat(fd))
     finally:os.close(fd)
 
