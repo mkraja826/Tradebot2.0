@@ -316,7 +316,11 @@ class Engine:
         saved=self.journal.state("position")
         position=snapshot["positions"]
         if saved and saved.get("entry_intent") and position:
-            self._discover_brackets(snapshot,saved)
+            bracket=self._discover_brackets(snapshot,saved)
+            if bracket and bracket.get("status")=="review_required":
+                return self.qa("recovery",status="blocked",reason=bracket["reason"],
+                               protection_verified=self._protection(snapshot)["takeover_candidate"],
+                               external_amendment_review_required=True)
         unknown=[o for o in snapshot["orders"] if self.journal.owned_order(o["id"]) is None]
         if unknown:
             return self.qa("recovery",status="blocked",reason="unowned_orders",unknown_order_count=len(unknown))
@@ -418,13 +422,63 @@ class Engine:
         current=snapshot["orders"]
         keys=("id","product_id","product_symbol","client_order_id","side",
               "size","unfilled_size","reduce_only","stop_order_type","stop_trigger_method")
-        if len(current)==2 and self._protection(snapshot)["takeover_candidate"]:
+        if len(current)==2:
             owned=[self.journal.owned_order(o["id"]) for o in current]
-            if all(old is not None and all(old.get(k)==o.get(k) for k in keys)
+            protection_ok=self._protection(snapshot)["takeover_candidate"]
+            if all(old is not None for old in owned) and not protection_ok:
+                if any(old.get("stop_price")!=o.get("stop_price") or
+                       any(old.get(k)!=o.get(k) for k in keys if k not in ("size","unfilled_size"))
+                       for old,o in zip(owned,current)):
+                    return self.qa("bracket_reconciliation",status="review_required",
+                                   reason="external_protection_structure_unverified",
+                                   execution_effect="none")
+            if protection_ok and all(old is not None and all(old.get(k)==o.get(k) for k in keys)
                    and number(old["stop_price"])==number(o["stop_price"])
                    for old,o in zip(owned,current)):
                 return self.qa('bracket_reconciliation',status='verified',
                                reason='durable_existing_bracket_match')
+            # Existing ownership is not evidence of who modified the trigger.
+            # Never overwrite an acknowledged receipt with an observation.
+            if protection_ok and all(old is not None for old in owned):
+                def review(reason, **extra):
+                    return self.qa("bracket_reconciliation",status="review_required",
+                                   reason=reason,execution_effect="none",**extra)
+                if not all(all(old.get(k)==o.get(k) for k in keys)
+                           for old,o in zip(owned,current)):
+                    return review("owned_bracket_scope_changed")
+                if self.journal.pending():
+                    return review("external_amendment_pending_intents")
+                if not all(snapshot["identity"].get(k) is True for k in
+                           ("account_identity_verified","parent_membership_verified",
+                            "gold_main_isolation_verified")):
+                    return review("external_amendment_identity_unverified")
+                p=snapshot["positions"][0]
+                if p["size"]*saved["direction"]<=0 or abs(p["size"])>saved["maximum_size"]:
+                    return review("external_amendment_position_scope_changed")
+                changed=[(old,o) for old,o in zip(owned,current)
+                         if number(old["stop_price"])!=number(o["stop_price"])]
+                try:
+                    for old,o in changed:
+                        raw=self._recovery_read(snapshot,self.transport.get,
+                                                "/v2/orders/"+str(o["id"]))
+                        if "user_id" in raw and str(raw["user_id"])!=self.journal.account:
+                            return review("external_amendment_account_mismatch")
+                        observed=normalized_order(raw)
+                        if (any(observed.get(k)!=o.get(k) for k in keys)
+                                or number(observed["stop_price"])!=number(o["stop_price"])
+                                or observed["state"] not in ("open","pending")):
+                            return review("external_amendment_snapshot_disagreement")
+                    if len(changed)==1 and changed[0][1]["stop_order_type"]=="stop_loss_order":
+                        old,o=changed[0]
+                        tighter=(number(o["stop_price"])-number(old["stop_price"]))*p["size"]>0
+                        if tighter:
+                            return review("external_tighter_stop_observed",
+                                          prior_trigger=str(old["stop_price"]),
+                                          observed_trigger=str(o["stop_price"]),
+                                          protection_verified=True)
+                    return review("external_protection_change_requires_review")
+                except Exception as exc:
+                    return review("external_amendment_read_unverified",error_type=type(exc).__name__)
         stage='acknowledged_parent'
         try:
             # Closed parents can disappear from Delta's client-ID lookup. Use
