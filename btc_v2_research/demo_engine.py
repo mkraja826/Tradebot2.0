@@ -412,6 +412,19 @@ class Engine:
         fields=saved["entry_fields"];intent=saved["entry_intent"]
         def blocked(reason):
             return self.qa('bracket_reconciliation',status='blocked',reason=reason)
+        # Discovery is for unknown orders. Already acknowledged amendments
+        # must be compared to their durable order receipts, not initial prices.
+        # Never use this path to claim a new order or relax scope validation.
+        current=snapshot["orders"]
+        keys=("id","product_id","product_symbol","client_order_id","side",
+              "size","unfilled_size","reduce_only","stop_order_type","stop_trigger_method")
+        if len(current)==2 and self._protection(snapshot)["takeover_candidate"]:
+            owned=[self.journal.owned_order(o["id"]) for o in current]
+            if all(old is not None and all(old.get(k)==o.get(k) for k in keys)
+                   and number(old["stop_price"])==number(o["stop_price"])
+                   for old,o in zip(owned,current)):
+                return self.qa('bracket_reconciliation',status='verified',
+                               reason='durable_existing_bracket_match')
         stage='acknowledged_parent'
         try:
             # Closed parents can disappear from Delta's client-ID lookup. Use
