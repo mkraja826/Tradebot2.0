@@ -292,6 +292,37 @@ class EngineTests(unittest.TestCase):
         for oid in (200,201):self.assertIsNotNone(self.journal.owned_order(oid))
         self.assertTrue(self.journal.state('position')['position_seen'])
 
+    def test_durably_acknowledged_amended_bracket_is_not_rediscovered(self):
+        self.entry();self.atomic_children()
+        self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
+        self.venue.orders[200]["stop_price"]="59500"
+        self.journal.own(normalized_order(self.venue.orders[200]),"submitted")
+        before=len(self.venue.calls)
+        self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
+        report=next(r for r in self.journal.qa_recent() if r["event"]=="bracket_reconciliation")
+        self.assertEqual(report["reason"],"durable_existing_bracket_match")
+        self.assertEqual(len(self.venue.calls),before)
+
+    def test_durably_acknowledged_target_amendment_is_not_rediscovered(self):
+        self.entry();self.atomic_children()
+        self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
+        self.venue.orders[201]["stop_price"]="63000"
+        self.journal.own(normalized_order(self.venue.orders[201]),"submitted")
+        before=len(self.venue.calls)
+        self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
+        report=next(r for r in self.journal.qa_recent() if r["event"]=="bracket_reconciliation")
+        self.assertEqual(report["reason"],"durable_existing_bracket_match")
+        self.assertEqual(len(self.venue.calls),before)
+
+    def test_unacknowledged_changed_child_does_not_use_existing_match(self):
+        self.entry();self.atomic_children()
+        self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
+        self.venue.orders[200]["stop_price"]="59500"
+        self.engine.reconcile(self.snapshot())
+        report=next(r for r in self.journal.qa_recent() if r["event"]=="bracket_reconciliation")
+        self.assertEqual(report["reason"],"child_scope_size_or_trigger_mismatch")
+        self.assertEqual(self.journal.owned_order(200)["stop_price"],"59000")
+
     def test_iso_child_timestamps_are_accepted_in_the_original_entry_window(self):
         self.entry();self.atomic_children(created_at=datetime.fromtimestamp(NOW+.25,timezone.utc).isoformat())
         self.assertEqual(self.engine.reconcile(self.snapshot())['status'],'protected')
