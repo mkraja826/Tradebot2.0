@@ -25,6 +25,8 @@ from tradebot.fire_reconciliation import (
 from tradebot.isolated_dashboard import ACCOUNTS, _sqlite, _read_keyfile, _user_id
 from tradebot.signed_margin_mode import _parent_signed_subaccount_mode
 
+# Official reporting inception: 1 December 2026, 00:00 Asia/Kolkata.
+OFFICIAL_INCEPTION_US = 1796063400 * 1_000_000
 WINDOW_DAYS = 7
 WINDOW_US = WINDOW_DAYS * 86400 * 1_000_000
 MAX_RECEIPTS = 144
@@ -461,6 +463,15 @@ def collect_account_performance(broker, root, symbol, *, now=None):
         "window_days":WINDOW_DAYS,"is_account_net_realized_pnl":False,
         "is_verified_strategy_profitability":False,
         "history_truncated":overflow,
+        # A seven-day fetch can prove an inception-to-now total ONLY while
+        # its complete signed window includes the official inception instant.
+        # Once the rolling window moves past inception, withhold this field
+        # until an independently complete historical collector exists.
+        "official_since_inception_wallet": (
+            _cashflows(postings,start_us=OFFICIAL_INCEPTION_US,end_us=end)["last_7d"]
+            if start <= OFFICIAL_INCEPTION_US <= end else None
+        ),
+        "official_inception":_utc(OFFICIAL_INCEPTION_US),
         "wallet":_cashflows(postings,start_us=start,end_us=end),
         "cashflow_series":_cashflow_buckets(postings,start_us=start,end_us=end),
         "trade_distribution":_trade_distribution(trades,truncated=overflow),
