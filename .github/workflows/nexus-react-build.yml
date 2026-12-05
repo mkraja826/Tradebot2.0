@@ -25,3 +25,10 @@ jobs:
           if [ -f package-lock.json ]; then npm ci; else npm install --no-package-lock; fi
       - name: Typecheck and production build
         run: npm run build
+      - name: Upload compiled dashboard
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-react-dist
+          path: dashboard-next/dist/
+          if-no-files-found: error
+          retention-days: 7
