@@ -1,0 +1,30 @@
+name: NexusTrade dashboard date-range tests
+
+on:
+  push:
+    branches:
+      - feature/nexustrade-dashboard-v1-20261205
+    paths:
+      - "src/tradebot/dashboard_static/nexus-date-ranges.js"
+      - "tests/test_nexus_date_ranges.cjs"
+      - ".github/workflows/nexustrade-dashboard.yml"
+  pull_request:
+    paths:
+      - "src/tradebot/dashboard_static/nexus-date-ranges.js"
+      - "tests/test_nexus_date_ranges.cjs"
+      - ".github/workflows/nexustrade-dashboard.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  date-range-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test IST date filtering and verified trade calculations
+        run: node --test tests/test_nexus_date_ranges.cjs
