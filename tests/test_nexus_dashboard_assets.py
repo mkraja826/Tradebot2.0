@@ -57,11 +57,10 @@ class NexusTradeAssetTests(unittest.TestCase):
         source = files("tradebot").joinpath(
             "isolated_performance.py"
         ).read_text(encoding="utf-8")
-        self.assertIn("if start <= OFFICIAL_INCEPTION_US <= end else None", source)
-        self.assertIn(
-            "_cashflows(postings,start_us=OFFICIAL_INCEPTION_US,end_us=end)",
-            source,
-        )
+        self.assertIn("if recent_start_us <= OFFICIAL_INCEPTION_US:", source)
+        self.assertIn("broker.wallet_postings(OFFICIAL_INCEPTION_US, recent_start_us)", source)
+        self.assertIn('"history_unavailable"', source)
+        self.assertIn("OFFICIAL_MAX_HISTORY_DAYS = 30", source)
 
     def test_dashboard_withholds_missing_inception_wallet(self):
         js = files("tradebot").joinpath(
