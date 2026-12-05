@@ -18,6 +18,17 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 from http.server import ThreadingHTTPServer
+from tradebot.dashboard_export_adapter import read_dashboard_exports
+
+
+class _ExportSnapshot:
+    def __init__(self, directory):
+        self.directory = directory
+        self.performance = _StaticSnapshot({"mode": "read_only", "source": "isolated_signed_broker_performance", "stale": True, "accounts": {}, "is_mock": False})
+
+    def snapshot(self):
+        return read_dashboard_exports(self.directory)
+
 
 from tradebot.dashboard import create_handler
 
@@ -75,9 +86,13 @@ def _mock_isolated_accounts():
     return overview
 
 
-def build_state(*, broker_readonly=False, data_root=None, key_dir=None):
+def build_state(*, broker_readonly=False, data_root=None, key_dir=None, export_dir=None):
     """Create just read-only isolated account readers, never trade controllers."""
-    if not broker_readonly:
+    if export_dir is not None:
+        if broker_readonly or data_root is not None or key_dir is not None:
+            raise ValueError("Export mode cannot use broker credentials")
+        overview = _ExportSnapshot(export_dir)
+    elif not broker_readonly:
         if data_root is not None or key_dir is not None:
             raise ValueError("Mock preview may not use broker or VM filesystem paths")
         overview = _mock_isolated_accounts()
@@ -101,7 +116,7 @@ def build_state(*, broker_readonly=False, data_root=None, key_dir=None):
         snapshot=lambda: {"mode": "read_only",
                           "status": "staging_dashboard_only",
                           "trade_authorized": False,
-                          "is_mock": not broker_readonly},
+                          "is_mock": not broker_readonly and export_dir is None},
     )
 
 
@@ -112,6 +127,7 @@ def parse_args(argv=None):
                         help="Opt into real signed demo child account GETs")
     parser.add_argument("--ack-demo-readonly", action="store_true",
                         help="Confirm separate authorization for read-only broker staging")
+    parser.add_argument("--export-dir", help="Read-only existing dashboard export directory")
     parser.add_argument("--data-root")
     parser.add_argument("--key-dir")
     parser.add_argument("--check-only", action="store_true",
@@ -119,6 +135,8 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.port in _PROTECTED_PORTS or not (1024 <= args.port <= 65535):
         parser.error("Staging must use an unreserved loopback port 1024-65535")
+    if args.export_dir and (args.broker_readonly or args.data_root or args.key_dir):
+        parser.error("Export mode cannot use broker credentials")
     if args.broker_readonly != args.ack_demo_readonly:
         parser.error("Real demo mode requires both explicit opt-in flags")
     if args.broker_readonly:
@@ -133,7 +151,7 @@ def main(argv=None):
     args = parse_args(argv)
     if args.check_only:
         print(json.dumps({
-            "mode": "broker_readonly" if args.broker_readonly else "mock_only",
+            "mode": "exports_readonly" if args.export_dir else ("broker_readonly" if args.broker_readonly else "mock_only"),
             "bind_host": "127.0.0.1",
             "port": args.port,
             "read_only_http": True,
@@ -143,7 +161,7 @@ def main(argv=None):
         return 0
     state = build_state(
         broker_readonly=args.broker_readonly,
-        data_root=args.data_root, key_dir=args.key_dir)
+        data_root=args.data_root, key_dir=args.key_dir, export_dir=args.export_dir)
     server = ThreadingHTTPServer(
         ("127.0.0.1", args.port), create_handler(state, read_only=True))
     print("NexusTrade staging on loopback 127.0.0.1:" + str(args.port) +
