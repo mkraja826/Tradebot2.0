@@ -138,6 +138,23 @@
     if(tradeRange)box.append(elem("p","perf-footer",
       "Trade list filtered: "+tradeRange.startIST+" to "+tradeRange.endIST+
       " IST. Wallet totals and seven-day summary above are NOT date-filtered."));
+    if(tradeRange && trades.length){
+      const subset=window.NexusTradeDateRanges.verifiedSubset(trades);
+      const filtered=elem("div","perf-subset");
+      filtered.append(
+        cell("FILTERED VERIFIED TRADES",subset.verifiedTrades,
+          "Reconciled rows in selected dates; not complete account history"),
+        cell("FILTERED VERIFIED NET",amount(subset.netUSD),
+          "Verified subset only; not whole-account P&L"),
+        cell("FILTERED VERIFIED WIN RATE",
+          subset.winRatePct===null?"—":subset.winRatePct.toFixed(1)+"%",
+          "Reconciled rows only"),
+        cell("FILTERED UNVERIFIED ROWS",subset.unverifiedRows,
+          "Excluded from net and win-rate calculations"));
+      box.append(title("Selected trade-row subset",
+        "Not a complete wallet or account performance report"));
+      box.append(filtered);
+    }
     const ambiguous=trades.filter(v=>v.reason==="overlapping_external_postings").length;
     if(ambiguous)box.append(elem("p","perf-unavailable",
       ambiguous+" closed trades await independent broker wallet attribution. "+
@@ -146,7 +163,9 @@
     if(unlinked)box.append(elem("p","perf-unavailable",
       unlinked+" closed trades contain wallet postings without provable "+
       "trade ownership. Net results remain unknown, never zero."));
-    if(!trades.length)box.append(elem("div","perf-empty","No FIRE activity in the seven-day window"));
+    if(!trades.length)box.append(elem("div","perf-empty",tradeRange
+      ? "No recorded FIRE trade rows in the selected period (not proof of zero broker activity)"
+      : "No FIRE activity in the seven-day window"));
     else{
       const list=elem("div","perf-trade-list");
       trades.slice(0,4).forEach(v=>list.append(row(name,v)));
