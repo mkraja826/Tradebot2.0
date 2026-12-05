@@ -53,7 +53,7 @@
       second.append(elem("small","", "Broker-reconciled net USD"));
     } else if(data.reconciliation_status==="no_order"){
       second.append(elem("strong","perf-no-order","NO ORDER"));
-      second.append(elem("small","", "AI proposal did not execute"));
+      second.append(elem("small","", "Recorded attempt did not execute"));
     } else {
       second.append(elem("strong","perf-unverified","NOT VERIFIED"));
       const explanation=data.reason==="overlapping_external_postings"?
@@ -69,7 +69,7 @@
   const card=(name,data,stale=false,activity=null)=>{
     const box=elem("article","performance-card "+(name==="GOLD"?"perf-gold":"perf-btc"));
     const header=elem("div","perf-card-heading");
-    header.append(elem("h3","",name==="BTC"?"BTCUSD · GPT-6":"XAUTUSD · DeepSeek"),
+    header.append(elem("h3","",name==="BTC"?"BTCUSD · BTC V3.1":"XAUTUSD · Gold V2"),
       elem("span","perf-label",name+" isolated DEMO"));
     box.append(header);
     if(activity?.status==="available"){
@@ -97,7 +97,7 @@
     const figures=elem("div","perf-stats");
     figures.append(
       cell("POSTED NET CASHFLOW",valid?amount(p.posted_net_usd):"—",
-        "Account wallet · not AI trade P&L"),
+        "Account wallet · not strategy trade P&L"),
       cell("GROSS TRADING CASHFLOW",valid?amount(p.gross_cashflow_usd):"—",
         "Signed settlement postings"),
       cell("PAID FEES / REBATES",valid?amount(p.fees_usd):"—",
