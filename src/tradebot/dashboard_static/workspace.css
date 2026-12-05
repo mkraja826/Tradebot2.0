@@ -236,3 +236,40 @@ body{background:var(--ws-bg);color:var(--ws-text);color-scheme:dark}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
+
+/* NexusTrade read-only trade-history filter; responsive and accessible. */
+.nexus-range-notice{
+  color:#b8c6dc;font-size:12px;line-height:1.55;
+  padding:11px 14px;border:1px solid #293953;border-radius:10px;
+  background:#111a2a;margin:12px 0;
+}
+.nexus-trade-filter{
+  display:flex;align-items:center;flex-wrap:wrap;gap:10px;
+  margin:14px 0;padding:14px;border:1px solid #26334a;
+  border-radius:12px;background:#0f1420;
+}
+.nexus-trade-filter label{font-size:12px;color:#b8c6dc;font-weight:600}
+.nexus-trade-filter input[type="date"]{
+  min-width:148px;max-width:100%;box-sizing:border-box;
+  color:#edf2ff;background:#141b2b;border:1px solid #3a4a65;
+  border-radius:8px;padding:10px;font:inherit;color-scheme:dark;
+}
+.nexus-trade-filter button{
+  min-height:42px;padding:9px 13px;border-radius:8px;
+  border:1px solid #3b82f6;background:#1a3157;color:#e8f1ff;
+  cursor:pointer;font:inherit;font-weight:600;
+}
+.nexus-trade-filter button:hover{background:#254578}
+.nexus-trade-filter #nexus-trade-reset{
+  background:#151c2a;border-color:#39475c;
+}
+#nexus-trade-filter-status{
+  flex-basis:100%;font-size:12px;line-height:1.5;color:#b8c6dc;
+}
+@media(max-width:600px){
+  .nexus-trade-filter{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px}
+  .nexus-trade-filter label{grid-column:span 2}
+  .nexus-trade-filter input[type="date"]{grid-column:span 2;width:100%}
+  .nexus-trade-filter button{width:100%;font-size:12px;padding:10px 6px}
+  #nexus-trade-filter-status{grid-column:span 2}
+}
