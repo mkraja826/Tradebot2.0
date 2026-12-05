@@ -11,6 +11,8 @@ on:
       - "tests/test_nexus_date_ranges.cjs"
       - "tests/test_nexus_dashboard_assets.py"
       - "tests/test_isolated_performance.py"
+      - "scripts/verify_nexustrade_dashboard_endpoint.py"
+      - "tests/test_nexus_release_probe.py"
       - ".github/workflows/nexustrade-dashboard.yml"
   pull_request:
     paths:
@@ -20,6 +22,8 @@ on:
       - "tests/test_nexus_date_ranges.cjs"
       - "tests/test_nexus_dashboard_assets.py"
       - "tests/test_isolated_performance.py"
+      - "scripts/verify_nexustrade_dashboard_endpoint.py"
+      - "tests/test_nexus_release_probe.py"
       - ".github/workflows/nexustrade-dashboard.yml"
 
 permissions:
@@ -40,3 +44,8 @@ jobs:
         run: |
           node --check src/tradebot/dashboard_static/nexus-date-ranges.js
           node --check src/tradebot/dashboard_static/performance.js
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Offline dashboard release endpoint probe tests
+        run: python -m unittest discover -s tests -p test_nexus_release_probe.py -v
