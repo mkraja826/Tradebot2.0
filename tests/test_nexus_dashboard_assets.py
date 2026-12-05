@@ -102,6 +102,21 @@ class NexusTradeAssetTests(unittest.TestCase):
         self.assertIn("Missing or unclassified signed history", js)
         self.assertNotIn("place_order(", date_js)
 
+    def test_verified_trade_cohort_uses_signed_receipt_coverage(self):
+        root = files("tradebot").joinpath("dashboard_static")
+        js = root.joinpath("performance.js").read_text(encoding="utf-8")
+        helper = root.joinpath("nexus-date-ranges.js").read_text(encoding="utf-8")
+        self.assertIn("official_trade_cohorts", js)
+        self.assertIn("aggregateTradeCohorts", helper)
+        self.assertIn("Recorded request date (IST), NOT realized P&L", js)
+        self.assertIn("Only complete signed seven-day receipt coverage qualifies", js)
+        source = files("tradebot").joinpath(
+            "isolated_performance.py").read_text(encoding="utf-8")
+        self.assertIn("def _verified_trade_cohorts(", source)
+        self.assertIn('"date_basis": "fire_request_recorded_at_ist"', source)
+        self.assertIn('"is_full_strategy_profitability": False', source)
+        self.assertIn('if truncated:', source)
+
     def test_history_limit_is_disclosed(self):
         root = files("tradebot").joinpath("dashboard_static")
         html = root.joinpath("index.html").read_text(encoding="utf-8")
