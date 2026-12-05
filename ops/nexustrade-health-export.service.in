@@ -1,0 +1,24 @@
+[Unit]
+Description=NexusTrade sanitized read-only VM health export
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -B /opt/recover-dashboard/monitoring/nexustrade_health_export.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/recover-dashboard-current
+UMask=0027
+MemoryMax=96M
+CPUQuota=20%
+TasksMax=16
+TimeoutStartSec=90
+StandardOutput=journal
+StandardError=journal
+LogRateLimitIntervalSec=60s
+LogRateLimitBurst=20

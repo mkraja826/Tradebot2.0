@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from http.server import ThreadingHTTPServer
 from tradebot.dashboard_export_adapter import read_dashboard_exports, read_current_execution_exports
 from tradebot.dashboard_chart_adapter import DashboardChartAdapter
+from tradebot.dashboard_health_adapter import read_health_export
 
 
 class _ExportSnapshot:
@@ -117,6 +118,7 @@ def build_state(*, broker_readonly=False, data_root=None, key_dir=None, export_d
         isolated_accounts=overview,
         chart_desk=DashboardChartAdapter() if export_dir is not None else None,
         current_execution=(lambda: read_current_execution_exports(export_dir)) if export_dir is not None else None,
+        system_health=(lambda: read_health_export(export_dir)) if export_dir is not None else None,
         snapshot=lambda: {"mode": "read_only",
                           "status": "staging_dashboard_only",
                           "trade_authorized": False,

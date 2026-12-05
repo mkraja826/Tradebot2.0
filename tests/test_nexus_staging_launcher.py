@@ -15,9 +15,9 @@ from tradebot.nexus_staging import build_state, parse_args, main
 
 
 @contextmanager
-def mock_http_server():
+def mock_http_server(state=None):
     # Always returns unavailable financial metrics; no real credentials.
-    state = build_state()
+    state = build_state() if state is None else state
     srv = ThreadingHTTPServer(
         ("127.0.0.1", 0), create_handler(state, read_only=True))
     worker = Thread(target=srv.serve_forever, daemon=True)
@@ -31,6 +31,21 @@ def mock_http_server():
 
 
 class StagingLauncherTests(unittest.TestCase):
+    def test_health_export_route_is_readonly_and_sanitized(self):
+        import time
+        with TemporaryDirectory() as directory:
+            Path(directory, "health.json").write_text(json.dumps({
+                "generated": time.time(), "execution_effect": "none",
+                "source": "sanitized_vm_health", "services": [], "credential": "never-display"}))
+            with mock_http_server(build_state(export_dir=directory)) as host:
+                with urlopen(host + "/api/system-health", timeout=5) as r:
+                    report = json.load(r)
+                self.assertTrue(report["available"])
+                self.assertNotIn("never-display", json.dumps(report))
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(Request(host + "/api/system-health", data=b"", method="POST"), timeout=5)
+                self.assertEqual(error.exception.code, 405)
+
     def test_production_port_requires_exports_and_compiled_frontend(self):
         args = parse_args(["--production", "--port", "18766", "--export-dir", "/safe/exports",
                            "--react-dir", "/safe/react", "--allowed-host", "tradingbot.micirql.com"])
@@ -65,6 +80,7 @@ class StagingLauncherTests(unittest.TestCase):
             self.assertEqual(report["mode"], "read_only")
             self.assertTrue(report["is_mock"])
             for route in (
+                "/api/system-health", "/api/current-execution",
                 "/api/overview", "/api/chart-desk", "/api/candles",
                 "/api/fire", "/api/fire-preview",
                 "/api/risk/checkpoints",

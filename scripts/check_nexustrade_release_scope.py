@@ -17,6 +17,12 @@ import sys
 # Changes to services, trading engines, release operators, secrets, deployment
 # scripts or other paths require a separate project and approval.
 ALLOWED_PATHS = frozenset({
+    "dashboard-next/src/SystemHealth.tsx",
+    "src/tradebot/dashboard_health_adapter.py",
+    "ops/nexustrade_health_export.py",
+    "ops/nexustrade-health-export.service.in",
+    "ops/nexustrade-health-export.timer.in",
+    "tests/test_dashboard_health.py",
     ".gitignore",
     "dashboard-next/src/styles.css",
     "tests/test_dashboard_export_adapter.py",

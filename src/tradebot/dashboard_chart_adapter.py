@@ -48,6 +48,8 @@ class DashboardChartAdapter:
         quote = data.get("quote") or {}
         quote = {k: v for k, v in quote.items() if k in ("price", "time") and
                  type(v) in (int, float) and math.isfinite(v)} if isinstance(quote, dict) else {}
+        if quote.get("price", 0) <= 0 or not -10 <= now - quote.get("time", 0) <= 30:
+            quote = {}
         return {"symbol": symbol, "period": period, "bars": bars,
                 "quote": quote, "latest_candle_at": bars[-1][0], "received_at": now,
                 "source": "existing_loopback_chart_feed", "account": None}

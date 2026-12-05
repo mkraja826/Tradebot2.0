@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh NexusTrade sanitized VM health every minute
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=60s
+AccuracySec=1s
+Unit=nexustrade-health-export.service
+[Install]
+WantedBy=timers.target

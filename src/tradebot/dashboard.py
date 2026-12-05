@@ -434,13 +434,17 @@ def create_handler(state, *, allowed_hosts=None, read_only=False, react_dir=None
                 set(react_assets or ASSET_TYPES) |
                 {"/api/isolated/overview", "/api/isolated/performance"} |
                 ({"/api/current-execution"} if callable(getattr(state, "current_execution", None)) else set()) |
+                ({"/api/system-health"} if callable(getattr(state, "system_health", None)) else set()) |
                 ({"/api/chart-desk"} if getattr(state, "chart_desk", None) is not None else set())
             ):
                 # The staging handler must not expose legacy parent FIRE,
                 # order-review, chart replay, risk, or unknown GET routes.
                 self._headers(0, "text/plain; charset=utf-8", 404)
                 return
-            if path == "/api/current-execution" and callable(getattr(state, "current_execution", None)):
+            if path == "/api/system-health" and callable(getattr(state, "system_health", None)):
+                data = json.dumps(state.system_health(), separators=(",", ":"), allow_nan=False).encode()
+                mime = "application/json; charset=utf-8"
+            elif path == "/api/current-execution" and callable(getattr(state, "current_execution", None)):
                 data = json.dumps(state.current_execution(), separators=(",", ":"), allow_nan=False).encode()
                 mime = "application/json; charset=utf-8"
             elif path == "/api/overview":
