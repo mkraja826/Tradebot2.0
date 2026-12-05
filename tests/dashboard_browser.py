@@ -178,6 +178,17 @@ with sync_playwright() as p:
             "Official cash-flow totals withheld", exact=False).is_visible()
         page.locator("#performance-24h").click()
         assert page.locator("#analytics-cashflow-charts .viz-bar-button").count()==24
+        # Wallet period controls do not invent metrics without complete
+        # signed IST daily history in this deliberately incomplete fixture.
+        page.locator("#nexus-wallet-30d").click()
+        assert page.locator("#nexus-wallet-30d").get_attribute("aria-pressed")=="true"
+        assert "Selected-period wallet figures withheld" in first_card.inner_text()
+        page.locator("#nexus-wallet-start").fill("2026-12-01")
+        page.locator("#nexus-wallet-end").fill("2026-12-02")
+        page.locator("#nexus-wallet-apply").click()
+        assert "2026-12-01 to 2026-12-02" in page.locator(
+            "#nexus-wallet-status").inner_text()
+        assert "Selected-period wallet figures withheld" in first_card.inner_text()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         switch("activity")
         page.get_by_text("7 similar WAIT observations",exact=True).wait_for()
