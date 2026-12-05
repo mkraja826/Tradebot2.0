@@ -124,6 +124,15 @@
             <button id="performance-7d" type="button" aria-pressed="false">Last 7 days</button>
           </div>
           <p class="nexus-range-notice" role="note">Verified financial history is currently limited to the broker’s available seven-day window. 30-day and custom reports require extended signed history and are not yet available.</p>
+          <div class="nexus-trade-filter" role="group" aria-label="Verified trade list date filter">
+            <label for="nexus-trade-start">Trade list from (IST)</label>
+            <input id="nexus-trade-start" type="date" min="2026-12-01"/>
+            <label for="nexus-trade-end">To (IST)</label>
+            <input id="nexus-trade-end" type="date" min="2026-12-01"/>
+            <button id="nexus-trade-apply" type="button">Filter verified trade list</button>
+            <button id="nexus-trade-reset" type="button">Reset</button>
+            <span id="nexus-trade-filter-status" role="status" aria-live="polite">Trade list: complete available seven-day window</span>
+          </div>
           <div id="performance-grid" class="performance-grid" aria-live="polite">
             <div class="performance-card">BTC broker history loading…</div>
             <div class="performance-card">Gold broker history loading…</div>
