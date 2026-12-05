@@ -68,5 +68,69 @@
       winRatePct: verified.length ? 100 * wins / verified.length : null,
       unverifiedRows: rows.length - verified.length};
   }
-  return Object.freeze({parseISTDay, dayLabel, resolveRange, filterRows, verifiedSubset});
+  // Currency is aggregated as exact 18-place fixed-point integers.
+  // Never add JS floats to produce broker-reported accounting totals.
+  const USD_SCALE = 10n ** 18n;
+  function signedUSD(value) {
+    if (typeof value !== "string" || !/^[+-]?\\d+(?:\\.\\d{1,18})?$/.test(value))
+      throw new RangeError("Invalid signed wallet amount");
+    const sign = value[0] === "-" ? -1n : 1n;
+    const body = /^[+-]/.test(value) ? value.slice(1) : value;
+    const [whole, fractional = ""] = body.split(".");
+    return sign * (BigInt(whole) * USD_SCALE +
+      BigInt(fractional.padEnd(18, "0")));
+  }
+  function usdString(value) {
+    const minus = value < 0n ? "-" : "";
+    const abs = value < 0n ? -value : value;
+    const fractional = (abs % USD_SCALE).toString().padStart(18, "0")
+      .replace(/0+$/, "");
+    return minus + (abs / USD_SCALE).toString() +
+      (fractional ? "." + fractional : "");
+  }
+  function aggregateWalletDays(days, range, asOf) {
+    const withheld = (status) => Object.freeze({
+      status, posted_net_usd:null, gross_cashflow_usd:null,
+      fees_usd:null, funding_usd:null, covered_days:0, partial:false
+    });
+    if (!Array.isArray(days) || !range) return withheld("missing_coverage");
+    const start = Date.parse(range.startUTC), end = Date.parse(range.endExclusiveUTC);
+    const signedEnd = Date.parse(asOf);
+    if (![start, end, signedEnd].every(Number.isFinite) ||
+        start >= end || start > signedEnd) return withheld("missing_coverage");
+    const cutoff = Math.min(end, signedEnd + 1);
+    let cursor = start;
+    const selected = [];
+    for (const day of days) {
+      const begin = Date.parse(day?.start), finish = Date.parse(day?.end_exclusive);
+      if (!Number.isFinite(begin) || !Number.isFinite(finish))
+        return withheld("missing_coverage");
+      if (begin < start || begin >= cutoff) continue;
+      const target = Math.min(begin + DAY, cutoff);
+      // The broker timestamp may contain sub-millisecond microseconds;
+      // JS Date parsing truncates those, hence a 1 ms tolerance.
+      if (begin !== cursor || Math.abs(finish - target) > 1 ||
+          Boolean(day.partial) !== (target < begin + DAY))
+        return withheld("missing_coverage");
+      selected.push(day);
+      cursor = target;
+    }
+    if (cursor !== cutoff || !selected.length)
+      return withheld("missing_coverage");
+    if (selected.some(day => day.status !== "verified_posted_cashflow"))
+      return withheld("unclassified_postings");
+    const columns = ["posted_net_usd","gross_cashflow_usd",
+      "fees_usd","funding_usd"];
+    try {
+      const totals = Object.fromEntries(columns.map(key => [key,
+        usdString(selected.reduce((value, day) =>
+          value + signedUSD(day[key]), 0n))]));
+      return Object.freeze({status:"verified_posted_cashflow",
+        ...totals, covered_days:selected.length,
+        partial:cutoff < end});
+    } catch (_) {
+      return withheld("invalid_amount");
+    }
+  }
+  return Object.freeze({parseISTDay, dayLabel, resolveRange, filterRows, verifiedSubset, aggregateWalletDays});
 });
