@@ -15,6 +15,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from http.server import ThreadingHTTPServer
@@ -25,7 +26,7 @@ from tradebot.dashboard_chart_adapter import DashboardChartAdapter
 class _ExportSnapshot:
     def __init__(self, directory):
         self.directory = directory
-        self.performance = _StaticSnapshot({"mode": "read_only", "source": "isolated_signed_broker_performance", "stale": True, "accounts": {}, "is_mock": False})
+        self.performance = self
 
     def snapshot(self):
         return read_dashboard_exports(self.directory)
@@ -131,12 +132,21 @@ def parse_args(argv=None):
                         help="Confirm separate authorization for read-only broker staging")
     parser.add_argument("--export-dir", help="Read-only existing dashboard export directory")
     parser.add_argument("--react-dir", help="Explicit compiled React distribution directory")
+    parser.add_argument("--allowed-host", action="append", default=[],
+                        help="Exact additional hostname behind existing authenticated routing")
+    parser.add_argument("--production", action="store_true",
+                        help="Allow the existing dashboard port in export-only read-only mode")
     parser.add_argument("--data-root")
     parser.add_argument("--key-dir")
     parser.add_argument("--check-only", action="store_true",
                         help="Validate safe configuration without binding a port")
     args = parser.parse_args(argv)
-    if args.port in _PROTECTED_PORTS or not (1024 <= args.port <= 65535):
+    if args.production and (not args.export_dir or not args.react_dir or args.broker_readonly):
+        parser.error("Production requires read-only exports and compiled React assets")
+    if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", h)
+           or ".." in h for h in args.allowed_host):
+        parser.error("Allowed hosts must be exact lowercase DNS names, without ports or wildcards")
+    if (args.port in _PROTECTED_PORTS and not (args.production and args.port == 18766)) or not (1024 <= args.port <= 65535):
         parser.error("Staging must use an unreserved loopback port 1024-65535")
     if args.export_dir and (args.broker_readonly or args.data_root or args.key_dir):
         parser.error("Export mode cannot use broker credentials")
@@ -166,7 +176,8 @@ def main(argv=None):
         broker_readonly=args.broker_readonly,
         data_root=args.data_root, key_dir=args.key_dir, export_dir=args.export_dir)
     server = ThreadingHTTPServer(
-        ("127.0.0.1", args.port), create_handler(state, read_only=True, react_dir=args.react_dir))
+        ("127.0.0.1", args.port), create_handler(state, allowed_hosts=args.allowed_host,
+                                               read_only=True, react_dir=args.react_dir))
     print("NexusTrade staging on loopback 127.0.0.1:" + str(args.port) +
           " (broker_readonly=" + str(args.broker_readonly) + ")", flush=True)
     try:

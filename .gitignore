@@ -12,3 +12,7 @@ data/
 
 # Temporary Google GitHub Actions short-lived federated credential files
 gha-creds-*.json
+
+# Local dashboard build outputs
+dashboard-next/node_modules/
+dashboard-next/dist/

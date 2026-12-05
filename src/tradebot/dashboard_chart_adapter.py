@@ -1,6 +1,7 @@
 """Read-only candle proxy; no broker credentials or order routes."""
 import json
 import math
+import time
 from urllib.parse import urlencode
 from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler
 
@@ -25,7 +26,7 @@ class DashboardChartAdapter:
         if len(raw) > 1_000_000:
             raise ValueError("Oversized chart response")
         data = json.loads(raw)
-        if data.get("period") != period or not isinstance(data.get("bars"), list):
+        if data.get("symbol") != symbol or data.get("period") != period or not isinstance(data.get("bars"), list):
             raise ValueError("Invalid chart response")
         bars = []
         for row in data["bars"][:1000]:
@@ -39,5 +40,14 @@ class DashboardChartAdapter:
                 bars.append([t,o,h,l,c])
         if not bars:
             raise ValueError("No valid candles")
+        bars = sorted({row[0]: row for row in bars}.values(), key=lambda row: row[0])
+        step = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}[period]
+        now = time.time()
+        if not -30 <= now - bars[-1][0] <= step * 2 + 90:
+            raise ValueError("Stale or future candle feed")
+        quote = data.get("quote") or {}
+        quote = {k: v for k, v in quote.items() if k in ("price", "time") and
+                 type(v) in (int, float) and math.isfinite(v)} if isinstance(quote, dict) else {}
         return {"symbol": symbol, "period": period, "bars": bars,
+                "quote": quote, "latest_candle_at": bars[-1][0], "received_at": now,
                 "source": "existing_loopback_chart_feed", "account": None}

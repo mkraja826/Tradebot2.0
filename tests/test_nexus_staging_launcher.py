@@ -31,6 +31,16 @@ def mock_http_server():
 
 
 class StagingLauncherTests(unittest.TestCase):
+    def test_production_port_requires_exports_and_compiled_frontend(self):
+        args = parse_args(["--production", "--port", "18766", "--export-dir", "/safe/exports",
+                           "--react-dir", "/safe/react", "--allowed-host", "tradingbot.micirql.com"])
+        self.assertEqual(args.allowed_host, ["tradingbot.micirql.com"])
+        for extra in (["--production"], ["--production", "--export-dir", "/safe/exports"],
+                      ["--allowed-host", "*"], ["--allowed-host", "example.com:443"],
+                      ["--production", "--port", "18768", "--export-dir", "/safe/exports", "--react-dir", "/safe/react"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                parse_args(extra)
+
     def test_default_state_fails_closed_with_no_signed_financial_evidence(self):
         with patch.dict("os.environ", {}, clear=True):
             state = build_state()

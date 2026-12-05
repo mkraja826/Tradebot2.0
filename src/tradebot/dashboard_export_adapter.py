@@ -2,7 +2,7 @@
 import json
 import math
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 START = 1796063400
@@ -92,6 +92,10 @@ def read_dashboard_exports(directory, *, now=None):
             "net_posted_trading_cashflow_usd")}
         result["wallet"]["basis"] = "account_postings_not_strategy_pnl"
         result["wallet"]["opening_equity_verified"] = w.get("opening_equity_verified") is True
+        result["wallet"]["observed_at"] = _number(w.get("observed_at"))
+        totals = w.get("posting_totals_usd") or {}
+        result["wallet"]["funding_postings_usd"] = _number(totals.get("funding"))
+        result["wallet"]["commission_postings_usd"] = _number(totals.get("commission"))
         result["status"] = "wallet_observed"
         matches = [r for r in rows if isinstance(r, dict) and r.get("symbol") == symbol] if isinstance(rows, list) else []
         if len(matches) != 1:
@@ -105,9 +109,25 @@ def read_dashboard_exports(directory, *, now=None):
             "position_count": _number(row.get("position_count")),
             "open_order_count": _number(row.get("open_order_count")),
             "history_complete_reported": row.get("history_complete") is True,
+            "observed_at": observed,
+            "positions": [{k: _number(p.get(k)) for k in
+                           ("quantity", "entry_price", "mark_price", "unrealized_pnl")}
+                          for p in (row.get("positions") or []) if isinstance(p, dict)],
+            "protective_orders": [{**{k: _number(p.get(k)) for k in ("matching_quantity", "trigger")},
+                                   **{k: p.get(k) if isinstance(p.get(k), bool) else None
+                                      for k in ("reduce_only", "valid_trigger")},
+                                   "side": p.get("side") if p.get("side") in ("buy", "sell") else None,
+                                   "type": p.get("type") if p.get("type") in ("stop_loss_order", "take_profit_order", "stop_loss", "take_profit") else None}
+                                  for p in (row.get("legs") or []) if isinstance(p, dict)],
         }
         result["observed_history"] = _observed_episodes(row, now)
         result["status"] = "wallet_and_execution_observed"
     return {"mode": "read_only", "source": "existing_dashboard_exports",
             "is_mock": False, "start": START, "accounts": accounts,
+            "checked_at": datetime.fromtimestamp(now, timezone.utc).isoformat(),
+            "current_generated_at": current.get("generated") if current else None,
+            "wallet_generated_at": wallet.get("generated") if wallet else None,
+            "official_inception": "2026-11-30T18:30:00+00:00",
+            "performance_basis": "observed_open_time_episodes_not_official_fire_cohorts",
+            "complete_strategy_pnl": None,
             "stale": current is None or wallet is None}
