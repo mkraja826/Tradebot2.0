@@ -1,0 +1,156 @@
+"""Isolated, loopback-only NexusTrade dashboard staging server.
+
+This is a separate candidate entrypoint. It NEVER instantiates DashboardData,
+FIRE execution controllers, or background order/market-data workers.
+
+Default --mock-only mode returns explicitly UNAVAILABLE synthetic account
+evidence. It is not suitable for financial sign-off. --broker-readonly mode
+requires a separate, specifically approved run with child-account access;
+only the existing IsolatedAccountsDashboard read-only clients are constructed.
+
+No service deployment, systemd changes, credential copying, proxy changes
+or engine lifecycle changes are performed by this module.
+"""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from http.server import ThreadingHTTPServer
+
+from tradebot.dashboard import create_handler
+
+
+DEFAULT_STAGING_PORT = 18767
+_PROTECTED_PORTS = frozenset((18766, 8765))
+
+
+class _StaticSnapshot:
+    def __init__(self, report):
+        self._report = report
+
+    def snapshot(self):
+        return self._report
+
+
+def _mock_isolated_accounts():
+    now = datetime.now(timezone.utc).isoformat()
+    accounts = {}
+    financials = {}
+    for label, symbol in (("BTC", "BTCUSD"), ("GOLD", "XAUTUSD")):
+        accounts[label] = {
+            "status": "unavailable", "symbol": symbol,
+            "reason": "synthetic_preview_no_broker",
+            "realized_pnl_verified": False,
+            "positions": None, "open_orders": None,
+        }
+        financials[label] = {
+            "status": "unavailable", "symbol": symbol,
+            "reason": "synthetic_preview_no_signed_history",
+            "official_inception": "2026-11-30T18:30:00+00:00",
+            "official_since_inception_status": "history_unavailable",
+            "official_trade_history_status": "official_trade_evidence_unavailable",
+            "official_wallet_date_basis": "signed_broker_posting_time",
+            "official_trade_date_basis": "fire_request_recorded_at_ist",
+            "official_trade_excludes_pre_inception_requests": True,
+            "official_since_inception_wallet": None,
+            "official_trade_cohorts": None,
+            "is_account_net_realized_pnl": False,
+        }
+    overview = _StaticSnapshot({
+        "mode": "read_only", "source": "isolated_child_accounts",
+        "checked_at": now, "accounts": accounts,
+        "is_mock": True, "realized_pnl_verified": False,
+    })
+    overview.performance = _StaticSnapshot({
+        "mode": "read_only",
+        "source": "isolated_signed_broker_performance",
+        "checked_at": now, "stale": True,
+        "accounts": financials, "is_mock": True,
+        "is_account_net_realized_pnl": False,
+    })
+    return overview
+
+
+def build_state(*, broker_readonly=False, data_root=None, key_dir=None):
+    """Create just read-only isolated account readers, never trade controllers."""
+    if not broker_readonly:
+        if data_root is not None or key_dir is not None:
+            raise ValueError("Mock preview may not use broker or VM filesystem paths")
+        overview = _mock_isolated_accounts()
+    else:
+        if data_root is None or key_dir is None:
+            raise ValueError("Read-only child data and credential directories required")
+        root = Path(data_root)
+        keys = Path(key_dir)
+        if (not root.is_dir() or root.is_symlink() or
+                not keys.is_dir() or keys.is_symlink() or
+                not (root / "btc-isolated").is_dir() or
+                not (root / "gold-isolated").is_dir()):
+            raise ValueError("Required isolated child account directories unavailable")
+        if not (os.environ.get("DELTA_DEMO_API_KEY") and
+                os.environ.get("DELTA_DEMO_API_SECRET")):
+            raise ValueError("Read-only signed parent identity not configured")
+        from tradebot.isolated_dashboard import IsolatedAccountsDashboard
+        overview = IsolatedAccountsDashboard(root, key_dir=keys)
+    return SimpleNamespace(
+        isolated_accounts=overview,
+        snapshot=lambda: {"mode": "read_only",
+                          "status": "staging_dashboard_only",
+                          "trade_authorized": False,
+                          "is_mock": not broker_readonly},
+    )
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=DEFAULT_STAGING_PORT)
+    parser.add_argument("--broker-readonly", action="store_true",
+                        help="Opt into real signed demo child account GETs")
+    parser.add_argument("--ack-demo-readonly", action="store_true",
+                        help="Confirm separate authorization for read-only broker staging")
+    parser.add_argument("--data-root")
+    parser.add_argument("--key-dir")
+    parser.add_argument("--check-only", action="store_true",
+                        help="Validate safe configuration without binding a port")
+    args = parser.parse_args(argv)
+    if args.port in _PROTECTED_PORTS or not (1024 <= args.port <= 65535):
+        parser.error("Staging must use an unreserved loopback port 1024-65535")
+    if args.broker_readonly != args.ack_demo_readonly:
+        parser.error("Real demo mode requires both explicit opt-in flags")
+    if args.broker_readonly != bool(args.data_root and args.key_dir):
+        parser.error("Broker mode requires both --data-root and --key-dir")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if args.check_only:
+        print(json.dumps({
+            "mode": "broker_readonly" if args.broker_readonly else "mock_only",
+            "bind_host": "127.0.0.1",
+            "port": args.port,
+            "read_only_http": True,
+            "orders_permitted": False,
+            "creates_service_or_deployment": False,
+        }, sort_keys=True))
+        return 0
+    state = build_state(
+        broker_readonly=args.broker_readonly,
+        data_root=args.data_root, key_dir=args.key_dir)
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", args.port), create_handler(state, read_only=True))
+    print("NexusTrade staging on loopback 127.0.0.1:" + str(args.port) +
+          " (broker_readonly=" + str(args.broker_readonly) + ")", flush=True)
+    try:
+        server.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
