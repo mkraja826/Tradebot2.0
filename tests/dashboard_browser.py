@@ -169,7 +169,13 @@ with sync_playwright() as p:
         page.locator("#performance-7d").click()
         assert page.locator("#performance-7d").get_attribute("aria-pressed")=="true"
         assert page.locator("#analytics-cashflow-charts .viz-bar-button").count()==14
-        assert page.locator("#performance-grid .performance-card").first.get_by_text("$14.25").is_visible()
+        # The fixture does not provide a signed 7-day window_start, so the
+        # new Dec 1 official-period safeguard must withhold 7-day wallet
+        # totals instead of showing an unprovable $14.25.
+        first_card = page.locator("#performance-grid .performance-card").first
+        assert "$14.25" not in first_card.inner_text()
+        assert first_card.get_by_text(
+            "Official cash-flow totals withheld", exact=False).is_visible()
         page.locator("#performance-24h").click()
         assert page.locator("#analytics-cashflow-charts .viz-bar-button").count()==24
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
