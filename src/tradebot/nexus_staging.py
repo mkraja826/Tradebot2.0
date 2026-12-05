@@ -19,6 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from http.server import ThreadingHTTPServer
 from tradebot.dashboard_export_adapter import read_dashboard_exports
+from tradebot.dashboard_chart_adapter import DashboardChartAdapter
 
 
 class _ExportSnapshot:
@@ -113,6 +114,7 @@ def build_state(*, broker_readonly=False, data_root=None, key_dir=None, export_d
         overview = IsolatedAccountsDashboard(root, key_dir=keys)
     return SimpleNamespace(
         isolated_accounts=overview,
+        chart_desk=DashboardChartAdapter() if export_dir is not None else None,
         snapshot=lambda: {"mode": "read_only",
                           "status": "staging_dashboard_only",
                           "trade_authorized": False,
