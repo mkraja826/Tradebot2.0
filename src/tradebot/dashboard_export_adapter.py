@@ -131,3 +131,31 @@ def read_dashboard_exports(directory, *, now=None):
             "performance_basis": "observed_open_time_episodes_not_official_fire_cohorts",
             "complete_strategy_pnl": None,
             "stale": current is None or wallet is None}
+
+
+def read_current_execution_exports(directory, *, now=None):
+    """Existing analytics connector contract, using only sanitized history.
+
+    Historical evidence is independently dated; unavailable live execution
+    telemetry must not erase still-fresh observed history or imply flatness.
+    """
+    now = time.time() if now is None else now
+    current = _read(directory, "current.json", now, 90, "start", START)
+    markets = []
+    rows = current.get("markets") if current else None
+    for account, symbol in SYMBOLS.items():
+        matches = [r for r in rows if isinstance(r, dict) and r.get("symbol") == symbol] if isinstance(rows, list) else []
+        row = matches[0] if len(matches) == 1 else {}
+        history = _observed_episodes(row, now)
+        markets.append({
+            "symbol": symbol,
+            "engine": "BTC V3.1" if account == "BTC" else "Gold V2",
+            "available": history is not None,
+            "status": "observed_history_only" if history is not None else "history_unavailable_or_stale",
+            "history_complete": history["history_complete_reported"] if history else False,
+            "performance": {"basis": "Observed episodes entered since December 1; not reconciled strategy P&L.",
+                            "episodes": history["episodes"]} if history else None,
+        })
+    return {"start": START, "generated": current.get("generated") if current else None,
+            "stale": current is None, "markets": markets,
+            "execution_effect": "none"}

@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from tradebot.dashboard_export_adapter import read_dashboard_exports,START
+from tradebot.dashboard_export_adapter import read_dashboard_exports,read_current_execution_exports,START
 
 class ExportReadOnlyTests(unittest.TestCase):
  def files(self,directory,now):
@@ -26,5 +26,19 @@ class ExportReadOnlyTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as directory:
    now=START+1000;self.files(directory,now);r=read_dashboard_exports(directory,now=now+500)
    self.assertTrue(r['stale']);self.assertIsNone(r['accounts']['BTC']['wallet'])
+
+ def test_connector_history_survives_missing_live_telemetry_without_leaking_fields(self):
+  with tempfile.TemporaryDirectory() as directory:
+   now=START+1000;self.files(directory,now)
+   p=Path(directory,'current.json');current=json.loads(p.read_text())
+   current['markets'][0]['available']=False
+   p.write_text(json.dumps(current))
+   r=read_current_execution_exports(directory,now=now)
+   self.assertFalse(r['stale']);btc,gold=r['markets']
+   self.assertTrue(btc['available']);self.assertFalse(gold['available'])
+   self.assertEqual(len(btc['performance']['episodes']),1)
+   self.assertNotIn('credential',json.dumps(r));self.assertNotIn('positions',btc)
+   stale=read_current_execution_exports(directory,now=now+100)
+   self.assertTrue(stale['stale']);self.assertFalse(stale['markets'][0]['available'])
 
 if __name__=='__main__':unittest.main()
