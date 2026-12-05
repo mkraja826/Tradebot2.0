@@ -138,7 +138,16 @@
     if(tradeRange)box.append(elem("p","perf-footer",
       "Trade list filtered: "+tradeRange.startIST+" to "+tradeRange.endIST+
       " IST. Wallet totals and seven-day summary above are NOT date-filtered."));
-    if(tradeRange && trades.length){
+    const tradeRowsComplete=data.history_truncated!==true &&
+      Number.isSafeInteger(data.fire_trade_count_in_window) &&
+      data.fire_trade_count_in_window===allTrades.length;
+    if(tradeRange && !tradeRowsComplete){
+      box.append(elem("p","perf-unavailable",
+        "Filtered trade profitability withheld: broker report contains only a "+
+        "limited trade-row sample or truncated receipt history. "+
+        "Showing matching rows for inspection only."));
+    }
+    if(tradeRange && trades.length && tradeRowsComplete){
       const subset=window.NexusTradeDateRanges.verifiedSubset(trades);
       const filtered=elem("div","perf-subset");
       filtered.append(
