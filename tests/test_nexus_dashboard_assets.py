@@ -131,6 +131,20 @@ class NexusTradeAssetTests(unittest.TestCase):
         self.assertIn("official_trade_history_status", js)
         self.assertIn("Recent seven-day results remain independent", js)
 
+    def test_read_only_provenance_separates_december_cohorts_from_wallet_postings(self):
+        source = files("tradebot").joinpath(
+            "isolated_performance.py").read_text(encoding="utf-8")
+        ui = files("tradebot").joinpath(
+            "dashboard_static", "performance.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"official_wallet_date_basis":"signed_broker_posting_time"', source)
+        self.assertIn('"official_wallet_can_include_carry_in_settlements":True', source)
+        self.assertIn('"official_trade_excludes_pre_inception_requests":True', source)
+        self.assertIn('"inception_policy": "exclude_requests_recorded_before_dec_1_ist"', source)
+        self.assertIn("pre-inception requests excluded even if they close later", ui)
+        self.assertIn("carry-in settlements, open-position fees and funding", ui)
+        self.assertIn("These two results must not be compared as equal P&L", ui)
+
     def test_history_limit_is_disclosed(self):
         root = files("tradebot").joinpath("dashboard_static")
         html = root.joinpath("index.html").read_text(encoding="utf-8")
