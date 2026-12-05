@@ -2,6 +2,7 @@
 import json
 import math
 import time
+from datetime import datetime
 from pathlib import Path
 
 START = 1796063400
@@ -31,6 +32,45 @@ def _read(directory, name, now, max_age, start_key, start):
         return data
     except (OSError, ValueError, TypeError, AttributeError):
         return None
+
+def _timestamp(value):
+    if isinstance(value, str):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return dt.timestamp() if dt.tzinfo is not None else None
+        except (ValueError, OverflowError):
+            return None
+    return _number(value)
+
+def _observed_episodes(row, now):
+    performance = row.get("performance")
+    if not isinstance(performance, dict):
+        return None
+    history_at = _number(row.get("history_observed_at"))
+    if history_at is None or not -30 <= now - history_at <= 420:
+        return None
+    episodes = performance.get("episodes")
+    if not isinstance(episodes, list):
+        return None
+    output = []
+    for item in episodes:
+        if not isinstance(item, dict) or item.get("carry_in") is not False:
+            continue
+        opened, closed = _timestamp(item.get("opened")), _timestamp(item.get("closed"))
+        if opened is None or closed is None or not START <= opened <= closed <= now + 30:
+            continue
+        direction = str(item.get("direction", "")).upper()
+        if direction not in ("LONG", "SHORT"):
+            continue
+        output.append({"opened": opened, "closed": closed, "direction": direction,
+                       "quantity": _number(item.get("quantity")),
+                       "entry_price": _number(item.get("entry_price")),
+                       "net_before_funding": _number(item.get("net_before_funding")),
+                       "fees": _number(item.get("fees"))})
+    return {"basis": "observed_open_time_episodes_not_official_fire_cohorts",
+            "history_complete_reported": row.get("history_complete") is True,
+            "funding_reconciled": False, "wallet_reconciled": False,
+            "episodes": output}
 
 def read_dashboard_exports(directory, *, now=None):
     """Return observed snapshots, not signed trade reconciliation."""
@@ -66,6 +106,7 @@ def read_dashboard_exports(directory, *, now=None):
             "open_order_count": _number(row.get("open_order_count")),
             "history_complete_reported": row.get("history_complete") is True,
         }
+        result["observed_history"] = _observed_episodes(row, now)
         result["status"] = "wallet_and_execution_observed"
     return {"mode": "read_only", "source": "existing_dashboard_exports",
             "is_mock": False, "start": START, "accounts": accounts,
