@@ -21,7 +21,7 @@ ALLOWED_PATHS = frozenset({
     "dashboard-next/src/styles.css",
     "tests/test_dashboard_export_adapter.py",
     "docs/NEXUSTRADE_PRODUCTION_DEPLOYMENT_20261205.md",
-    "ops/nexustrade-dashboard.service",
+    "ops/nexustrade-dashboard.service.in",
     "dashboard-next/src/TradingChart.tsx",
     ".github/workflows/nexus-react-build.yml",
     "dashboard-next/src/EngineMonitor.tsx",
@@ -118,3 +118,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
