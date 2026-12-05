@@ -273,3 +273,17 @@ body{background:var(--ws-bg);color:var(--ws-text);color-scheme:dark}
   .nexus-trade-filter button{width:100%;font-size:12px;padding:10px 6px}
   #nexus-trade-filter-status{grid-column:span 2}
 }
+
+/* Official IST wallet period: distinguish selected read-only report. */
+.nexus-trade-filter>strong{
+  color:#dce6ff;font-size:12px;letter-spacing:.05em;flex-basis:100%;
+}
+.nexus-trade-filter button[aria-pressed="true"]{
+  background:linear-gradient(110deg,#254c89,#463078);
+  border-color:#8b5cf6;color:#fff;
+}
+.nexus-daily-history .perf-trade-list{padding:10px 0}
+.nexus-daily-history .perf-trade{margin:6px 0}
+@media(max-width:600px){
+  .nexus-trade-filter>strong{grid-column:span 2}
+}
