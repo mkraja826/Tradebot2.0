@@ -36,6 +36,7 @@ ALLOWED_PATHS = frozenset({
     "tests/test_nexus_date_ranges.cjs",
     "tests/test_nexus_release_probe.py",
     "tests/test_nexus_release_scope.py",
+    "tests/test_nexus_staging_preview.py",
 })
 REQUIRED_PATHS = frozenset({
     "src/tradebot/dashboard_static/nexus-date-ranges.js",
