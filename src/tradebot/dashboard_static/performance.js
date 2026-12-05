@@ -231,12 +231,22 @@
           box.append(elem("p","perf-unavailable",
             "Selected trade cohort profitability withheld ("+
             String(cohort.status).replace(/_/g," ")+
-            "). Only complete signed seven-day receipt coverage qualifies."));
+            "). Complete signed FIRE receipts and broker history for "+
+            "the selected dates are required."));
         }
       }catch(_){
         box.append(elem("p","perf-unavailable",
           "Selected trade cohort unavailable for these dates."));
       }
+    }
+    if(data.official_trade_history_status &&
+       !["complete_signed_official_trade_cohorts","complete_official_receipts"]
+          .includes(data.official_trade_history_status)){
+      box.append(elem("p","perf-footer",
+        "Extended FIRE evidence: "+
+        String(data.official_trade_history_status)
+          .replace(/[^a-z_]/g,"").replace(/_/g," ")+
+        ". Recent seven-day results remain independent."));
     }
     const istDays=data.official_ist_daily_wallet;
     if(data.official_since_inception_status==="complete_signed_history" &&
