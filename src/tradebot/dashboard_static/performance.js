@@ -203,9 +203,15 @@
           Date.parse(accounts[k].as_of)));
         if(!Number.isFinite(earliest)||!Number.isFinite(latest)||
            Date.parse(range.startUTC)<earliest ||
-           Date.parse(range.endExclusiveUTC)>latest)
+           Date.parse(range.startUTC)>latest)
           throw new Error("Selected dates exceed complete signed broker history");
-        tradeRange=range;
+        // Today is an incomplete calendar day: never claim future evidence.
+        // Cap filtering to the latest signed timestamp shared by both accounts.
+        const boundedEnd=Math.min(Date.parse(range.endExclusiveUTC),latest);
+        if(boundedEnd<=Date.parse(range.startUTC))
+          throw new Error("No signed broker history in selected dates");
+        tradeRange=Object.freeze({...range,
+          endExclusiveUTC:new Date(boundedEnd+1).toISOString()});
         rangeStatus.textContent="Trade rows: "+range.startIST+" to "+range.endIST+
           " IST · seven-day wallet figures unchanged";
         render();
