@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh current demo execution dashboard evidence
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=30s
+AccuracySec=2s
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Read-only December demo wallet reporting
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -B /opt/recover-dashboard/december-wallet-export.py
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/recover-dashboard-current
+PrivateTmp=true
+NoNewPrivileges=true
+UMask=0027
+TimeoutStartSec=110

@@ -1,0 +1,14 @@
+[Unit]
+Description=Sanitized read-only current demo execution export
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -B /opt/recover-dashboard/current-execution-export.py
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/recover-dashboard-current
+PrivateNetwork=true
+PrivateTmp=true
+NoNewPrivileges=true
+UMask=0027
+TimeoutStartSec=20
