@@ -96,8 +96,17 @@
         "Signed broker history unavailable. Performance values are not zero."));
       return box;
     }
+    // Official reporting starts at Dec 1, 00:00 IST. Never present
+    // rolling wallet windows crossing inception as official performance.
+    const inception=Date.parse("2026-11-30T18:30:00.000Z");
+    const asOf=Date.parse(data.as_of);
+    const windowStart=Date.parse(data.window_start);
+    const periodStart=period==="last_24h" ? asOf-86400000 : windowStart;
+    const inceptionCovered=Number.isFinite(periodStart) &&
+      Number.isFinite(asOf) && periodStart>=inception;
     const p=data.wallet?.[period]||{};
-    const valid=p.status==="verified_posted_cashflow" &&
+    const valid=inceptionCovered &&
+      p.status==="verified_posted_cashflow" &&
       p.posted_net_usd!==null && p.posted_net_usd!==undefined;
     const figures=elem("div","perf-stats");
     figures.append(
@@ -110,7 +119,11 @@
       cell("FUNDING CASHFLOW",valid?amount(p.funding_usd):"—",
         "Signed amounts, not estimated"));
     box.append(figures);
-    if(!valid)box.append(elem("p","perf-unavailable",
+    if(!inceptionCovered)box.append(elem("p","perf-unavailable",
+      "Official cash-flow totals withheld: this rolling period overlaps "+
+      "experimental activity before 1 Dec 2026 IST. Inception-clipped "+
+      "signed broker reporting is not yet available."));
+    else if(!valid)box.append(elem("p","perf-unavailable",
       "Signed wallet categories are incomplete; totals intentionally withheld."));
     box.append(title("Verified closed-trade results","Last 7 days · audited subset"));
     const subset=elem("div","perf-subset");
