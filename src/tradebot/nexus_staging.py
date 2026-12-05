@@ -119,8 +119,11 @@ def parse_args(argv=None):
         parser.error("Staging must use an unreserved loopback port 1024-65535")
     if args.broker_readonly != args.ack_demo_readonly:
         parser.error("Real demo mode requires both explicit opt-in flags")
-    if args.broker_readonly != bool(args.data_root and args.key_dir):
-        parser.error("Broker mode requires both --data-root and --key-dir")
+    if args.broker_readonly:
+        if not args.data_root or not args.key_dir:
+            parser.error("Broker mode requires both --data-root and --key-dir")
+    elif args.data_root is not None or args.key_dir is not None:
+        parser.error("Mock-only mode rejects all broker filesystem flags")
     return args
 
 
