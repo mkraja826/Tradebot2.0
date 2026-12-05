@@ -1,0 +1,27 @@
+name: NexusTrade React build
+on:
+  push:
+    branches:
+      - feature/nexustrade-dashboard-v1-20261205
+  pull_request:
+    paths:
+      - 'dashboard-next/**'
+      - '.github/workflows/nexus-react-build.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard-next
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install frontend dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-package-lock; fi
+      - name: Typecheck and production build
+        run: npm run build
