@@ -109,13 +109,27 @@ class NexusTradeAssetTests(unittest.TestCase):
         self.assertIn("official_trade_cohorts", js)
         self.assertIn("aggregateTradeCohorts", helper)
         self.assertIn("Recorded request date (IST), NOT realized P&L", js)
-        self.assertIn("Only complete signed seven-day receipt coverage qualifies", js)
+        self.assertIn("Complete signed FIRE receipts and broker history for ", js)
         source = files("tradebot").joinpath(
             "isolated_performance.py").read_text(encoding="utf-8")
         self.assertIn("def _verified_trade_cohorts(", source)
         self.assertIn('"date_basis": "fire_request_recorded_at_ist"', source)
         self.assertIn('"is_full_strategy_profitability": False', source)
         self.assertIn('if truncated:', source)
+
+    def test_extended_trade_cohorts_require_read_only_complete_evidence(self):
+        source = files("tradebot").joinpath(
+            "isolated_performance.py").read_text(encoding="utf-8")
+        js = files("tradebot").joinpath(
+            "dashboard_static", "performance.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("def _read_official_trades(", source)
+        self.assertIn("MAX_OFFICIAL_LEDGER_SCAN = 4096", source)
+        self.assertIn("MAX_OFFICIAL_RECEIPTS = 144", source)
+        self.assertIn("def _official_trade_history(", source)
+        self.assertIn('"official_trade_history_status": official_trade_status', source)
+        self.assertIn("official_trade_history_status", js)
+        self.assertIn("Recent seven-day results remain independent", js)
 
     def test_history_limit_is_disclosed(self):
         root = files("tradebot").joinpath("dashboard_static")
