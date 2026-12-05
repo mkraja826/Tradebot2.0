@@ -436,7 +436,7 @@ class PerformanceTests(unittest.TestCase):
                     return ({
                         "time":row["created_at"],"is_net_realized_pnl":True,
                         "reconciliation_status":"broker_reconciled",
-                        "net_realized_pnl_usd":pnl}, ((claim,), (claim,))
+                        "net_realized_pnl_usd":pnl}, ((claim,), (claim,)))
                 # Test only the ownership-conflict combiner; the real
                 # _trade_result independently enforces signed order/fill
                 # and wallet reconciliation on production reports.
