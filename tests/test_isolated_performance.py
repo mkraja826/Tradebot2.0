@@ -106,6 +106,50 @@ class PerformanceTests(unittest.TestCase):
         self.assertTrue(all(method=="GET" for method,_ in broker.calls))
         self.assertNotIn("broker_order_id",json.dumps(report))
 
+    def test_official_december_1_wallet_excludes_experimental_postings(self):
+        """Signed broker wallet totals start at midnight IST on 1 December."""
+        from tradebot.isolated_performance import OFFICIAL_INCEPTION_US
+
+        class BoundaryBroker(CompleteReadOnlyBroker):
+            def wallet_postings(self, start, end):
+                assert end - start == 7 * 86400 * 1000000
+                postings = (
+                    (OFFICIAL_INCEPTION_US - 1, "100.00"),
+                    (OFFICIAL_INCEPTION_US, "20.00"),
+                    (OFFICIAL_INCEPTION_US + 1000000, "-3.00"),
+                )
+                return [
+                    {"id": str(800 + i), "created_at": stamp,
+                     "asset_symbol": "USD", "transaction_type": "cashflow",
+                     "amount": amount, "product_id": None, "meta_data": {}}
+                    for i, (stamp, amount) in enumerate(postings)
+                ]
+
+        now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        report = collect_account_performance(
+            BoundaryBroker(now), self.root, "BTCUSD", now=now)
+        self.assertEqual(
+            report["official_inception"], "2026-11-30T18:30:00+00:00")
+        official = report["official_since_inception_wallet"]
+        self.assertIsNotNone(official)
+        self.assertEqual(official["status"], "verified_posted_cashflow")
+        self.assertEqual(Decimal(official["posted_net_usd"]), Decimal("17"))
+        self.assertEqual(
+            Decimal(report["wallet"]["last_7d"]["posted_net_usd"]),
+            Decimal("117"))
+        self.assertFalse(official["is_verified_trade_pnl"])
+        self.assertFalse(official["is_strategy_attributed"])
+
+    def test_official_inception_total_is_withheld_without_complete_window(self):
+        """7-day-only history cannot establish a longer inception-to-date total."""
+        before = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+        after = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        for now in (before, after):
+            with self.subTest(now=now):
+                report = collect_account_performance(
+                    CompleteReadOnlyBroker(now), self.root, "BTCUSD", now=now)
+                self.assertIsNone(report["official_since_inception_wallet"])
+
     def test_unknown_posting_category_never_becomes_zero_pnl(self):
         stamp=int(self.now.timestamp()*1000000)
         out=_cashflows([{"at_us":stamp,"asset":"USD","type":"mystery",
