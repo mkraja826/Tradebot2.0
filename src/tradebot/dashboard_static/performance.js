@@ -8,6 +8,13 @@
   if (!root || !sync || !short || !long) return;
 
   let period="last_24h", current=null, tradeRange=null;
+  let walletSelection=Object.freeze({kind:"7d"});
+  const wallet7=document.getElementById("nexus-wallet-7d");
+  const wallet30=document.getElementById("nexus-wallet-30d");
+  const walletStart=document.getElementById("nexus-wallet-start");
+  const walletEnd=document.getElementById("nexus-wallet-end");
+  const walletApply=document.getElementById("nexus-wallet-apply");
+  const walletStatus=document.getElementById("nexus-wallet-status");
   const rangeStart=document.getElementById("nexus-trade-start");
   const rangeEnd=document.getElementById("nexus-trade-end");
   const applyRange=document.getElementById("nexus-trade-apply");
@@ -142,6 +149,49 @@
             "official wallet totals are withheld."
           : "Complete official inception-to-date broker wallet history "+
             "is not available; no total is inferred."));
+    }
+    // Selected-period wallet data comes from every IST day in complete
+    // signed history. Unknown days or missing coverage withhold all totals.
+    const periodApi=window.NexusTradeDateRanges;
+    if(periodApi?.aggregateWalletDays && periodApi?.resolveRange){
+      try{
+        const selectedRange=periodApi.resolveRange(walletSelection,
+          Date.parse(data.as_of));
+        const selectedWallet=periodApi.aggregateWalletDays(
+          data.official_since_inception_status==="complete_signed_history"
+            ? data.official_ist_daily_wallet:null,
+          selectedRange,data.as_of);
+        box.append(title("Official selected wallet period",
+          selectedRange.startIST+" – "+selectedRange.endIST+
+          " IST · signed broker account cashflow only"));
+        if(selectedWallet.status==="verified_posted_cashflow"){
+          const selectedStats=elem("div","perf-stats");
+          selectedStats.append(
+            cell("SELECTED NET CASHFLOW",amount(selectedWallet.posted_net_usd),
+              "Account wallet postings, NOT strategy P&L"),
+            cell("SELECTED GROSS CASHFLOW",amount(selectedWallet.gross_cashflow_usd),
+              "Complete signed broker period"),
+            cell("SELECTED FEES / REBATES",amount(selectedWallet.fees_usd),
+              "Signed wallet movements"),
+            cell("SELECTED FUNDING",amount(selectedWallet.funding_usd),
+              "Signed funding postings"));
+          box.append(selectedStats);
+          box.append(elem("p","perf-footer",
+            selectedWallet.covered_days+" IST calendar day(s) · "+
+            (selectedWallet.partial
+              ? "Latest day is partial through signed broker timestamp"
+              : "Complete selected calendar period")+
+            " · no cross-account totals"));
+        }else{
+          box.append(elem("p","perf-unavailable",
+            "Selected-period wallet figures withheld ("+
+            String(selectedWallet.status).replace(/_/g," ")+
+            "). Missing or unclassified signed history is never treated as zero."));
+        }
+      }catch(_){
+        box.append(elem("p","perf-unavailable",
+          "Selected-period wallet report unavailable for signed as-of date."));
+      }
     }
     const istDays=data.official_ist_daily_wallet;
     if(data.official_since_inception_status==="complete_signed_history" &&
@@ -286,6 +336,34 @@
   }
   short.addEventListener("click",()=>{period="last_24h";render();});
   long.addEventListener("click",()=>{period="last_7d";render();});
+
+  if(wallet7 && wallet30 && walletStart && walletEnd &&
+     walletApply && walletStatus){
+    const choosePeriod=(selection)=>{
+      walletSelection=Object.freeze(selection);
+      wallet7.setAttribute("aria-pressed",String(selection.kind==="7d"));
+      wallet30.setAttribute("aria-pressed",String(selection.kind==="30d"));
+      walletStatus.textContent=selection.kind==="custom"
+        ? "Official wallet dates: "+selection.start+" to "+selection.end+
+          " IST · full signed history required"
+        : "Official wallet period: "+(selection.kind==="7d"?"7":"30")+
+          " IST days, clipped at 1 Dec 2026 · signed data only";
+      render();
+    };
+    wallet7.addEventListener("click",()=>choosePeriod({kind:"7d"}));
+    wallet30.addEventListener("click",()=>choosePeriod({kind:"30d"}));
+    walletApply.addEventListener("click",()=>{
+      try{
+        const selection={kind:"custom",start:walletStart.value,end:walletEnd.value};
+        if(!window.NexusTradeDateRanges?.resolveRange)
+          throw new Error("Wallet date filtering is unavailable");
+        window.NexusTradeDateRanges.resolveRange(selection);
+        choosePeriod(selection);
+      }catch(error){
+        walletStatus.textContent=String(error.message||"Invalid wallet date range");
+      }
+    });
+  }
 
   if(applyRange && resetRange && rangeStart && rangeEnd && rangeStatus){
     applyRange.addEventListener("click",()=>{
