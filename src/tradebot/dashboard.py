@@ -411,6 +411,14 @@ def create_handler(state, *, allowed_hosts=None, read_only=False):
                     self.wfile.write(data)
                 return
             path = urlsplit(self.path).path
+            if read_only and path not in (
+                set(ASSET_TYPES) |
+                {"/api/isolated/overview", "/api/isolated/performance"}
+            ):
+                # The staging handler must not expose legacy parent FIRE,
+                # order-review, chart replay, risk, or unknown GET routes.
+                self._headers(0, "text/plain; charset=utf-8", 404)
+                return
             if path == "/api/overview":
                 data = json.dumps(state.snapshot(), separators=(",", ":")).encode()
                 mime = "application/json; charset=utf-8"
