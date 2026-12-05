@@ -413,7 +413,8 @@ def create_handler(state, *, allowed_hosts=None, read_only=False):
             path = urlsplit(self.path).path
             if read_only and path not in (
                 set(ASSET_TYPES) |
-                {"/api/isolated/overview", "/api/isolated/performance"}
+                {"/api/isolated/overview", "/api/isolated/performance"} |
+                ({"/api/chart-desk"} if getattr(state, "chart_desk", None) is not None else set())
             ):
                 # The staging handler must not expose legacy parent FIRE,
                 # order-review, chart replay, risk, or unknown GET routes.
