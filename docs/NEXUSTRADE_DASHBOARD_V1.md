@@ -47,3 +47,14 @@ Build a mobile-first, dark-first institutional trading dashboard for isolated BT
 4. Implement analytics, reconciliation, stale/error states and accessibility.
 5. Run tests and prepare screenshot-based review.
 6. Request explicit deployment approval.
+
+
+## Official analytics inception — 1 December 2026 IST
+
+- The first eligible reporting instant is **2026-12-01 00:00 Asia/Kolkata** (2026-11-30T18:30:00Z).
+- All earlier trades, cashflows, and performance belong to experimentation and MUST be excluded from official dashboard-period metrics.
+- BTC V3.1 and Gold V2 remain isolated; never aggregate their signed broker evidence into a fabricated account-level figure.
+- The 7-day, 30-day, and custom filters clip their start to this inception date. A 30-day label does not imply 30 days of collected evidence.
+- Historical totals may be displayed only when the broker confirms complete, signed evidence for the selected period. Never extrapolate missing days or infer zero results from missing history.
+- The current seven-day signed backend window and 40-row trade presentation sample remain explicit limitations pending extended-history implementation.
+- This is a read-only dashboard policy; no trading engine, order, strategy, or service change is authorized.
