@@ -1,9 +1,9 @@
 # NexusTrade AI dashboard — isolated release candidate checklist
 
-**Status:** Candidate source prepared for review, **NOT deployed**. The
-approved target is a read-only dashboard process. The user has not
-authorized a merge, VM deployment, service restart, live broker change,
-or trading-engine release in this stage.
+**Status:** An isolated **mock-only** staging service is running on the VM;
+the candidate is **NOT deployed to production**, and real broker reconciliation
+has not been authorized or commissioned in the staging process. Existing
+dashboard and BTC/Gold engines have not been restarted or changed.
 
 ## Source boundary and acceptance
 
@@ -86,6 +86,40 @@ market-chart and parent-dashboard widgets unavailable in this isolated
 smoke-test mode. This is intentional until read-only chart data is
 independently commissioned; mock staging is not a completed UI demo or
 a production-ready financial dashboard.
+
+## Authorized VM mock staging observation — 5 December 2026
+
+- Explicit owner approval was provided to launch isolated staging.
+- VM staging source is pinned to commit
+  `a5aacc10331259b4f8289589e48f1e35fc3d4d6a`; later code fixes
+  on the development branch do **not** automatically update this process.
+- The live staging transient unit is `nexustrade-staging-20261205.service`,
+  running as **recover-shell** with restricted, group-readable staging files.
+  Staging binds only to **127.0.0.1:18867**, with no public proxy route.
+- Port 18767 belongs to `recover-enrollment.service`, 18768 to
+  `recover-admin-v2-approval.service`, and 18769 to
+  `recover-btc-v3-approval.service`. These were preserved. The source
+  launcher default and protected-port list have been corrected for
+  future releases.
+- In actual local VM HTTP checks, `/`, `/performance.js`,
+  `/nexus-date-ranges.js`, `/workspace.css`,
+  `/api/isolated/overview`, and `/api/isolated/performance`
+  returned **HTTP 200**.
+- Legacy `GET /api/fire` and `GET /api/chart-desk` returned **404**.
+  `POST /api/fire`, `POST /api/fire-preview`, and even
+  `POST /api/isolated/performance` returned **405**.
+- Both account records were explicitly **unavailable**, and the report
+  was marked `is_mock=true` and `stale=true`. **No live broker data
+  was collected or signed financial total verified**.
+- The production dashboard PID **3424058**, BTC demo PID **3329243**,
+  and Gold demo PID **3351979** were unchanged before and after launch.
+- Existing dashboard process environment did not contain parent Delta
+  demo API key/secret variables in the inspected snapshot. Provisioning
+  new isolated read-only broker identities without copying or exposing
+  trading-service credentials remains a separate acceptance gate.
+
+**Outcome: VM mock staging and HTTP isolation smoke checks passed; live
+signed BTC/Gold accounting and production release remain blocked.**
 
 ## Dashboard-only staged acceptance process (not yet authorized)
 
