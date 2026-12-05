@@ -124,6 +124,17 @@
             <button id="performance-7d" type="button" aria-pressed="false">Last 7 days</button>
           </div>
           <p class="nexus-range-notice" role="note"><strong>Official analytics start: 1 Dec 2026, 00:00 IST.</strong> Earlier activity was experimental and must not count toward official performance. Existing 24-hour and seven-day broker cash-flow figures are rolling account windows, not yet inception-clipped; any window overlapping November is historical context only, not an official post-launch result. Complete 30-day and custom-period financial reports require extended signed broker history.</p>
+          <div class="nexus-trade-filter" role="group" aria-label="Official signed wallet history period">
+            <strong>OFFICIAL WALLET REPORT · FROM 1 DEC 2026 IST</strong>
+            <button id="nexus-wallet-7d" type="button" aria-pressed="true">7 IST days</button>
+            <button id="nexus-wallet-30d" type="button" aria-pressed="false">30 IST days</button>
+            <label for="nexus-wallet-start">Custom wallet start (IST)</label>
+            <input id="nexus-wallet-start" type="date" min="2026-12-01"/>
+            <label for="nexus-wallet-end">Custom wallet end (IST)</label>
+            <input id="nexus-wallet-end" type="date" min="2026-12-01"/>
+            <button id="nexus-wallet-apply" type="button">Apply custom wallet period</button>
+            <span id="nexus-wallet-status" role="status" aria-live="polite">Official wallet reporting: 7 IST days, clipped at 1 Dec. Complete signed data required.</span>
+          </div>
           <div class="nexus-trade-filter" role="group" aria-label="Verified trade list date filter">
             <label for="nexus-trade-start">Trade list from (IST)</label>
             <input id="nexus-trade-start" type="date" min="2026-12-01"/>
