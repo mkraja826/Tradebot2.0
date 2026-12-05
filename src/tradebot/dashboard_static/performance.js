@@ -126,11 +126,20 @@
       cell("FUNDING CASHFLOW",valid?amount(p.funding_usd):"—",
         "Signed amounts, not estimated"));
     box.append(figures);
+    // Distinct accounting bases: a trade request recorded before Dec 1 is
+    // experimental even if it closes after Dec 1. Broker wallet postings
+    // belong to the posting date and may include those carry-in settlements.
+    box.append(elem("p","perf-footer",
+      "Official trade cohorts: FIRE requests recorded from 1 Dec 2026 IST "+
+      "(pre-inception requests excluded even if they close later). "+
+      "Wallet reports: signed postings from 1 Dec, which may include "+
+      "carry-in settlements, open-position fees and funding. "+
+      "These two results must not be compared as equal P&L."));
     const inceptionWallet=data.official_since_inception_wallet;
     if(inceptionWallet?.status==="verified_posted_cashflow" &&
        inceptionWallet.posted_net_usd!=null){
       box.append(title("Official period · since 1 Dec 2026 IST",
-        "Complete signed broker wallet evidence · not strategy P&L"));
+        "Signed postings by booking time · carry-in may be included · not strategy P&L"));
       const inceptionStats=elem("div","perf-stats");
       inceptionStats.append(
         cell("POSTED NET SINCE INCEPTION",amount(inceptionWallet.posted_net_usd),
