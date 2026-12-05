@@ -74,6 +74,7 @@ class StagingLauncherTests(unittest.TestCase):
     def test_protected_ports_and_implicit_broker_access_rejected(self):
         for args in (
             ["--port", "18766"], ["--port", "8765"],
+            ["--port", "18767"], ["--port", "18768"], ["--port", "18769"],
             ["--port", "0"], ["--port", "65536"],
             ["--broker-readonly"],
             ["--broker-readonly", "--ack-demo-readonly"],
@@ -87,7 +88,7 @@ class StagingLauncherTests(unittest.TestCase):
     def test_check_only_does_not_instantiate_accounts_or_listen(self):
         with patch("tradebot.nexus_staging.build_state") as state:
             with patch("tradebot.nexus_staging.ThreadingHTTPServer") as server:
-                self.assertEqual(main(["--port", "18767", "--check-only"]), 0)
+                self.assertEqual(main(["--port", "18867", "--check-only"]), 0)
             state.assert_not_called()
             server.assert_not_called()
 
