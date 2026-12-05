@@ -71,6 +71,14 @@ class NexusTradeAssetTests(unittest.TestCase):
         self.assertIn("Complete official inception-to-date broker wallet history", js)
         self.assertIn("periodStart>=inception", js)
 
+    def test_experimental_period_trade_aggregates_are_withheld(self):
+        js = files("tradebot").joinpath(
+            "dashboard_static", "performance.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("if(windowStart>=inception)", js)
+        self.assertIn("Official seven-day trade aggregates withheld", js)
+        self.assertIn("pre-December experimental activity", js)
+
     def test_history_limit_is_disclosed(self):
         root = files("tradebot").joinpath("dashboard_static")
         html = root.joinpath("index.html").read_text(encoding="utf-8")
