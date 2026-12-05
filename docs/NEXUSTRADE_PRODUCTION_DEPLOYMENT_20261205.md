@@ -4,7 +4,7 @@
 
 The existing React dashboard replaced the old dashboard at https://tradingbot.micirql.com. Authenticated in-app browser verification reached the new React release and real read-only exports. All five primary pages were exercised. No trading engine was modified or restarted.
 
-Application source: `63edc786af2806b12f1d5753f3f9de8c3131dc60` on `feature/nexustrade-dashboard-v1-20261205`. Backend application files are unchanged from `07ca4dd8c7527c712bc485aed5497d7b7ac8f3b2`; later commits contain the persistent service template, scope guard, chart disposal fix, and corrected label encoding. This report is committed separately from the deployed application.
+Application source: `33fc83f0c8648fd25f13c3ef3f99129551ea7b8f` on `feature/nexustrade-dashboard-v1-20261205`. Frontend assets are unchanged from `63edc786af2806b12f1d5753f3f9de8c3131dc60`. This report is committed separately from the deployed application.
 
 ## Issues found and fixed
 
@@ -17,16 +17,17 @@ Application source: `63edc786af2806b12f1d5753f3f9de8c3131dc60` on `feature/nexus
 - Browser acceptance found an uncaught lightweight-charts `removeSeries` error when leaving Overview: chart disposal preceded series cleanup. Cleanup now skips series removal after its chart has been disposed. Navigation and theme changes were retested successfully.
 - Corrected replacement characters in exporter labels and improved small-screen metric wrapping.
 - Updated the explicit dashboard source-path allowlist. The systemd source is a `.service.in` template, preserving the guard's refusal to authorize actual runtime service files automatically.
+- Final connector checks found that replacing the dashboard had removed the existing `/api/current-execution` route used by the read-only analytics connector. Restored that contract from allowlisted sanitized history, independently checked for freshness and December inception. Both existing trade-history operations now return genuine episodes. No connector changes were required.
 
 ## Runtime configuration and rollback assets
 
 - Project: `tb2point0-515108`; zone: `us-central1-f`; VM: `instance-20261118-085544`.
 - Unit: `/etc/systemd/system/nexustrade-dashboard.service`, enabled and active.
-- Final restart PID: **3735722**; automatic failure restarts: **0**; observed memory immediately after restart: **59,637,760 bytes**.
+- Final restart PID: **3739010**; automatic failure restarts: **0**; observed memory immediately after restart: **61,313,024 bytes**.
 - Binding: `127.0.0.1:18766`; candidate port 18868 is no longer listening.
 - Environment: `/etc/nexustrade-dashboard.env`, root-owned mode 0600, `NEXUS_PORT=18766`.
 - Active symlink: `/opt/recover-dashboard/nexustrade-current`.
-- Active release: `/opt/recover-dashboard/releases/nexus-63edc786af2806b12f1d5753f3f9de8c3131dc60`.
+- Active release: `/opt/recover-dashboard/releases/nexus-33fc83f0c8648fd25f13c3ef3f99129551ea7b8f`.
 - React assets: `index-CFJbIjCh.js` and `index-DNuDqvnj.css`.
 - Existing installed candidate Python environment reused at `/opt/recover-dashboard/releases/nexus-55b32166032f6dca5d335f4d23e45cb1b127351b/venv`. Frontend builds ran locally, not on the VM.
 - Service account: `recovertrading`; MemoryMax 384M, CPUQuota 50%, TasksMax 64, Restart on-failure, journal rate limit 100 messages/30 seconds. No broker credentials supplied to this service.
@@ -34,6 +35,7 @@ Application source: `63edc786af2806b12f1d5753f3f9de8c3131dc60` on `feature/nexus
 - Pre-change backup: `/root/nexustrade-backup-20261205T155002Z` (also referenced by `/root/nexustrade-backup-latest`). Old unit/configuration and engine baseline retained.
 - Old dashboard files retained at `/opt/recover-dashboard/releases/current-execution-20261205`; `recover-dashboard.service` is stopped/disabled. No trading databases or history were deleted.
 - Original uploaded archives and previous dashboard releases retained. Final frontend transfer SHA-256: `74a9d8d1d9557d2efba887f654e9c387b500aeebec94b6c21dc1882664db2da5`.
+- Final backend compatibility transfer SHA-256: `27f066c038e0db4ca9299bf7f502afbc03075be43ae384e0fadac2b28bbd801c`.
 
 ## Acceptance evidence
 
@@ -48,7 +50,9 @@ Runtime API checks established:
 - Exact production Host and configured loopback Host accepted; arbitrary `untrusted.example` returned 403.
 - POST to `/api/fire`, `/api/isolated/performance`, and a legacy plugin FIRE path returned 405.
 - Unauthenticated public HTTP request returned 403. A browser without a session previously reached Cloudflare Access login; the authorized existing session reached the new dashboard. No policies, tunnel credentials or authentication mechanisms were altered.
-- Explicit dashboard-only restart changed PID 3734849 to 3735722, then returned the final React asset successfully. All trading PIDs remained unchanged.
+- Explicit dashboard-only restart of the final compatibility release changed PID 3738390 to 3739010, then returned the final React asset and fresh history/overview/performance successfully. All trading PIDs remained unchanged. Authenticated public browser reload also succeeded afterwards without errors from the final bundle.
+- Existing trade-history connector calls returned `observed_closed_position_results`: BTC 9 episodes (`history_complete=true`), Gold 10 (`history_complete=false`), start `1796063400`, generation `1796488853`, `execution_effect=none`.
+- Gold QA report returned `fresh` twice, with advancing latest scan timestamps `1796488498` to `1796488907`; latest age 23.4 seconds, 240 observed scans. Entry journal returned `observed`, latest finished `1796488919`, `matches_engine=true`. Sanitized files are mode 0640, owner `recovertrading`, group `tb2-admin`. The existing QA timer is enabled/active with `OnUnitActiveSec=60s`, `AccuracySec=1s`; the oneshot exporter last exited 0, Result success. Its inactive state between scheduled runs is normal. Admin service diagnostics read 28 journal lines and reported zero error/exception/failed/timeout/disk-full counts over five minutes. These QA components were already configured when this resumed verification inspected them; no additional QA mutation was necessary.
 
 Existing Admin connector revision `51e9894dca9282e8ba81e1cfe1bbaa6e2948fd9b` was used throughout; no new connector or persistent SSH key was created. Durable execution receipts below all report `completion_verified=true` and exit code 0:
 
@@ -59,6 +63,8 @@ Existing Admin connector revision `51e9894dca9282e8ba81e1cfe1bbaa6e2948fd9b` was
 | Fresh APIs, chart feeds, hosts, mutations, unchanged engine PIDs, tunnel and disk | `37a4392ed48f41fc939779602cb72abd` |
 | Explicit dashboard restart and engine PID assertions | `4292429a91eb4c9ba0a533b814d14522` |
 | Harmless user shell marker and UID 986 | `ac9efa74a20245e2b71aeb3185c666a0` |
+| Trade-history compatibility deployment, 7 launcher and 3 export tests | `d1b755e5e7564825b4f402eb29e02c7a` |
+| Final compatibility restart, fresh history/APIs, engines, QA timer and permissions | `ee22d1d4261c4613be7954e48aeefc44` |
 
 Root-shell execution is demonstrated by the verified deployment, API and restart receipts. User-shell marker returned `HARMLESS_USER_SHELL_OK`. These are actual host execution receipts, not prepare-only acknowledgements.
 
@@ -70,19 +76,19 @@ Root-shell execution is demonstrated by the verified deployment, API and restart
 | recover-gold-v2-mark-demo.service | 3673779 | 2026-12-05 12:52:58 |
 | recover-gold-v2-mark-hybrid.service | 3673783 | 2026-12-05 12:53:00 |
 
-Final restart check: root filesystem 9.7G total, 8.0G used, **1.2G available (88%)**. Earlier checks fluctuated between 1.1G and 1.2G available. Storage remains constrained; no expansion or database/history deletion was performed. No strategies, positions, orders, leverage, stop-loss/take-profit logic or risk settings were changed.
+Final restart check: root filesystem 9.7G total, 8.1G used, **1.1G available (89%)**. Checks fluctuated between 1.1G and 1.2G available. Storage remains constrained; no expansion or database/history deletion was performed. No strategies, positions, orders, leverage, stop-loss/take-profit logic or risk settings were changed.
 
 ## Tests and changed files
 
-- [React build at deployed application SHA](https://github.com/mkraja826/Tradebot2.0/actions/runs/47542042015): success.
-- [Python CI at deployed application SHA](https://github.com/mkraja826/Tradebot2.0/actions/runs/47542042026): success.
-- [Dashboard/date-range/scope CI after allowlist correction](https://github.com/mkraja826/Tradebot2.0/actions/runs/47539336406): success. Later application commits only change existing allowed frontend paths.
+- [React build at deployed application SHA](https://github.com/mkraja826/Tradebot2.0/actions/runs/47543287840): success.
+- [Python CI at deployed application SHA](https://github.com/mkraja826/Tradebot2.0/actions/runs/47543287879): success.
+- [Dashboard/date-range/scope CI at deployed application SHA](https://github.com/mkraja826/Tradebot2.0/actions/runs/47543287798): success.
 - Local date-range/calculation tests: 12 passed. Export adapter tests: 2 passed. Scope guard tests: 6 passed. VM launcher tests: 7 passed; VM export adapter tests: 2 passed (receipt `b8635377627e4b778c22045de643b88a`). Local TypeScript/React production build passed.
 - Initial CI detected the missing explicit allowlist entries and the actual `.service` extension policy; both were corrected before deployment completion. Nonfatal Vite bundle-size and framer-motion directive warnings remain.
 
 Files changed relative to the uploaded application baseline:
 
-`.gitignore`; `dashboard-next/src/EngineMonitor.tsx`; `ObservedPerformance.tsx`; `TradingChart.tsx`; `styles.css`; `ops/nexustrade-dashboard.service.in`; `scripts/check_nexustrade_release_scope.py`; `src/tradebot/dashboard_chart_adapter.py`; `dashboard_export_adapter.py`; `nexus_staging.py`; `tests/test_dashboard_export_adapter.py`; `tests/test_nexus_staging_launcher.py`; this report.
+`.gitignore`; `dashboard-next/src/EngineMonitor.tsx`; `ObservedPerformance.tsx`; `TradingChart.tsx`; `styles.css`; `ops/nexustrade-dashboard.service.in`; `scripts/check_nexustrade_release_scope.py`; `src/tradebot/dashboard.py`; `dashboard_chart_adapter.py`; `dashboard_export_adapter.py`; `nexus_staging.py`; `tests/test_dashboard_export_adapter.py`; `tests/test_nexus_staging_launcher.py`; this report.
 
 ## Honest limitations
 
@@ -93,7 +99,7 @@ Files changed relative to the uploaded application baseline:
 - Gold's source journal reported `market_data_unavailable` during checks despite chart-feed availability. That engine diagnostic is surfaced honestly; changing the engine is outside this dashboard deployment.
 - Reported protective orders do not guarantee execution. Unsupported mark/unrealized P&L fields, quantities and reduce-only flags remain unavailable/unknown.
 - Volume/VWAP remain explicitly unavailable without a verified volume feed.
-- This report verifies dashboard deployment and the existing Admin shell path; it does not assert that separate Gold QA-export or entry-journal connector operations were reconfigured in this dashboard-only deployment.
+- The existing Gold QA and journal paths are verified working; their scan cadence metadata (15 seconds) describes engine scans, while the sanitized export timer refreshes every 60 seconds. These are different intervals.
 
 ## Rollback
 
