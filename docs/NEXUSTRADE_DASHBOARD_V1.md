@@ -56,5 +56,6 @@ Build a mobile-first, dark-first institutional trading dashboard for isolated BT
 - BTC V3.1 and Gold V2 remain isolated; never aggregate their signed broker evidence into a fabricated account-level figure.
 - The 7-day, 30-day, and custom filters clip their start to this inception date. A 30-day label does not imply 30 days of collected evidence.
 - Historical totals may be displayed only when the broker confirms complete, signed evidence for the selected period. Never extrapolate missing days or infer zero results from missing history.
-- The current seven-day signed backend window and 40-row trade presentation sample remain explicit limitations pending extended-history implementation.
+- The rolling seven-day broker report and 40-row trade presentation sample remain. Separately, read-only historical collectors attempt inception-to-date wallet and FIRE cohort coverage for at most 30 days with strict source pagination and receipt limits. Missing evidence always withholds totals; 30 days of selectable UI does **not** imply 30 days of verified strategy profitability.
+- The 2026-12-05 read-only QA documented in `docs/NEXUSTRADE_BROKER_EVIDENCE_QA_20261205.md` found a BTC trade opened before inception but closed after, plus incomplete Gold trade history. FIRE-request cohorts and broker close-time summaries are not interchangeable; signed account wallet postings can include carry-in settlements.
 - This is a read-only dashboard policy; no trading engine, order, strategy, or service change is authorized.
