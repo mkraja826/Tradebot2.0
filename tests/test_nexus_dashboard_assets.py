@@ -1,0 +1,39 @@
+"""NexusTrade dashboard integration checks: offline and read-only."""
+from importlib.resources import files
+import unittest
+
+from tradebot.dashboard import ASSET_TYPES
+
+
+class NexusTradeAssetTests(unittest.TestCase):
+    def test_date_helper_is_allowlisted_as_javascript(self):
+        self.assertEqual(
+            ASSET_TYPES["/nexus-date-ranges.js"],
+            ("nexus-date-ranges.js", "text/javascript; charset=utf-8"),
+        )
+
+    def test_html_loads_date_helper_before_performance(self):
+        root = files("tradebot").joinpath("dashboard_static")
+        html = root.joinpath("index.html").read_text(encoding="utf-8")
+        self.assertLess(
+            html.index('src="/nexus-date-ranges.js"'),
+            html.index('src="/performance.js"'),
+        )
+
+    def test_date_helper_is_read_only_and_has_no_network_or_orders(self):
+        root = files("tradebot").joinpath("dashboard_static")
+        js = root.joinpath("nexus-date-ranges.js").read_text(encoding="utf-8")
+        for forbidden in ("fetch(", "XMLHttpRequest", "WebSocket(", "place_order",
+                          "submit_order", "api_key", "api_secret"):
+            self.assertNotIn(forbidden, js)
+        self.assertIn("verifiedSubset", js)
+        self.assertIn("resolveRange", js)
+
+    def test_history_limit_is_disclosed(self):
+        root = files("tradebot").joinpath("dashboard_static")
+        html = root.joinpath("index.html").read_text(encoding="utf-8")
+        self.assertIn("30-day and custom reports require extended signed history", html)
+
+
+if __name__ == "__main__":
+    unittest.main()
