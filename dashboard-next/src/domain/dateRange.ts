@@ -1,4 +1,4 @@
-export type Preset = '7d' | '30d' | 'custom' | 'since-launch';
+export type Preset = 'today' | '7d' | '30d' | 'custom' | 'since-launch';
 export type DateRange = { start: number; endExclusive: number };
 const DAY = 86400000;
 const IST = 19800000;
@@ -19,10 +19,10 @@ export function resolveRange(preset: Preset, now = Date.now(), custom?: {from: s
     if (!custom) throw new Error('Select both dates');
     const start = parseDay(custom.from);
     const end = parseDay(custom.to) + DAY;
-    if (start >= end || end > endExclusive) throw new Error('Invalid date range');
+    if (start < LAUNCH || start >= end || end > endExclusive) throw new Error('Invalid date range');
     return {start, endExclusive: end};
   }
-  return {start: preset === 'since-launch' ? LAUNCH : today - (preset === '7d' ? 6 : 29) * DAY, endExclusive};
+  return {start: Math.max(LAUNCH, preset === 'since-launch' ? LAUNCH : today - (preset === 'today' ? 0 : preset === '7d' ? 6 : 29) * DAY), endExclusive};
 }
 export function inRange(timestamp: number, range: DateRange): boolean {
   return Number.isFinite(timestamp) && timestamp >= range.start && timestamp < range.endExclusive;
