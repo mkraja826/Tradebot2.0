@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {parseISTDay, resolveRange, filterRows, verifiedSubset} =
+const {parseISTDay, resolveRange, filterRows, verifiedSubset, aggregateWalletDays} =
   require("../src/tradebot/dashboard_static/nexus-date-ranges.js");
 
 test("IST midnight aligns with UTC previous day 18:30", () => {
@@ -51,4 +51,49 @@ test("verified profitability excludes unverified, missing and nonfinite values",
 });
 test("empty evidence produces unknown P&L, not zero", () => {
   assert.deepEqual(verifiedSubset([]),{verifiedTrades:0,netUSD:null,winRatePct:null,unverifiedRows:0});
+});
+
+function walletDay(date, start, end, posted, partial=false) {
+  return {
+    date_ist:date, start, end_exclusive:end,
+    partial, status:"verified_posted_cashflow",
+    posted_net_usd:posted, gross_cashflow_usd:posted,
+    fees_usd:"0", funding_usd:"0",
+  };
+}
+test("exact decimal wallet totals cover selected IST days, not experiments", () => {
+  const range=resolveRange({kind:"custom",start:"2026-12-01",end:"2026-12-02"},
+    Date.parse("2026-12-05T12:00:00Z"));
+  const days=[
+    walletDay("2026-12-01","2026-11-30T18:30:00.000Z",
+      "2026-12-01T18:30:00.000Z","0.1"),
+    walletDay("2026-12-02","2026-12-01T18:30:00.000Z",
+      "2026-12-02T18:30:00.000Z","0.2")];
+  assert.deepEqual(aggregateWalletDays(days,range,"2026-12-05T12:00:00Z"),{
+    status:"verified_posted_cashflow",posted_net_usd:"0.3",
+    gross_cashflow_usd:"0.3",fees_usd:"0",funding_usd:"0",
+    covered_days:2,partial:false});
+  assert.equal(aggregateWalletDays([days[1]],range,"2026-12-05T12:00:00Z")
+    .status,"missing_coverage");
+  assert.equal(aggregateWalletDays([{...days[0],status:"unclassified_postings"},
+    days[1]],range,"2026-12-05T12:00:00Z").posted_net_usd,null);
+  assert.equal(aggregateWalletDays([{...days[0],posted_net_usd:"NaN"},
+    days[1]],range,"2026-12-05T12:00:00Z").status,"invalid_amount");
+});
+test("current incomplete IST day is included but identified as partial", () => {
+  const asOf="2026-12-02T12:00:00.000Z";
+  const range=resolveRange({kind:"custom",start:"2026-12-01",end:"2026-12-02"},
+    Date.parse(asOf));
+  const rows=[
+    walletDay("2026-12-01","2026-11-30T18:30:00.000Z",
+      "2026-12-01T18:30:00.000Z","5"),
+    walletDay("2026-12-02","2026-12-01T18:30:00.000Z",
+      "2026-12-02T12:00:00.000001Z","-2",true)];
+  const out=aggregateWalletDays(rows,range,asOf);
+  assert.equal(out.status,"verified_posted_cashflow");
+  assert.equal(out.posted_net_usd,"3");
+  assert.equal(out.covered_days,2);
+  assert.equal(out.partial,true);
+  assert.equal(aggregateWalletDays(rows.slice(0,1),range,asOf).status,
+    "missing_coverage");
 });
