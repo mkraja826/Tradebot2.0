@@ -126,6 +126,30 @@ def _cashflows(postings, *, start_us, end_us):
 OFFICIAL_MAX_HISTORY_DAYS = 30
 
 
+def _official_ist_day_buckets(postings, *, end_us):
+    """Verified wallet cashflow by IST calendar day, from Dec 1 inclusive.
+
+    Requires a complete broker-signed inception-to-end evidence collection.
+    A half-open day boundary ensures no posting is counted twice.
+    Missing/unknown posting categories withhold that day's monetary totals.
+    """
+    if end_us < OFFICIAL_INCEPTION_US:
+        raise ValueError("Before official inception")
+    step = 86400 * 1_000_000
+    offset = timedelta(hours=5, minutes=30)
+    out = []
+    for begin in range(OFFICIAL_INCEPTION_US, end_us + 1, step):
+        finish = min(begin + step, end_us + 1)
+        wallet = _cashflows(postings, start_us=begin,
+                            end_us=finish - 1)["last_7d"]
+        ist_day = (datetime.fromtimestamp(begin / 1_000_000,
+                    timezone.utc) + offset).date().isoformat()
+        out.append(dict(wallet, date_ist=ist_day, start=_utc(begin),
+                        end_exclusive=_utc(finish), partial=finish < begin + step,
+                        is_verified_trade_pnl=False))
+    return out
+
+
 def _official_wallet_history(broker, recent_postings, *, recent_start_us, end_us):
     """Return complete signed wallet flow from Dec 1 or withhold the total.
 
@@ -135,9 +159,9 @@ def _official_wallet_history(broker, recent_postings, *, recent_start_us, end_us
     This does NOT establish strategy-attributed profit.
     """
     if end_us < OFFICIAL_INCEPTION_US:
-        return None, "before_inception"
+        return None, None, "before_inception"
     if end_us - OFFICIAL_INCEPTION_US > OFFICIAL_MAX_HISTORY_DAYS * 86400 * 1_000_000:
-        return None, "history_horizon_exceeded"
+        return None, None, "history_horizon_exceeded"
     if recent_start_us <= OFFICIAL_INCEPTION_US:
         combined = recent_postings
     else:
@@ -151,9 +175,11 @@ def _official_wallet_history(broker, recent_postings, *, recent_start_us, end_us
         except Exception:
             # An independent historical fetch must never invalidate an otherwise
             # complete seven-day report, nor create a partial inception total.
-            return None, "history_unavailable"
-    return (_cashflows(combined, start_us=OFFICIAL_INCEPTION_US,
-                       end_us=end_us)["last_7d"], "complete_signed_history")
+            return None, None, "history_unavailable"
+    wallet = _cashflows(combined, start_us=OFFICIAL_INCEPTION_US,
+                        end_us=end_us)["last_7d"]
+    daily = _official_ist_day_buckets(combined, end_us=end_us)
+    return wallet, daily, "complete_signed_history"
 
 
 def _cashflow_buckets(postings, *, start_us, end_us):
@@ -490,7 +516,7 @@ def collect_account_performance(broker, root, symbol, *, now=None):
     total=sum(pnl,Decimal(0))
     wins=sum(x>0 for x in pnl)
     losses=sum(x<0 for x in pnl)
-    official_wallet, official_wallet_status = _official_wallet_history(
+    official_wallet, official_daily, official_wallet_status = _official_wallet_history(
         broker, postings, recent_start_us=start, end_us=end)
     return {
         "status":"complete_broker_window", "symbol":symbol,
@@ -501,6 +527,7 @@ def collect_account_performance(broker, root, symbol, *, now=None):
         "history_truncated":overflow,
         # Complete through a verified historical-gap fetch, or withheld.
         "official_since_inception_wallet":official_wallet,
+        "official_ist_daily_wallet":official_daily,
         "official_since_inception_status":official_wallet_status,
         "official_inception":_utc(OFFICIAL_INCEPTION_US),
         "wallet":_cashflows(postings,start_us=start,end_us=end),
