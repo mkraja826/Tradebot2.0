@@ -87,10 +87,25 @@ class NexusTradeAssetTests(unittest.TestCase):
         self.assertIn('day.status==="verified_posted_cashflow"', js)
         self.assertIn('"WITHHELD"', js)
 
+    def test_official_wallet_period_controls_keep_engine_read_only(self):
+        root = files("tradebot").joinpath("dashboard_static")
+        html = root.joinpath("index.html").read_text(encoding="utf-8")
+        js = root.joinpath("performance.js").read_text(encoding="utf-8")
+        date_js = root.joinpath("nexus-date-ranges.js").read_text(encoding="utf-8")
+        for field in ("nexus-wallet-7d", "nexus-wallet-30d",
+                      "nexus-wallet-start", "nexus-wallet-end",
+                      "nexus-wallet-apply"):
+            self.assertIn('id="' + field + '"', html)
+        self.assertIn("aggregateWalletDays", date_js)
+        self.assertIn("aggregateWalletDays(", js)
+        self.assertIn('selectedWallet.status==="verified_posted_cashflow"', js)
+        self.assertIn("Missing or unclassified signed history", js)
+        self.assertNotIn("place_order(", date_js)
+
     def test_history_limit_is_disclosed(self):
         root = files("tradebot").joinpath("dashboard_static")
         html = root.joinpath("index.html").read_text(encoding="utf-8")
-        self.assertIn("Complete 30-day and custom-period financial reports require extended signed broker history", html)
+        self.assertIn("Selected 7-day, 30-day and custom IST wallet reports use signed broker days only", html)
 
 
 if __name__ == "__main__":
