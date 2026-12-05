@@ -22,6 +22,24 @@ class ProbeError(RuntimeError):
 _ASSETS = ("/nexus-date-ranges.js", "/performance.js")
 _ENDPOINT = "/api/isolated/performance"
 _INCEPTION = datetime(2026, 11, 30, 18, 30, tzinfo=timezone.utc)
+_MAX_EVIDENCE_AGE_SECONDS = 15 * 60
+_WALLET_HISTORY_STATUSES = frozenset({
+    "complete_signed_history", "history_unavailable",
+    "history_horizon_exceeded", "before_inception",
+})
+_TRADE_HISTORY_STATUSES = frozenset({
+    "complete_signed_official_trade_cohorts", "complete_official_receipts",
+    "official_trade_evidence_unavailable", "official_receipt_limit_exceeded",
+    "ledger_scan_limit_exceeded", "history_horizon_exceeded",
+    "before_inception",
+})
+
+
+def _require_fresh(value, label, now):
+    age = (now - value).total_seconds()
+    if not 0 <= age <= _MAX_EVIDENCE_AGE_SECONDS:
+        raise ProbeError(label + ": broker evidence is stale or future dated")
+
 
 
 def _iso(value, label):
@@ -84,6 +102,8 @@ def verify(base_url, *, timeout=8):
     if report.get("stale") is True:
         raise ProbeError(_ENDPOINT + ": evidence is stale")
     checked = _iso(report.get("checked_at"), "checked_at")
+    now = datetime.now(timezone.utc)
+    _require_fresh(checked, "checked_at", now)
     accounts = report.get("accounts")
     if not isinstance(accounts, dict) or set(accounts) != {"BTC", "GOLD"}:
         raise ProbeError(_ENDPOINT + ": BTC/GOLD isolation missing")
@@ -109,15 +129,17 @@ def verify(base_url, *, timeout=8):
             raise ProbeError(label + ": inception provenance missing")
         _iso(account.get("window_start"), label + " window start")
         as_of = _iso(account.get("as_of"), label + " broker as_of")
-        if as_of > datetime.now(timezone.utc):
-            raise ProbeError(label + ": future-dated broker evidence")
+        _require_fresh(as_of, label + " broker as_of", now)
+        wallet_status = account.get("official_since_inception_status")
+        trade_status = account.get("official_trade_history_status")
+        if (wallet_status not in _WALLET_HISTORY_STATUSES or
+                trade_status not in _TRADE_HISTORY_STATUSES):
+            raise ProbeError(label + ": historical evidence status missing or unrecognized")
         summaries[label] = {
             "symbol": symbol,
             "broker_window": "complete",
-            "historical_wallet": account.get(
-                "official_since_inception_status") or "unknown",
-            "historical_trades": account.get(
-                "official_trade_history_status") or "unknown",
+            "historical_wallet": wallet_status,
+            "historical_trades": trade_status,
         }
     return {"result": "endpoint_schema_verified",
             "checked_at": checked.isoformat(),
