@@ -146,6 +146,9 @@
       "signed broker reporting is not yet available."));
     else if(!valid)box.append(elem("p","perf-unavailable",
       "Signed wallet categories are incomplete; totals intentionally withheld."));
+    // Rolling trade aggregates are not inception-clipped by the broker
+    // collector. Withhold them while their seven-day window crosses Dec 1.
+    if(windowStart>=inception){
     box.append(title("Verified closed-trade results","Last 7 days · audited subset"));
     const subset=elem("div","perf-subset");
     subset.append(
@@ -161,6 +164,11 @@
         data.unverified_or_open_trades??"—",
         "These have no assumed profit or loss"));
     box.append(subset);
+    }else{
+      box.append(elem("p","perf-unavailable",
+        "Official seven-day trade aggregates withheld: the signed "+
+        "broker window includes pre-December experimental activity."));
+    }
     box.append(title("Trade-by-trade verification",
       (data.signed_fill_count??"—")+" signed fills · "+
       (data.signed_wallet_posting_count??"—")+" wallet postings"));
