@@ -271,6 +271,54 @@ class PerformanceTests(unittest.TestCase):
         self.assertTrue(buckets[2]["partial"])
         self.assertTrue(all(not b["is_verified_trade_pnl"] for b in buckets))
 
+    def test_reconciled_trade_cohorts_use_attempt_day_without_faking_daily_pnl(self):
+        from tradebot.isolated_performance import (
+            OFFICIAL_INCEPTION_US, _verified_trade_cohorts)
+        day = 86400 * 1_000_000
+        start = OFFICIAL_INCEPTION_US - day
+        end = OFFICIAL_INCEPTION_US + 2 * day
+        def row(stamp, pnl=None, status="unverified"):
+            return {"time":datetime.fromtimestamp(
+                stamp / 1_000_000, timezone.utc).isoformat(),
+                "is_net_realized_pnl":pnl is not None,
+                "reconciliation_status":status,
+                "net_realized_pnl_usd":pnl}
+        outcome = _verified_trade_cohorts([
+            row(OFFICIAL_INCEPTION_US - 1000000, "999",
+                "broker_reconciled"),  # experiment omitted
+            row(OFFICIAL_INCEPTION_US, "2.50", "broker_reconciled"),
+            row(OFFICIAL_INCEPTION_US + 1_000_000, "-1.25",
+                "broker_reconciled"),
+            row(OFFICIAL_INCEPTION_US + day, None, "no_order"),
+            row(OFFICIAL_INCEPTION_US + day + 1_000_000, None,
+                "unverified"),
+        ], start_us=start, end_us=end, truncated=False)
+        self.assertEqual(outcome["status"], "complete_bounded_receipt_history")
+        self.assertEqual(outcome["date_basis"], "fire_request_recorded_at_ist")
+        self.assertFalse(outcome["is_account_net_realized_pnl"])
+        self.assertEqual([x["date_ist"] for x in outcome["days"]],
+                         ["2026-12-01", "2026-12-02"])
+        first, second = outcome["days"]
+        self.assertEqual(first["verified_closed_trades"], 2)
+        self.assertEqual(first["verified_wins"], 1)
+        self.assertEqual(first["verified_losses"], 1)
+        self.assertEqual(Decimal(first["verified_subset_net_usd"]),
+                         Decimal("1.25"))
+        self.assertEqual(second["recorded_attempts"], 2)
+        self.assertEqual(second["no_order"], 1)
+        self.assertEqual(second["unverified_or_open"], 1)
+        self.assertIsNone(second["verified_subset_net_usd"])
+
+    def test_bounded_receipt_overflow_withholds_trade_cohort_history(self):
+        from tradebot.isolated_performance import (
+            OFFICIAL_INCEPTION_US, _verified_trade_cohorts)
+        result = _verified_trade_cohorts(
+            [], start_us=OFFICIAL_INCEPTION_US, end_us=OFFICIAL_INCEPTION_US+1,
+            truncated=True)
+        self.assertEqual(result["status"], "incomplete_receipt_history")
+        self.assertIsNone(result["days"])
+        self.assertFalse(result["is_account_net_realized_pnl"])
+
     def test_unknown_posting_category_never_becomes_zero_pnl(self):
         stamp=int(self.now.timestamp()*1000000)
         out=_cashflows([{"at_us":stamp,"asset":"USD","type":"mystery",
