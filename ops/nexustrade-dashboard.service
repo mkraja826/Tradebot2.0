@@ -1,0 +1,34 @@
+[Unit]
+Description=NexusTrade read-only production dashboard
+After=network.target
+[Service]
+Type=simple
+User=recovertrading
+Group=recovertrading
+WorkingDirectory=/opt/recover-dashboard/nexustrade-current/backend
+Environment=PYTHONPATH=/opt/recover-dashboard/nexustrade-current/backend/src
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=HOME=/nonexistent
+EnvironmentFile=/etc/nexustrade-dashboard.env
+ExecStart=/opt/recover-dashboard/releases/nexus-55b32166032f6dca5d335f4d23e45cb1b127351b/venv/bin/python -B -m tradebot.nexus_staging --production --export-dir /var/lib/recover-dashboard-current --react-dir /opt/recover-dashboard/nexustrade-current/frontend --allowed-host tradingbot.micirql.com --port ${NEXUS_PORT}
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=/var/lib/recover-dashboard-current
+InaccessiblePaths=/var/lib/recover-trading /etc/recover-admin-v2 /var/lib/recover-admin-shell
+RestrictAddressFamilies=AF_UNIX AF_INET
+CapabilityBoundingSet=
+MemoryMax=384M
+CPUQuota=50%
+TasksMax=64
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=100
+[Install]
+WantedBy=multi-user.target
