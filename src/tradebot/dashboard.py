@@ -373,7 +373,7 @@ FIRE_ENDPOINTS = {"/api/fire": "fire_trade", "/api/fire-preview": "fire_preview"
                   "/api/fire/XAUTUSD": "gold_trade", "/api/fire-preview/XAUTUSD": "gold_preview"}
 
 
-def create_handler(state, *, allowed_hosts=None, read_only=False):
+def create_handler(state, *, allowed_hosts=None, read_only=False, react_dir=None):
     """Return dashboard HTTP routes; read_only disables ALL POST actions.
 
     The legacy default is deliberately unchanged. Isolated dashboard-only
@@ -382,6 +382,24 @@ def create_handler(state, *, allowed_hosts=None, read_only=False):
     hosts = {"127.0.0.1", "localhost", "[::1]"}
     if allowed_hosts:
         hosts.update(allowed_hosts)
+
+    react_assets = {}
+    if react_dir is not None:
+        if not read_only:
+            raise ValueError("React serving requires read-only mode")
+        root = Path(react_dir).resolve(strict=True)
+        index = root / "index.html"
+        if not index.is_file() or index.is_symlink():
+            raise ValueError("Missing React index")
+        react_assets["/"] = (index.read_bytes(), "text/html; charset=utf-8")
+        for asset in (root / "assets").iterdir():
+            if asset.is_symlink() or not asset.is_file():
+                continue
+            if re.fullmatch(r"[A-Za-z0-9_.-]+\.(js|css)", asset.name):
+                mime = "text/javascript" if asset.suffix == ".js" else "text/css"
+                react_assets["/assets/" + asset.name] = (asset.read_bytes(), mime)
+        if not any(p.endswith(".js") for p in react_assets):
+            raise ValueError("Missing React JavaScript bundle")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "TradebotDashboard/1.0"
@@ -396,8 +414,9 @@ def create_handler(state, *, allowed_hosts=None, read_only=False):
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy",
-                             "default-src 'none'; script-src 'self'; "
-                             "style-src 'self'; connect-src 'self'; "
+                             "default-src 'none'; script-src 'self'; " +
+                             ("style-src 'self' 'unsafe-inline'; " if react_assets else "style-src 'self'; ") +
+                             "connect-src 'self'; "
                              "img-src 'self'; frame-ancestors 'none'; "
                              "base-uri 'none'; form-action 'none'")
             self.end_headers()
@@ -412,7 +431,7 @@ def create_handler(state, *, allowed_hosts=None, read_only=False):
                 return
             path = urlsplit(self.path).path
             if read_only and path not in (
-                set(ASSET_TYPES) |
+                set(react_assets or ASSET_TYPES) |
                 {"/api/isolated/overview", "/api/isolated/performance"} |
                 ({"/api/chart-desk"} if getattr(state, "chart_desk", None) is not None else set())
             ):
@@ -523,6 +542,8 @@ def create_handler(state, *, allowed_hosts=None, read_only=False):
                     self._headers(0, "application/json", 503)
                     return
                 mime = "application/json"
+            elif path in react_assets:
+                data, mime = react_assets[path]
             elif path in ASSET_TYPES:
                 filename, mime = ASSET_TYPES[path]
                 data = files("tradebot").joinpath("dashboard_static", filename).read_bytes()
