@@ -137,13 +137,42 @@
       box.append(inceptionStats);
     }else{
       box.append(elem("p","perf-unavailable",
-        "Complete official inception-to-date broker wallet history "+
-        "is not available; no total is inferred."));
+        data.official_since_inception_status==="complete_signed_history"
+          ? "Complete signed history contains unclassified postings; "+
+            "official wallet totals are withheld."
+          : "Complete official inception-to-date broker wallet history "+
+            "is not available; no total is inferred."));
+    }
+    const istDays=data.official_ist_daily_wallet;
+    if(data.official_since_inception_status==="complete_signed_history" &&
+       Array.isArray(istDays) && istDays.length > 0 && istDays.length <= 31){
+      const daily=elem("details","perf-more nexus-daily-history");
+      daily.append(elem("summary","",
+        "View "+istDays.length+" daily signed wallet records (IST)"));
+      const list=elem("div","perf-trade-list");
+      istDays.slice().reverse().forEach(day=>{
+        const entry=elem("div","perf-trade");
+        const description=elem("div","perf-trade-main");
+        description.append(elem("strong","",day.date_ist+" · IST"));
+        description.append(elem("span","",day.partial?
+          "Current day · partial through signed as-of":"Complete IST day"));
+        const financial=elem("div","perf-trade-outcome");
+        const verified=day.status==="verified_posted_cashflow";
+        financial.append(elem("strong",verified?"perf-verified":"perf-unverified",
+          verified?amount(day.posted_net_usd):"WITHHELD"));
+        financial.append(elem("small","",
+          verified?"Signed account-wallet cashflow · not trade P&L":
+            "Unclassified broker wallet postings"));
+        entry.append(description,financial);
+        list.append(entry);
+      });
+      daily.append(list);
+      box.append(daily);
     }
     if(!inceptionCovered)box.append(elem("p","perf-unavailable",
       "Official cash-flow totals withheld: this rolling period overlaps "+
-      "experimental activity before 1 Dec 2026 IST. Inception-clipped "+
-      "signed broker reporting is not yet available."));
+      "experimental activity before 1 Dec 2026 IST. "+
+      "See the separate inception-to-date section for official totals."));
     else if(!valid)box.append(elem("p","perf-unavailable",
       "Signed wallet categories are incomplete; totals intentionally withheld."));
     // Rolling trade aggregates are not inception-clipped by the broker
