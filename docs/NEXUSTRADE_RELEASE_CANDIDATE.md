@@ -33,6 +33,30 @@ or trading-engine release in this stage.
 - Therefore the running service is **not proven** to be the proposed
   dashboard version; the production reporting release gate remains **BLOCKED**.
 
+## CI-only isolated staging smoke test (implemented)
+
+The dashboard branch includes a `create_handler(..., read_only=True)`
+option that always rejects POST before any legacy FIRE action handler.
+This is opt-in; the existing dashboard invocation remains unchanged.
+
+`tests/test_nexus_staging_preview.py` starts an ephemeral server on
+`127.0.0.1` with **synthetic, deliberately unavailable** BTC and Gold
+account reports. It checks:
+
+- Static frontend assets and `/api/isolated/overview` can be served.
+- `/api/isolated/performance` passes the read-only *schema* release
+  probe while clearly reporting that historical financial evidence is
+  unavailable, not silently inventing balances or profits.
+- All existing legacy FIRE POST endpoints, including plugin equivalents,
+  return HTTP 405 before controller dispatch.
+
+This tests HTTP routing and safe read-only behavior in CI. It is **not**
+a live staging deployment, does not create/validate child broker
+credentials, and does not prove the VM is running this branch.
+A future actual staging runner must explicitly invoke
+`create_handler(..., read_only=True)` with isolated data and maintain
+the separate deployment/reconciliation gates below.
+
 ## Dashboard-only staged acceptance process (not yet authorized)
 
 1. Confirm exact reviewed SHA and all CI checks. Capture the deployed
