@@ -327,6 +327,7 @@ def _verified_trade_cohorts(trades, *, start_us, end_us, truncated):
             "window_start": _utc(start_us), "as_of": _utc(end_us),
             "official_inception": _utc(OFFICIAL_INCEPTION_US),
             "date_basis": "fire_request_recorded_at_ist",
+            "inception_policy": "exclude_requests_recorded_before_dec_1_ist",
             "is_account_net_realized_pnl": False,
             "is_full_strategy_profitability": False, "days": days}
 
@@ -709,6 +710,10 @@ def collect_account_performance(broker, root, symbol, *, now=None):
         "official_ist_daily_wallet":official_daily,
         "official_since_inception_status":official_wallet_status,
         "official_inception":_utc(OFFICIAL_INCEPTION_US),
+        "official_wallet_date_basis":"signed_broker_posting_time",
+        "official_wallet_can_include_carry_in_settlements":True,
+        "official_trade_date_basis":"fire_request_recorded_at_ist",
+        "official_trade_excludes_pre_inception_requests":True,
         "wallet":_cashflows(postings,start_us=start,end_us=end),
         "cashflow_series":_cashflow_buckets(postings,start_us=start,end_us=end),
         "trade_distribution":_trade_distribution(trades,truncated=overflow),
