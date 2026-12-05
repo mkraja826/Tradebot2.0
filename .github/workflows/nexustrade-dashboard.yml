@@ -5,13 +5,21 @@ on:
     branches:
       - feature/nexustrade-dashboard-v1-20261205
     paths:
-      - "src/tradebot/dashboard_static/nexus-date-ranges.js"
+      - "src/tradebot/dashboard_static/**"
+      - "src/tradebot/isolated_performance.py"
+      - "src/tradebot/dashboard.py"
       - "tests/test_nexus_date_ranges.cjs"
+      - "tests/test_nexus_dashboard_assets.py"
+      - "tests/test_isolated_performance.py"
       - ".github/workflows/nexustrade-dashboard.yml"
   pull_request:
     paths:
-      - "src/tradebot/dashboard_static/nexus-date-ranges.js"
+      - "src/tradebot/dashboard_static/**"
+      - "src/tradebot/isolated_performance.py"
+      - "src/tradebot/dashboard.py"
       - "tests/test_nexus_date_ranges.cjs"
+      - "tests/test_nexus_dashboard_assets.py"
+      - "tests/test_isolated_performance.py"
       - ".github/workflows/nexustrade-dashboard.yml"
 
 permissions:
@@ -28,3 +36,7 @@ jobs:
           node-version: "22"
       - name: Test IST date filtering and verified trade calculations
         run: node --test tests/test_nexus_date_ranges.cjs
+      - name: Check dashboard JavaScript syntax
+        run: |
+          node --check src/tradebot/dashboard_static/nexus-date-ranges.js
+          node --check src/tradebot/dashboard_static/performance.js
