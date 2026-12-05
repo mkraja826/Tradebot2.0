@@ -130,6 +130,7 @@ def parse_args(argv=None):
     parser.add_argument("--ack-demo-readonly", action="store_true",
                         help="Confirm separate authorization for read-only broker staging")
     parser.add_argument("--export-dir", help="Read-only existing dashboard export directory")
+    parser.add_argument("--react-dir", help="Explicit compiled React distribution directory")
     parser.add_argument("--data-root")
     parser.add_argument("--key-dir")
     parser.add_argument("--check-only", action="store_true",
@@ -165,7 +166,7 @@ def main(argv=None):
         broker_readonly=args.broker_readonly,
         data_root=args.data_root, key_dir=args.key_dir, export_dir=args.export_dir)
     server = ThreadingHTTPServer(
-        ("127.0.0.1", args.port), create_handler(state, read_only=True))
+        ("127.0.0.1", args.port), create_handler(state, read_only=True, react_dir=args.react_dir))
     print("NexusTrade staging on loopback 127.0.0.1:" + str(args.port) +
           " (broker_readonly=" + str(args.broker_readonly) + ")", flush=True)
     try:
