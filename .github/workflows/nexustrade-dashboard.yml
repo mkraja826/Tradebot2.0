@@ -8,6 +8,7 @@ on:
       - "src/tradebot/dashboard_static/**"
       - "src/tradebot/isolated_performance.py"
       - "src/tradebot/dashboard.py"
+      - "src/tradebot/nexus_staging.py"
       - "tests/test_nexus_date_ranges.cjs"
       - "tests/test_nexus_dashboard_assets.py"
       - "tests/test_isolated_performance.py"
@@ -16,6 +17,7 @@ on:
       - "scripts/check_nexustrade_release_scope.py"
       - "tests/test_nexus_release_scope.py"
       - "tests/test_nexus_staging_preview.py"
+      - "tests/test_nexus_staging_launcher.py"
       - "docs/NEXUSTRADE_RELEASE_CANDIDATE.md"
       - ".github/workflows/nexustrade-dashboard.yml"
   pull_request:
@@ -23,6 +25,7 @@ on:
       - "src/tradebot/dashboard_static/**"
       - "src/tradebot/isolated_performance.py"
       - "src/tradebot/dashboard.py"
+      - "src/tradebot/nexus_staging.py"
       - "tests/test_nexus_date_ranges.cjs"
       - "tests/test_nexus_dashboard_assets.py"
       - "tests/test_isolated_performance.py"
@@ -31,6 +34,7 @@ on:
       - "scripts/check_nexustrade_release_scope.py"
       - "tests/test_nexus_release_scope.py"
       - "tests/test_nexus_staging_preview.py"
+      - "tests/test_nexus_staging_launcher.py"
       - "docs/NEXUSTRADE_RELEASE_CANDIDATE.md"
       - ".github/workflows/nexustrade-dashboard.yml"
 
@@ -63,6 +67,10 @@ jobs:
         run: python -m pip install -e .
       - name: Check isolated staging routes and deny all FIRE POST actions
         run: python -m unittest discover -s tests -p test_nexus_staging_preview.py -v
+      - name: Validate standalone staging launcher safe configuration
+        run: python -m tradebot.nexus_staging --port 18767 --check-only
+      - name: Test staging launcher, blocked legacy GETs and independent broker reader setup
+        run: python -m unittest discover -s tests -p test_nexus_staging_launcher.py -v
       - name: Fetch baseline dashboard branch for candidate scope check
         run: git fetch --no-tags --depth=1 origin recover/dashboard-react-redesign
       - name: Reject any trading-engine or service changes in dashboard candidate
