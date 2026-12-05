@@ -71,3 +71,36 @@ discover that BTC close-time counts include a prior experiment and Gold's
 journal is bounded. It does **not** pass the live account-by-account
 reconciliation acceptance gate or authorize release. The dashboard branch
 remains read-only and isolated from the frozen BTC V3.1 and Gold V2 engines.
+
+
+## VM dashboard endpoint verification (5 Dec 2026, read-only)
+
+Authorized read-only shell checks against the running
+`recover-dashboard.service` confirmed the service had a valid running
+process, with its command line configured for local port **18766**.
+
+- `GET http://127.0.0.1:18766/` returned **HTTP 200, text/html**.
+- `GET http://127.0.0.1:18766/api/isolated/performance` returned **HTTP 404**.
+- `GET http://127.0.0.1:18766/api/isolated/overview` returned **HTTP 404**.
+- `GET http://127.0.0.1:18766/performance.js` returned **HTTP 404**.
+- `GET http://127.0.0.1:18766/nexus-date-ranges.js` returned **HTTP 404**.
+- `GET http://127.0.0.1:18766/workspace.css` returned **HTTP 404**.
+- The public `https://tradingbot.micirql.com/api/isolated/performance`
+  returned **HTTP 200 with text/html**, not the required JSON. This may
+  be a frontend fallback or authentication/routing page; it does not
+  establish API accessibility.
+- `GET http://127.0.0.1:18766/api/overview` timed out in this check.
+
+**Result: BLOCKED**. The dashboard service observed on that port is not
+serving the NexusTrade reporting assets or API route. No conclusion can
+yet be drawn about actual `/api/isolated/performance` field values,
+freshness, or account-level reconciliation. No change or deployment
+was performed on the VM.
+
+The independent deterministic release gate is
+`scripts/verify_nexustrade_dashboard_endpoint.py`. Its checks demand
+both JavaScript assets, a JSON read-only performance API response,
+explicit December 1 inception provenance, and separate signed BTC/Gold
+account evidence. Run this on an **approved dashboard-only candidate**
+and keep financial amounts redacted from QA output. Passing the schema
+probe alone will not establish actual complete strategy profitability.
