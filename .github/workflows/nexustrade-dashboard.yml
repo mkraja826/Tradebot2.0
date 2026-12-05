@@ -68,7 +68,7 @@ jobs:
       - name: Check isolated staging routes and deny all FIRE POST actions
         run: python -m unittest discover -s tests -p test_nexus_staging_preview.py -v
       - name: Validate standalone staging launcher safe configuration
-        run: python -m tradebot.nexus_staging --port 18767 --check-only
+        run: python -m tradebot.nexus_staging --port 18867 --check-only
       - name: Test staging launcher, blocked legacy GETs and independent broker reader setup
         run: python -m unittest discover -s tests -p test_nexus_staging_launcher.py -v
       - name: Fetch baseline dashboard branch for candidate scope check
