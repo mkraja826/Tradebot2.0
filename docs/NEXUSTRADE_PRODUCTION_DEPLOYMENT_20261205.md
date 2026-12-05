@@ -1,5 +1,17 @@
 # NexusTrade production deployment — 2026-12-05
 
+## Visual clarity update — later on December 5
+
+At the user's request, the deployed frontend is now `bf63e171aacb105defa3dc16d3b3a0adb88c560b`, with the backend preserved from `33fc83f0c8648fd25f13c3ef3f99129551ea7b8f`. Active release: `/opt/recover-dashboard/releases/nexus-bf63e171aacb105defa3dc16d3b3a0adb88c560b`. This supersedes the application release path below; earlier acceptance evidence remains historical.
+
+The overview now explains balances, trade results and markets in order. Added account-value share and win/loss donut charts, animated currency/count/percentage statistics, win rate, average known result, best/worst groups, cumulative results and daily bars. Technical account details and trade lists are expandable; Health retains expanded source details. Partial history and unreconciled results remain labelled. No backend formulas, source permissions, authentication, engine services or trading settings changed. Charts and counters respect the browser's reduced-motion preference.
+
+Authenticated production browser verification observed both outcome donuts and account balance donut, correct account/date filtering, the final compiled asset `index-DF-GvgWM.js`, desktop 1440x1000 and mobile 390x844 layouts, dark/light themes, existing market candles, page navigation and no errors from the new bundle. Mobile charts fit after their responsive resize completes. Example live BTC observations were 7 winning and 3 losing groups, 70% win rate; Gold's Today filter correctly reduced to 1 winning and 1 losing group, 50% win rate and a negative observed result. These are changing source observations, not fixed application values. Values animate briefly toward the current target when filters or data change.
+
+React build and Python CI passed at the deployed frontend SHA: [React](https://github.com/mkraja826/Tradebot2.0/actions/runs/47546956960), [Python](https://github.com/mkraja826/Tradebot2.0/actions/runs/47546957005). Source changes are limited to `dashboard-next/src/EngineMonitor.tsx`, `ObservedPerformance.tsx`, `main.tsx`, `styles.css`, and this report. Artifact SHA-256: `55a8810f44024e13fb85e46a6c82f8dedfe66c6f16ca64d31a9666a0894aeba6`.
+
+Before deployment, a backup of the current release target, dashboard configuration and engine PID/start-time baseline was saved at `/root/nexustrade-visual-backup-20261205T171653Z`. The candidate passed loopback preflight on 18868 before the production dashboard restart; the temporary preview service was then stopped. Deployment receipt `3c4d57f171004f149d92975303b5f1f8` and final API/security/engine check receipt `d21bd20d4704414bbaf82caa6df9b77b` are verified successful host executions. The three engine PIDs still match the table below. To revert just this visual update, point `/opt/recover-dashboard/nexustrade-current` back to `/opt/recover-dashboard/releases/nexus-33fc83f0c8648fd25f13c3ef3f99129551ea7b8f` and restart **only** `nexustrade-dashboard.service`.
+
 ## Result
 
 The existing React dashboard replaced the old dashboard at https://tradingbot.micirql.com. Authenticated in-app browser verification reached the new React release and real read-only exports. All five primary pages were exercised. No trading engine was modified or restarted.
