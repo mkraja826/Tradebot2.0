@@ -331,6 +331,121 @@ def _verified_trade_cohorts(trades, *, start_us, end_us, truncated):
             "is_full_strategy_profitability": False, "days": days}
 
 
+# Long-period FIRE cohorts require an independent, complete read-only
+# ledger scan. Both limits are explicit: too many records => no official P&L.
+MAX_OFFICIAL_LEDGER_SCAN = 4096
+MAX_OFFICIAL_RECEIPTS = 144
+
+
+def _read_official_trades(root, *, cutoff_us):
+    """Read complete local FIRE receipts since Dec 1 without modifying SQLite.
+
+    Scan a bounded *whole ledger*, rather than a latest-N slice: earlier
+    experimental attempts must not cause false truncation of official data.
+    Any scan/official cap, malformed receipt or future timestamp fails closed.
+    """
+    name = "fire-ops.sqlite" if root.name == "btc-isolated" else "fire-xaut.sqlite"
+    if root.name not in ("btc-isolated", "gold-isolated"):
+        raise ValueError("Isolated FIRE ledger required")
+    with closing(_sqlite(root / name)) as db:
+        rows = db.execute(
+            "SELECT press,created_at,status,result FROM fire_requests "
+            "ORDER BY rowid DESC LIMIT ?", (MAX_OFFICIAL_LEDGER_SCAN+1,)
+        ).fetchall()
+    if len(rows) > MAX_OFFICIAL_LEDGER_SCAN:
+        return None, "ledger_scan_limit_exceeded"
+    out = []
+    for press, created, status, raw in rows:
+        try:
+            stamp = timestamp_us(created)
+            if stamp > cutoff_us:
+                raise ValueError("Future FIRE receipt")
+            if stamp < OFFICIAL_INCEPTION_US:
+                continue
+            if (not isinstance(press, str) or len(press) != 32 or
+                    not all(x in "0123456789abcdef" for x in press)):
+                raise ValueError("Invalid official FIRE ownership")
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid official FIRE receipt")
+            out.append({"id":press, "created_at":created, "at_us":stamp,
+                        "status":str(status), "body":payload})
+        except (ValueError, TypeError, ReconciliationError):
+            raise ValueError("Malformed official FIRE receipt") from None
+        if len(out) > MAX_OFFICIAL_RECEIPTS:
+            return None, "official_receipt_limit_exceeded"
+    return sorted(out, key=lambda x: (x["at_us"], x["id"])), "complete_official_receipts"
+
+
+def _official_trade_history(broker, root, symbol, product, recent_fills,
+                            recent_postings, *, recent_start_us, end_us):
+    """Extended Dec 1 FIRE cohorts, signed orders/fills/postings; no writes.
+
+    Only reconciled FIRE requests are represented, grouped by their request
+    time rather than realized settlement date. Unknown evidence never becomes
+    a known P&L result. Existing rolling 7-day reporting is independent.
+    """
+    if end_us < OFFICIAL_INCEPTION_US:
+        return None, "before_inception"
+    if end_us - OFFICIAL_INCEPTION_US > OFFICIAL_MAX_HISTORY_DAYS * 86400 * 1_000_000:
+        return None, "history_horizon_exceeded"
+    try:
+        rows, status = _read_official_trades(root, cutoff_us=end_us)
+        if rows is None:
+            return None, status
+        if not rows:
+            return _verified_trade_cohorts(
+                [], start_us=OFFICIAL_INCEPTION_US,
+                end_us=end_us, truncated=False), "complete_official_receipts"
+        if recent_start_us > OFFICIAL_INCEPTION_US:
+            prior_fills = unique([normalize_fill(f) for f in
+                broker.product_fills(product["id"],
+                    start_time_us=OFFICIAL_INCEPTION_US,
+                    end_time_us=recent_start_us)])
+            prior_postings = unique([normalize_posting(p) for p in
+                broker.wallet_postings(OFFICIAL_INCEPTION_US, recent_start_us)])
+            if any(not OFFICIAL_INCEPTION_US <= x["at_us"] <= recent_start_us
+                   for x in prior_fills+prior_postings):
+                raise ValueError("Historical broker evidence outside gap")
+        else:
+            prior_fills, prior_postings = [], []
+        fills = unique(prior_fills + [
+            x for x in recent_fills if x["at_us"] >= OFFICIAL_INCEPTION_US])
+        postings = unique(prior_postings + [
+            x for x in recent_postings if x["at_us"] >= OFFICIAL_INCEPTION_US])
+        if any(not OFFICIAL_INCEPTION_US <= x["at_us"] <= end_us
+               for x in fills+postings):
+            raise ValueError("Official broker evidence outside signed window")
+        outcomes, claimed, conflicted = [], {}, set()
+        for row in rows:
+            item, owned = _trade_result(
+                symbol, row, product, broker, fills, postings,
+                OFFICIAL_INCEPTION_US, end_us)
+            if owned:
+                for kind, ids in (("fill",owned[0]),("posting",owned[1])):
+                    for eid in ids:
+                        key = (kind, eid)
+                        if key in claimed:
+                            conflicted.update((claimed[key], row["id"]))
+                        else:
+                            claimed[key] = row["id"]
+            outcomes.append((row["id"],item))
+        trades = [
+            dict(item,net_realized_pnl_usd=None,gross_realized_pnl_usd=None,
+                 fees_usd=None,funding_usd=None,is_net_realized_pnl=False,
+                 reconciliation_status="unverified",
+                 reason="broker_evidence_shared_between_trades")
+            if rid in conflicted else item for rid, item in outcomes
+        ]
+        return _verified_trade_cohorts(
+            trades, start_us=OFFICIAL_INCEPTION_US, end_us=end_us,
+            truncated=False), "complete_signed_official_trade_cohorts"
+    except Exception:
+        # Never advertise full-period profitability after a partial broker GET,
+        # malformed local ledger, normalization error or shared IDs.
+        return None, "official_trade_evidence_unavailable"
+
+
 def _overlap_evidence_summary(trade, product, fills, postings):
     """Bounded reference counts only; never expose IDs, amounts or infer P&L."""
     empty = {"status": "unavailable"}
@@ -579,6 +694,9 @@ def collect_account_performance(broker, root, symbol, *, now=None):
     losses=sum(x<0 for x in pnl)
     official_wallet, official_daily, official_wallet_status = _official_wallet_history(
         broker, postings, recent_start_us=start, end_us=end)
+    official_trades, official_trade_status = _official_trade_history(
+        broker, root, symbol, product, fills, postings,
+        recent_start_us=start, end_us=end)
     return {
         "status":"complete_broker_window", "symbol":symbol,
         "source":"signed_delta_india_demo_readonly",
@@ -604,8 +722,11 @@ def collect_account_performance(broker, root, symbol, *, now=None):
         "verified_subset_win_rate_pct":_amount(Decimal(wins)*100/len(verified)) if verified and not overflow else None,
         "verified_subset_wins":wins,
         "verified_subset_losses":losses,
-        "official_trade_cohorts": _verified_trade_cohorts(
-            trades, start_us=start, end_us=end, truncated=overflow),
+        "official_trade_cohorts": (
+            official_trades if official_trades is not None else
+            _verified_trade_cohorts(
+                trades, start_us=start, end_us=end, truncated=overflow)),
+        "official_trade_history_status": official_trade_status,
         "trade_rows":trades[:40],
         "warning":"Account wallet cash flow is not attributable FIRE net P&L. "
                   "Only completely reconciled closed FIRE outcomes are counted; "
