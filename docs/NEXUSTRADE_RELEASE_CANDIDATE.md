@@ -60,10 +60,10 @@ the separate deployment/reconciliation gates below.
 ## Dedicated staging launcher (prepared, NOT deployed)
 
 The dashboard branch now provides the standalone
-`python -m tradebot.nexus_staging --port 18767` launcher.
+`python -m tradebot.nexus_staging --port 18867` launcher.
 
 - Binds only to **127.0.0.1** on a separate staging port; the known
-  production ports 18766 and 8765 are explicitly rejected.
+  production ports 8765 and 18766–18769 are explicitly rejected.
 - Uses **mock-only mode by default**, even when broker environment
   variables happen to exist; no credential readers or FIRE controllers
   are constructed. The mock API clearly withholds all financial totals.
