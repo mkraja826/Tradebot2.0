@@ -29,6 +29,13 @@ class NexusTradeAssetTests(unittest.TestCase):
         self.assertIn("verifiedSubset", js)
         self.assertIn("resolveRange", js)
 
+    def test_current_day_trade_filter_is_capped_to_signed_evidence(self):
+        root = files("tradebot").joinpath("dashboard_static")
+        js = root.joinpath("performance.js").read_text(encoding="utf-8")
+        self.assertIn("Math.min(Date.parse(range.endExclusiveUTC),latest)", js)
+        self.assertIn("Selected dates exceed complete signed broker history", js)
+        self.assertIn("seven-day summary above are NOT date-filtered", js)
+
     def test_history_limit_is_disclosed(self):
         root = files("tradebot").joinpath("dashboard_static")
         html = root.joinpath("index.html").read_text(encoding="utf-8")
