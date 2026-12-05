@@ -82,6 +82,12 @@ class PerformanceTests(unittest.TestCase):
             broker,self.root,"BTCUSD",now=self.now)
         self.assertEqual(report["status"],"complete_broker_window")
         self.assertEqual(report["window_days"],7)
+        self.assertEqual(report["official_wallet_date_basis"],
+                         "signed_broker_posting_time")
+        self.assertTrue(report["official_wallet_can_include_carry_in_settlements"])
+        self.assertEqual(report["official_trade_date_basis"],
+                         "fire_request_recorded_at_ist")
+        self.assertTrue(report["official_trade_excludes_pre_inception_requests"])
         for key in ("last_24h","last_7d"):
             wallet=report["wallet"][key]
             self.assertEqual(wallet["status"],"verified_posted_cashflow")
@@ -295,6 +301,8 @@ class PerformanceTests(unittest.TestCase):
         ], start_us=start, end_us=end, truncated=False)
         self.assertEqual(outcome["status"], "complete_bounded_receipt_history")
         self.assertEqual(outcome["date_basis"], "fire_request_recorded_at_ist")
+        self.assertEqual(outcome["inception_policy"],
+                         "exclude_requests_recorded_before_dec_1_ist")
         self.assertFalse(outcome["is_account_net_realized_pnl"])
         self.assertEqual([x["date_ist"] for x in outcome["days"]],
                          ["2026-12-01", "2026-12-02"])
