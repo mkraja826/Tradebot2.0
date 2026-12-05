@@ -7,7 +7,12 @@
   const long = document.getElementById("performance-7d");
   if (!root || !sync || !short || !long) return;
 
-  let period="last_24h", current=null;
+  let period="last_24h", current=null, tradeRange=null;
+  const rangeStart=document.getElementById("nexus-trade-start");
+  const rangeEnd=document.getElementById("nexus-trade-end");
+  const applyRange=document.getElementById("nexus-trade-apply");
+  const resetRange=document.getElementById("nexus-trade-reset");
+  const rangeStatus=document.getElementById("nexus-trade-filter-status");
   const elem=(tag,cls,content)=>{
     const x=document.createElement(tag);
     if (cls)x.className=cls;
@@ -125,7 +130,12 @@
     box.append(title("Trade-by-trade verification",
       (data.signed_fill_count??"—")+" signed fills · "+
       (data.signed_wallet_posting_count??"—")+" wallet postings"));
-    const trades=data.trade_rows||[];
+    const allTrades=data.trade_rows||[];
+    const trades=tradeRange && window.NexusTradeDateRanges
+      ? window.NexusTradeDateRanges.filterRows(allTrades,tradeRange) : allTrades;
+    if(tradeRange)box.append(elem("p","perf-footer",
+      "Trade list filtered: "+tradeRange.startIST+" to "+tradeRange.endIST+
+      " IST. Wallet totals and seven-day summary above are NOT date-filtered."));
     const ambiguous=trades.filter(v=>v.reason==="overlapping_external_postings").length;
     if(ambiguous)box.append(elem("p","perf-unavailable",
       ambiguous+" closed trades await independent broker wallet attribution. "+
@@ -175,6 +185,40 @@
   }
   short.addEventListener("click",()=>{period="last_24h";render();});
   long.addEventListener("click",()=>{period="last_7d";render();});
+
+  if(applyRange && resetRange && rangeStart && rangeEnd && rangeStatus){
+    applyRange.addEventListener("click",()=>{
+      try {
+        const api=window.NexusTradeDateRanges;
+        if(!api)throw new Error("Date filtering is unavailable");
+        const range=api.resolveRange({kind:"custom",
+          start:rangeStart.value,end:rangeEnd.value});
+        const accounts=current?.accounts||{};
+        if(current?.stale===true ||
+          ["BTC","GOLD"].some(k=>accounts[k]?.status!=="complete_broker_window"))
+          throw new Error("Fresh signed histories for both accounts are required");
+        const earliest=Math.max(...["BTC","GOLD"].map(k=>
+          Date.parse(accounts[k].window_start)));
+        const latest=Math.min(...["BTC","GOLD"].map(k=>
+          Date.parse(accounts[k].as_of)));
+        if(!Number.isFinite(earliest)||!Number.isFinite(latest)||
+           Date.parse(range.startUTC)<earliest ||
+           Date.parse(range.endExclusiveUTC)>latest)
+          throw new Error("Selected dates exceed complete signed broker history");
+        tradeRange=range;
+        rangeStatus.textContent="Trade rows: "+range.startIST+" to "+range.endIST+
+          " IST · seven-day wallet figures unchanged";
+        render();
+      }catch(error){
+        rangeStatus.textContent=String(error.message||"Invalid date range");
+      }
+    });
+    resetRange.addEventListener("click",()=>{
+      tradeRange=null;rangeStart.value="";rangeEnd.value="";
+      rangeStatus.textContent="Trade list: complete available seven-day window";
+      render();
+    });
+  }
 
   async function refresh(){
     let wait=25000;
