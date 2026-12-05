@@ -119,6 +119,27 @@
       cell("FUNDING CASHFLOW",valid?amount(p.funding_usd):"—",
         "Signed amounts, not estimated"));
     box.append(figures);
+    const inceptionWallet=data.official_since_inception_wallet;
+    if(inceptionWallet?.status==="verified_posted_cashflow" &&
+       inceptionWallet.posted_net_usd!=null){
+      box.append(title("Official period · since 1 Dec 2026 IST",
+        "Complete signed broker wallet evidence · not strategy P&L"));
+      const inceptionStats=elem("div","perf-stats");
+      inceptionStats.append(
+        cell("POSTED NET SINCE INCEPTION",amount(inceptionWallet.posted_net_usd),
+          "Isolated account wallet · not verified strategy profit"),
+        cell("GROSS TRADING CASHFLOW",amount(inceptionWallet.gross_cashflow_usd),
+          "Signed broker postings since 1 Dec"),
+        cell("FEES / REBATES",amount(inceptionWallet.fees_usd),
+          "Signed wallet fee movements"),
+        cell("FUNDING",amount(inceptionWallet.funding_usd),
+          "Signed funding postings"));
+      box.append(inceptionStats);
+    }else{
+      box.append(elem("p","perf-unavailable",
+        "Complete official inception-to-date broker wallet history "+
+        "is not available; no total is inferred."));
+    }
     if(!inceptionCovered)box.append(elem("p","perf-unavailable",
       "Official cash-flow totals withheld: this rolling period overlaps "+
       "experimental activity before 1 Dec 2026 IST. Inception-clipped "+
