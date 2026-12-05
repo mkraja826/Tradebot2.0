@@ -139,6 +139,12 @@ class PerformanceTests(unittest.TestCase):
             Decimal("117"))
         self.assertFalse(official["is_verified_trade_pnl"])
         self.assertFalse(official["is_strategy_attributed"])
+        self.assertEqual(
+            [r["date_ist"] for r in report["official_ist_daily_wallet"]],
+            ["2026-12-01", "2026-12-02"])
+        self.assertEqual(Decimal(
+            report["official_ist_daily_wallet"][1]["posted_net_usd"]),
+            Decimal("0"))
 
     def test_official_inception_total_is_withheld_without_complete_window(self):
         """7-day-only history cannot establish a longer inception-to-date total."""
@@ -192,6 +198,10 @@ class PerformanceTests(unittest.TestCase):
                          Decimal("3.00"))
         self.assertEqual(report["official_since_inception_wallet"]
                          ["included_postings"], 3)
+        self.assertEqual(len(report["official_ist_daily_wallet"]), 12)
+        self.assertEqual(Decimal(
+            report["official_ist_daily_wallet"][0]["posted_net_usd"]),
+            Decimal("5"))
         self.assertTrue(all(method == "GET" for method, _ in broker.calls))
 
     def test_bad_extended_history_withholds_total_but_keeps_recent_report(self):
@@ -217,6 +227,7 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(report["official_since_inception_status"],
                          "history_unavailable")
         self.assertIsNone(report["official_since_inception_wallet"])
+        self.assertIsNone(report["official_ist_daily_wallet"])
         self.assertEqual(Decimal(report["wallet"]["last_7d"]["posted_net_usd"]),
                          Decimal("14.20"))
 
@@ -229,6 +240,36 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(report["official_since_inception_status"],
                          "history_horizon_exceeded")
         self.assertIsNone(report["official_since_inception_wallet"])
+
+    def test_official_ist_daily_buckets_respect_midnight_and_unknown_postings(self):
+        """Complete signed days partition at 00:00 IST, never at UTC midnight."""
+        from tradebot.isolated_performance import (
+            OFFICIAL_INCEPTION_US, _official_ist_day_buckets)
+        day = 86400 * 1_000_000
+        start = OFFICIAL_INCEPTION_US
+        postings = [
+            {"at_us": start, "asset":"USD", "type":"cashflow", "amount":"5"},
+            {"at_us": start + day - 1, "asset":"USD",
+             "type":"commission", "amount":"-1"},
+            {"at_us": start + day, "asset":"USD",
+             "type":"cashflow", "amount":"9"},
+            {"at_us": start + day + 1, "asset":"USD",
+             "type":"mystery", "amount":"999"},
+            {"at_us": start + 2 * day, "asset":"USD",
+             "type":"funding", "amount":"-2"},
+        ]
+        buckets = _official_ist_day_buckets(
+            postings, end_us=start + 2 * day + 30 * 1_000_000)
+        self.assertEqual([b["date_ist"] for b in buckets],
+                         ["2026-12-01", "2026-12-02", "2026-12-03"])
+        self.assertEqual(Decimal(buckets[0]["posted_net_usd"]), Decimal("4"))
+        self.assertEqual(buckets[1]["status"], "unclassified_postings")
+        self.assertIsNone(buckets[1]["posted_net_usd"])
+        self.assertEqual(Decimal(buckets[2]["posted_net_usd"]), Decimal("-2"))
+        self.assertFalse(buckets[0]["partial"])
+        self.assertFalse(buckets[1]["partial"])
+        self.assertTrue(buckets[2]["partial"])
+        self.assertTrue(all(not b["is_verified_trade_pnl"] for b in buckets))
 
     def test_unknown_posting_category_never_becomes_zero_pnl(self):
         stamp=int(self.now.timestamp()*1000000)
