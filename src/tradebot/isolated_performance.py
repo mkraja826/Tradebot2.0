@@ -122,6 +122,40 @@ def _cashflows(postings, *, start_us, end_us):
     return partitions
 
 
+# Bounded, read-only inception reporting; never alter order/ledger state.
+OFFICIAL_MAX_HISTORY_DAYS = 30
+
+
+def _official_wallet_history(broker, recent_postings, *, recent_start_us, end_us):
+    """Return complete signed wallet flow from Dec 1 or withhold the total.
+
+    Reuse the existing complete seven-day window. After day seven, read only
+    the historical gap; the broker's paginated wallet reader rejects partial
+    pages. Both spans include their boundary, hence signed-ID deduplication.
+    This does NOT establish strategy-attributed profit.
+    """
+    if end_us < OFFICIAL_INCEPTION_US:
+        return None, "before_inception"
+    if end_us - OFFICIAL_INCEPTION_US > OFFICIAL_MAX_HISTORY_DAYS * 86400 * 1_000_000:
+        return None, "history_horizon_exceeded"
+    if recent_start_us <= OFFICIAL_INCEPTION_US:
+        combined = recent_postings
+    else:
+        try:
+            old_raw = broker.wallet_postings(OFFICIAL_INCEPTION_US, recent_start_us)
+            old = unique([normalize_posting(p) for p in old_raw])
+            if any(not OFFICIAL_INCEPTION_US <= p["at_us"] <= recent_start_us
+                   for p in old):
+                raise ValueError("Historical posting outside complete window")
+            combined = unique(old + recent_postings)
+        except Exception:
+            # An independent historical fetch must never invalidate an otherwise
+            # complete seven-day report, nor create a partial inception total.
+            return None, "history_unavailable"
+    return (_cashflows(combined, start_us=OFFICIAL_INCEPTION_US,
+                       end_us=end_us)["last_7d"], "complete_signed_history")
+
+
 def _cashflow_buckets(postings, *, start_us, end_us):
     """Complete signed-wallet cashflow buckets, not trading profit.
 
@@ -456,6 +490,8 @@ def collect_account_performance(broker, root, symbol, *, now=None):
     total=sum(pnl,Decimal(0))
     wins=sum(x>0 for x in pnl)
     losses=sum(x<0 for x in pnl)
+    official_wallet, official_wallet_status = _official_wallet_history(
+        broker, postings, recent_start_us=start, end_us=end)
     return {
         "status":"complete_broker_window", "symbol":symbol,
         "source":"signed_delta_india_demo_readonly",
@@ -463,14 +499,9 @@ def collect_account_performance(broker, root, symbol, *, now=None):
         "window_days":WINDOW_DAYS,"is_account_net_realized_pnl":False,
         "is_verified_strategy_profitability":False,
         "history_truncated":overflow,
-        # A seven-day fetch can prove an inception-to-now total ONLY while
-        # its complete signed window includes the official inception instant.
-        # Once the rolling window moves past inception, withhold this field
-        # until an independently complete historical collector exists.
-        "official_since_inception_wallet": (
-            _cashflows(postings,start_us=OFFICIAL_INCEPTION_US,end_us=end)["last_7d"]
-            if start <= OFFICIAL_INCEPTION_US <= end else None
-        ),
+        # Complete through a verified historical-gap fetch, or withheld.
+        "official_since_inception_wallet":official_wallet,
+        "official_since_inception_status":official_wallet_status,
         "official_inception":_utc(OFFICIAL_INCEPTION_US),
         "wallet":_cashflows(postings,start_us=start,end_us=end),
         "cashflow_series":_cashflow_buckets(postings,start_us=start,end_us=end),
