@@ -373,7 +373,12 @@ FIRE_ENDPOINTS = {"/api/fire": "fire_trade", "/api/fire-preview": "fire_preview"
                   "/api/fire/XAUTUSD": "gold_trade", "/api/fire-preview/XAUTUSD": "gold_preview"}
 
 
-def create_handler(state, *, allowed_hosts=None):
+def create_handler(state, *, allowed_hosts=None, read_only=False):
+    """Return dashboard HTTP routes; read_only disables ALL POST actions.
+
+    The legacy default is deliberately unchanged. Isolated dashboard-only
+    staging must pass read_only=True even if runtime FIRE controllers exist.
+    """
     hosts = {"127.0.0.1", "localhost", "[::1]"}
     if allowed_hosts:
         hosts.update(allowed_hosts)
@@ -530,6 +535,11 @@ def create_handler(state, *, allowed_hosts=None):
             self._handle(body=False)
 
         def do_POST(self):
+            if read_only:
+                # Fail closed before route/controller dispatch. This also
+                # blocks future POST endpoints added to the legacy dashboard.
+                self._headers(0, "text/plain; charset=utf-8", 405)
+                return
             # A paid preview route and an explicitly opt-in Demo FIRE route.
             # Both require strict same-origin POST + custom action header.
             # The host is private loopback behind Cloudflare Access.
