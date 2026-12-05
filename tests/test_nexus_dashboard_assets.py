@@ -78,6 +78,15 @@ class NexusTradeAssetTests(unittest.TestCase):
         self.assertIn("Official seven-day trade aggregates withheld", js)
         self.assertIn("pre-December experimental activity", js)
 
+    def test_daily_ist_wallet_section_is_read_only_and_fail_closed(self):
+        root = files("tradebot").joinpath("dashboard_static")
+        js = root.joinpath("performance.js").read_text(encoding="utf-8")
+        self.assertIn("official_ist_daily_wallet", js)
+        self.assertIn('data.official_since_inception_status==="complete_signed_history"', js)
+        self.assertIn("View \"+istDays.length+\" daily signed wallet records (IST)", js)
+        self.assertIn('day.status==="verified_posted_cashflow"', js)
+        self.assertIn('"WITHHELD"', js)
+
     def test_history_limit_is_disclosed(self):
         root = files("tradebot").joinpath("dashboard_static")
         html = root.joinpath("index.html").read_text(encoding="utf-8")
