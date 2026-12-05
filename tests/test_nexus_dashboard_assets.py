@@ -36,6 +36,14 @@ class NexusTradeAssetTests(unittest.TestCase):
         self.assertIn("Selected dates exceed complete signed broker history", js)
         self.assertIn("seven-day summary above are NOT date-filtered", js)
 
+    def test_filtered_profitability_requires_complete_trade_rows(self):
+        root = files("tradebot").joinpath("dashboard_static")
+        js = root.joinpath("performance.js").read_text(encoding="utf-8")
+        self.assertIn("data.history_truncated!==true", js)
+        self.assertIn("data.fire_trade_count_in_window===allTrades.length", js)
+        self.assertIn("Filtered trade profitability withheld", js)
+        self.assertIn("tradeRowsComplete", js)
+
     def test_history_limit_is_disclosed(self):
         root = files("tradebot").joinpath("dashboard_static")
         html = root.joinpath("index.html").read_text(encoding="utf-8")
