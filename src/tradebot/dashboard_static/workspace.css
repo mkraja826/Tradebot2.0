@@ -211,3 +211,28 @@ body[data-screen="desk"] .desk{scroll-margin-top:14px}
  body[data-screen="desk"] .content > .main-grid > *,
  body[data-screen="desk"] .content > .secondary-grid > *{margin-bottom:12px}
 }
+
+/* NexusTrade AI V1: visual foundation, presentation-only. */
+:root{
+  --ws-bg:#07090f;--ws-card:#0f1420;--ws-card2:#141b2b;
+  --ws-border:#1e2638;--ws-muted:#9aa8bd;--ws-text:#edf2ff;
+  --ws-aqua:#10b981;--ws-blue:#3b82f6;--ws-gold:#f59e0b;
+  --nexus-violet:#8b5cf6;--nexus-loss:#f43f5e;
+}
+body{background:var(--ws-bg);color:var(--ws-text);color-scheme:dark}
+.sidebar{background:#0b0f19;border-color:var(--ws-border)}
+.sidebar .nav.active{
+  color:#e8efff;background:linear-gradient(95deg,#1b2b4c,#201b3f);
+  border-color:#3b82f688;
+}
+.home-portfolio{
+  border-color:#304c84;
+  background:radial-gradient(ellipse at 88% 8%,#3b82f629,transparent 56%),
+             linear-gradient(135deg,#111b30,#0f1420 70%,#1c1732);
+}
+:where(button,a,input,select):focus-visible{
+  outline:2px solid #8b5cf6;outline-offset:3px;
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
