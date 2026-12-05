@@ -44,10 +44,37 @@ class NexusTradeAssetTests(unittest.TestCase):
         self.assertIn("Filtered trade profitability withheld", js)
         self.assertIn("tradeRowsComplete", js)
 
+    def test_official_inception_wallet_is_not_unconditionally_reported(self):
+        import tradebot.isolated_performance as perf
+        from datetime import datetime, timezone
+
+        self.assertEqual(
+            datetime.fromtimestamp(
+                perf.OFFICIAL_INCEPTION_US / 1_000_000, timezone.utc
+            ).isoformat(),
+            "2026-11-30T18:30:00+00:00",
+        )
+        source = files("tradebot").joinpath(
+            "isolated_performance.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("if start <= OFFICIAL_INCEPTION_US <= end else None", source)
+        self.assertIn(
+            "_cashflows(postings,start_us=OFFICIAL_INCEPTION_US,end_us=end)",
+            source,
+        )
+
+    def test_dashboard_withholds_missing_inception_wallet(self):
+        js = files("tradebot").joinpath(
+            "dashboard_static", "performance.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn('inceptionWallet?.status==="verified_posted_cashflow"', js)
+        self.assertIn("Complete official inception-to-date broker wallet history", js)
+        self.assertIn("periodStart>=inception", js)
+
     def test_history_limit_is_disclosed(self):
         root = files("tradebot").joinpath("dashboard_static")
         html = root.joinpath("index.html").read_text(encoding="utf-8")
-        self.assertIn("30-day and custom reports require extended signed history", html)
+        self.assertIn("Complete 30-day and custom-period financial reports require extended signed broker history", html)
 
 
 if __name__ == "__main__":
