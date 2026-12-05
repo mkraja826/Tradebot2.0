@@ -193,6 +193,51 @@
           "Selected-period wallet report unavailable for signed as-of date."));
       }
     }
+    // Trade cohort totals use recorded FIRE request date, not close date.
+    // The signed seven-day broker reconciliation is the sole authority;
+    // longer selected periods are withheld if they exceed complete coverage.
+    if(periodApi?.aggregateTradeCohorts && periodApi?.resolveRange){
+      const heading=title("Verified trade request cohorts",
+        "Recorded request date (IST), NOT realized P&L booked that day");
+      box.append(heading);
+      try{
+        const selectedRange=periodApi.resolveRange(walletSelection,
+          Date.parse(data.as_of));
+        const cohort=periodApi.aggregateTradeCohorts(
+          data.official_trade_cohorts,selectedRange);
+        if(cohort.status==="complete_bounded_receipt_history"){
+          const cohortStats=elem("div","perf-subset");
+          cohortStats.append(
+            cell("RECORDED ATTEMPTS",cohort.recordedAttempts,
+              "Local FIRE request records in selected dates"),
+            cell("VERIFIED CLOSED TRADES",cohort.verifiedTrades,
+              "Orders, fills and wallet fully reconciled"),
+            cell("VERIFIED COHORT NET",amount(cohort.verifiedSubsetNetUSD),
+              "Only verified subset · not total daily or account profit"),
+            cell("VERIFIED COHORT WIN RATE",
+              cohort.verifiedWinRatePct==null?"—":
+                cohort.verifiedWinRatePct.toFixed(1)+"%",
+              "Verified closed trades only"),
+            cell("UNVERIFIED / STILL OPEN",cohort.unverifiedOrOpen,
+              "No assumed profit/loss"),
+            cell("NO ORDER",cohort.noOrder,
+              "Recorded attempt without an order"));
+          box.append(cohortStats);
+          box.append(elem("p","perf-footer",
+            "Trade cohort grouped by request recorded time in IST; "+
+            "NOT the date of actual realized P&L. "+
+            "No total account profitability is inferred."));
+        }else{
+          box.append(elem("p","perf-unavailable",
+            "Selected trade cohort profitability withheld ("+
+            String(cohort.status).replace(/_/g," ")+
+            "). Only complete signed seven-day receipt coverage qualifies."));
+        }
+      }catch(_){
+        box.append(elem("p","perf-unavailable",
+          "Selected trade cohort unavailable for these dates."));
+      }
+    }
     const istDays=data.official_ist_daily_wallet;
     if(data.official_since_inception_status==="complete_signed_history" &&
        Array.isArray(istDays) && istDays.length > 0 && istDays.length <= 31){
