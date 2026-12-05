@@ -72,7 +72,7 @@
   // Never add JS floats to produce broker-reported accounting totals.
   const USD_SCALE = 10n ** 18n;
   function signedUSD(value) {
-    if (typeof value !== "string" || !/^[+-]?\\d+(?:\\.\\d{1,18})?$/.test(value))
+    if (typeof value !== "string" || !/^[+-]?\d+(?:\.\d{1,18})?$/.test(value))
       throw new RangeError("Invalid signed wallet amount");
     const sign = value[0] === "-" ? -1n : 1n;
     const body = /^[+-]/.test(value) ? value.slice(1) : value;
