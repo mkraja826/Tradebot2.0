@@ -132,5 +132,64 @@
       return withheld("invalid_amount");
     }
   }
-  return Object.freeze({parseISTDay, dayLabel, resolveRange, filterRows, verifiedSubset, aggregateWalletDays});
+  function aggregateTradeCohorts(cohorts, range) {
+    const unavailable = (status) => Object.freeze({
+      status, verifiedTrades:null, recordedAttempts:null,
+      unverifiedOrOpen:null, noOrder:null, verifiedWins:null,
+      verifiedLosses:null, verifiedSubsetNetUSD:null, verifiedWinRatePct:null
+    });
+    if (cohorts?.status !== "complete_bounded_receipt_history" ||
+        cohorts?.date_basis !== "fire_request_recorded_at_ist" ||
+        cohorts?.is_account_net_realized_pnl !== false ||
+        !Array.isArray(cohorts.days)) return unavailable("unverified_coverage");
+    const start = Date.parse(range?.startUTC);
+    const end = Date.parse(range?.endExclusiveUTC);
+    const evidenceStart = Date.parse(cohorts.window_start);
+    const evidenceEnd = Date.parse(cohorts.as_of);
+    if (![start,end,evidenceStart,evidenceEnd].every(Number.isFinite) ||
+        start < Math.max(evidenceStart, BASELINE) ||
+        start > evidenceEnd || end <= start ||
+        !Number.isFinite(Date.parse(cohorts.official_inception)) ||
+        Date.parse(cohorts.official_inception) !== BASELINE)
+      return unavailable("missing_coverage");
+    const cutoff = Math.min(end, evidenceEnd+1);
+    let recorded = 0, verified = 0, unknown = 0, noOrder = 0;
+    let wins = 0, losses = 0, total = 0n;
+    const seen = new Set();
+    try {
+      for (const day of cohorts.days) {
+        const label = day.date_ist;
+        const utc = parseISTDay(label);
+        if (seen.has(label)) return unavailable("invalid_cohort");
+        seen.add(label);
+        if (utc < start || utc >= cutoff) continue;
+        const counts = ["recorded_attempts", "verified_closed_trades",
+          "verified_wins", "verified_losses", "unverified_or_open",
+          "no_order"].map(key=>day[key]);
+        if (counts.some(x=>!Number.isSafeInteger(x)||x<0))
+          return unavailable("invalid_cohort");
+        const [attempts,closed,w,l,u,n] = counts;
+        if (closed + u + n !== attempts || w + l > closed)
+          return unavailable("invalid_cohort");
+        recorded += attempts; verified += closed; wins += w;
+        losses += l; unknown += u; noOrder += n;
+        if (closed > 0) total += signedUSD(day.verified_subset_net_usd);
+        else if (day.verified_subset_net_usd !== null)
+          return unavailable("invalid_cohort");
+      }
+    } catch (_) {
+      return unavailable("invalid_cohort");
+    }
+    return Object.freeze({
+      status:"complete_bounded_receipt_history",
+      recordedAttempts:recorded, verifiedTrades:verified,
+      unverifiedOrOpen:unknown, noOrder, verifiedWins:wins,
+      verifiedLosses:losses,
+      verifiedSubsetNetUSD:verified?usdString(total):null,
+      verifiedWinRatePct:verified?100*wins/verified:null,
+      partial:cutoff<end,
+      dateBasis:"fire_request_recorded_at_ist"
+    });
+  }
+  return Object.freeze({parseISTDay, dayLabel, resolveRange, filterRows, verifiedSubset, aggregateWalletDays, aggregateTradeCohorts});
 });
