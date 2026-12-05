@@ -29,6 +29,7 @@ ALLOWED_PATHS = frozenset({
     "src/tradebot/dashboard_static/performance.js",
     "src/tradebot/dashboard_static/workspace.css",
     "src/tradebot/isolated_performance.py",
+    "src/tradebot/nexus_staging.py",
     "tests/dashboard_browser.py",
     "tests/test_equity_monitor.py",
     "tests/test_isolated_performance.py",
@@ -37,6 +38,7 @@ ALLOWED_PATHS = frozenset({
     "tests/test_nexus_release_probe.py",
     "tests/test_nexus_release_scope.py",
     "tests/test_nexus_staging_preview.py",
+    "tests/test_nexus_staging_launcher.py",
 })
 REQUIRED_PATHS = frozenset({
     "src/tradebot/dashboard_static/nexus-date-ranges.js",
