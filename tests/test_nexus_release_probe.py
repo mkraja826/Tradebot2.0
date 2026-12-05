@@ -90,6 +90,41 @@ class EndpointReleaseProbeTests(unittest.TestCase):
                     with self.assertRaises(probe.ProbeError):
                         probe.verify("http://127.0.0.1:18766")
 
+    def test_rejects_stale_or_missing_signed_evidence_provenance(self):
+        def stale_checked(payload):
+            payload["checked_at"] = (
+                datetime.now(timezone.utc)-timedelta(minutes=30)).isoformat()
+        def stale_account(payload):
+            payload["accounts"]["GOLD"]["as_of"] = (
+                datetime.now(timezone.utc)-timedelta(minutes=30)).isoformat()
+        cases = [
+            stale_checked, stale_account,
+            lambda x: x["accounts"]["BTC"].pop(
+                "official_since_inception_status"),
+            lambda x: x["accounts"]["GOLD"].pop(
+                "official_trade_history_status"),
+            lambda x: x["accounts"]["GOLD"].update(
+                official_trade_history_status="unknown"),
+        ]
+        for mutate in cases:
+            with self.subTest(mutate=mutate):
+                payload = fixture()
+                mutate(payload)
+                with patch.object(probe, "_get", side_effect=fake_data(payload)):
+                    with self.assertRaises(probe.ProbeError):
+                        probe.verify("http://127.0.0.1:18766")
+
+    def test_explicitly_unavailable_history_is_disclosed_not_invented(self):
+        payload=fixture()
+        payload["accounts"]["GOLD"].update(
+            official_trade_history_status="official_trade_evidence_unavailable",
+            official_since_inception_status="history_unavailable")
+        with patch.object(probe, "_get", side_effect=fake_data(payload)):
+            result=probe.verify("http://127.0.0.1:18766")
+        self.assertEqual(result["accounts"]["GOLD"]["historical_trades"],
+                         "official_trade_evidence_unavailable")
+        self.assertFalse(result["verified_account_profitability"])
+
     def test_rejects_unsafe_origin_forms(self):
         for url in ("file:///etc/passwd", "http://user:pass@127.0.0.1",
                     "http://127.0.0.1/some/path", "http://127.0.0.1?key=x"):
