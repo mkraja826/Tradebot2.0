@@ -15,6 +15,7 @@ on:
       - "tests/test_nexus_release_probe.py"
       - "scripts/check_nexustrade_release_scope.py"
       - "tests/test_nexus_release_scope.py"
+      - "tests/test_nexus_staging_preview.py"
       - "docs/NEXUSTRADE_RELEASE_CANDIDATE.md"
       - ".github/workflows/nexustrade-dashboard.yml"
   pull_request:
@@ -29,6 +30,7 @@ on:
       - "tests/test_nexus_release_probe.py"
       - "scripts/check_nexustrade_release_scope.py"
       - "tests/test_nexus_release_scope.py"
+      - "tests/test_nexus_staging_preview.py"
       - "docs/NEXUSTRADE_RELEASE_CANDIDATE.md"
       - ".github/workflows/nexustrade-dashboard.yml"
 
@@ -57,6 +59,10 @@ jobs:
         run: python -m unittest discover -s tests -p test_nexus_release_probe.py -v
       - name: Offline dashboard change-scope unit tests
         run: python -m unittest discover -s tests -p test_nexus_release_scope.py -v
+      - name: Install dashboard package for isolated loopback staging smoke test
+        run: python -m pip install -e .
+      - name: Check isolated staging routes and deny all FIRE POST actions
+        run: python -m unittest discover -s tests -p test_nexus_staging_preview.py -v
       - name: Fetch baseline dashboard branch for candidate scope check
         run: git fetch --no-tags --depth=1 origin recover/dashboard-react-redesign
       - name: Reject any trading-engine or service changes in dashboard candidate
