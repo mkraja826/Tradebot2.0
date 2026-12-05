@@ -130,6 +130,8 @@
     box.append(title("Trade-by-trade verification",
       (data.signed_fill_count??"—")+" signed fills · "+
       (data.signed_wallet_posting_count??"—")+" wallet postings"));
+    // Never apply a previously selected range to a refreshed, shorter history.
+    // Rendering only accepts signed, complete account evidence.
     const allTrades=data.trade_rows||[];
     const trades=tradeRange && window.NexusTradeDateRanges
       ? window.NexusTradeDateRanges.filterRows(allTrades,tradeRange) : allTrades;
@@ -238,6 +240,29 @@
          report.source!=="isolated_signed_broker_performance")
         throw new Error("Unexpected performance data source");
       current=report;
+      if(tradeRange){
+        const accounts=report.accounts||{};
+        const valid=report.stale!==true &&
+          ["BTC","GOLD"].every(k=>{
+            const account=accounts[k];
+            return account?.status==="complete_broker_window" &&
+              Number.isFinite(Date.parse(account.window_start)) &&
+              Number.isFinite(Date.parse(account.as_of)) &&
+              Date.parse(tradeRange.startUTC)>=Date.parse(account.window_start) &&
+              Date.parse(tradeRange.startUTC)<=Date.parse(account.as_of);
+          });
+        if(!valid){
+          tradeRange=null;
+          if(rangeStatus)rangeStatus.textContent=
+            "Filter cleared: refreshed signed history no longer covers the selected dates";
+        }else{
+          const latest=Math.min(...["BTC","GOLD"].map(k=>
+            Date.parse(accounts[k].as_of)));
+          const bounded=Math.min(Date.parse(tradeRange.endExclusiveUTC),latest+1);
+          tradeRange=Object.freeze({...tradeRange,
+            endExclusiveUTC:new Date(bounded).toISOString()});
+        }
+      }
       render();
       if(report.stale===true || report.refreshing===true ||
          !report.checked_at ||
