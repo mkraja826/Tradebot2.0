@@ -319,6 +319,107 @@ class PerformanceTests(unittest.TestCase):
         self.assertIsNone(result["days"])
         self.assertFalse(result["is_account_net_realized_pnl"])
 
+    def test_official_cohorts_extend_beyond_seven_days_despite_old_experiments(self):
+        """Read-only Dec 1 cohorts are not truncated by November attempts."""
+        from tradebot.isolated_performance import (
+            OFFICIAL_INCEPTION_US, _read_official_trades)
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        end = int(now.timestamp() * 1_000_000)
+        recent_start = end - 7 * 86400 * 1_000_000
+        with sqlite3.connect(self.root / "fire-ops.sqlite") as db:
+            for i in range(160):
+                at = datetime(2026, 11, 25, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
+                db.execute("INSERT INTO fire_requests VALUES (?,?,?,?)",
+                    (format(1000+i, "032x"), at.isoformat(),
+                     "rejected_no_order", json.dumps({"orders_submitted": False})))
+            db.execute("INSERT INTO fire_requests VALUES (?,?,?,?)",
+                (format(9991, "032x"), datetime(2026, 12, 2, 1,
+                 tzinfo=timezone.utc).isoformat(),
+                 "rejected_no_order", json.dumps({"orders_submitted": False})))
+            db.execute("INSERT INTO fire_requests VALUES (?,?,?,?)",
+                (format(9992, "032x"), datetime(2026, 12, 3, 2,
+                 tzinfo=timezone.utc).isoformat(),
+                 "protected_active", json.dumps({"contracts": 1})))
+
+        class HistoricGetOnly(CompleteReadOnlyBroker):
+            def __init__(self):
+                super().__init__(now)
+                self.history_queries = []
+
+            def product_fills(self, product_id, *, start_time_us, end_time_us):
+                self.history_queries.append(("fills", start_time_us, end_time_us))
+                assert product_id == 12
+                assert (start_time_us, end_time_us) in (
+                    (recent_start, end), (OFFICIAL_INCEPTION_US, recent_start))
+                return []
+
+            def wallet_postings(self, start, finish):
+                self.history_queries.append(("wallet", start, finish))
+                if (start, finish) == (recent_start, end):
+                    return super().wallet_postings(start, finish)
+                assert (start, finish) == (OFFICIAL_INCEPTION_US, recent_start)
+                return []
+
+        broker = HistoricGetOnly()
+        report = collect_account_performance(broker, self.root, "BTCUSD", now=now)
+        self.assertEqual(report["status"], "complete_broker_window")
+        self.assertEqual(report["official_trade_history_status"],
+                         "complete_signed_official_trade_cohorts")
+        cohort = report["official_trade_cohorts"]
+        self.assertEqual(cohort["window_start"],
+                         "2026-11-30T18:30:00+00:00")
+        self.assertEqual(cohort["date_basis"], "fire_request_recorded_at_ist")
+        self.assertEqual(sum(day["recorded_attempts"] for day in cohort["days"]), 2)
+        self.assertEqual(sum(day["no_order"] for day in cohort["days"]), 1)
+        self.assertEqual(sum(day["unverified_or_open"] for day in cohort["days"]), 1)
+        self.assertEqual(sum(day["verified_closed_trades"] for day in cohort["days"]), 0)
+        self.assertTrue(all(day["verified_subset_net_usd"] is None
+                            for day in cohort["days"]))
+        self.assertIn(("fills", OFFICIAL_INCEPTION_US, recent_start),
+                      broker.history_queries)
+        self.assertTrue(all(method == "GET" for method, _ in broker.calls))
+        read, status = _read_official_trades(self.root, cutoff_us=end)
+        self.assertEqual(status, "complete_official_receipts")
+        self.assertEqual(len(read), 2)
+
+    def test_bad_older_official_receipt_withholds_extended_cohorts(self):
+        """A malformed Dec 2 receipt must never become an invented P&L."""
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        with sqlite3.connect(self.root / "fire-ops.sqlite") as db:
+            db.execute("INSERT INTO fire_requests VALUES (?,?,?,?)",
+                ("invalid", datetime(2026, 12, 2, 1,
+                 tzinfo=timezone.utc).isoformat(),
+                 "flat_verified", json.dumps({"contracts":1})))
+        class HistoricGetOnly(CompleteReadOnlyBroker):
+            def wallet_postings(self, start, end):
+                if end - start == 7 * 86400 * 1_000_000:
+                    return super().wallet_postings(start, end)
+                return []
+        report = collect_account_performance(
+            HistoricGetOnly(now), self.root, "BTCUSD", now=now)
+        self.assertEqual(report["status"], "complete_broker_window")
+        self.assertEqual(report["official_trade_history_status"],
+                         "official_trade_evidence_unavailable")
+        self.assertEqual(report["official_trade_cohorts"]["status"],
+                         "complete_bounded_receipt_history")
+        # The fallback covers recent seven-day receipts only, never Dec 1.
+        self.assertNotEqual(report["official_trade_cohorts"]["window_start"],
+                            report["official_inception"])
+
+    def test_official_receipt_cap_withholds_entire_cohort(self):
+        from tradebot.isolated_performance import (
+            _read_official_trades, OFFICIAL_INCEPTION_US, MAX_OFFICIAL_RECEIPTS)
+        with sqlite3.connect(self.root / "fire-ops.sqlite") as db:
+            for i in range(MAX_OFFICIAL_RECEIPTS + 1):
+                at = datetime(2026, 12, 2, 1, tzinfo=timezone.utc) + timedelta(seconds=i)
+                db.execute("INSERT INTO fire_requests VALUES (?,?,?,?)",
+                    (format(30000+i, "032x"), at.isoformat(),
+                     "rejected_no_order", json.dumps({"orders_submitted": False})))
+        rows, status = _read_official_trades(
+            self.root, cutoff_us=OFFICIAL_INCEPTION_US + 3 * 86400 * 1_000_000)
+        self.assertIsNone(rows)
+        self.assertEqual(status, "official_receipt_limit_exceeded")
+
     def test_unknown_posting_category_never_becomes_zero_pnl(self):
         stamp=int(self.now.timestamp()*1000000)
         out=_cashflows([{"at_us":stamp,"asset":"USD","type":"mystery",
