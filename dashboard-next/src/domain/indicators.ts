@@ -1,0 +1,12 @@
+export type Bar={high:number;low:number;close:number;volume?:number};
+export type Point=number|null;
+export function sma(xs:number[],n:number):Point[]{return xs.map((_,i)=>i<n-1?null:xs.slice(i-n+1,i+1).reduce((a,b)=>a+b,0)/n)}
+export function ema(xs:number[],n:number):Point[]{let v=0;return xs.map((x,i)=>{v=i===0?x:v+(x-v)*2/(n+1);return i<n-1?null:v})}
+export function bollinger(xs:number[],n=20,k=2){const middle=sma(xs,n);const deviation=middle.map((m,i)=>m===null?null:Math.sqrt(xs.slice(i-n+1,i+1).reduce((s,x)=>s+(x-m)**2,0)/n));return {middle,upper:middle.map((m,i)=>m===null?null:m+k*deviation[i]!),lower:middle.map((m,i)=>m===null?null:m-k*deviation[i]!)}}
+function wilder(xs:number[],n:number):Point[]{let v=0;return xs.map((x,i)=>{if(i<n){v+=x/n;return i===n-1?v:null}v=(v*(n-1)+x)/n;return v})}
+export function atr(b:Bar[],n=14){return wilder(b.map((x,i)=>i?Math.max(x.high-x.low,Math.abs(x.high-b[i-1].close),Math.abs(x.low-b[i-1].close)):x.high-x.low),n)}
+export function rsi(xs:number[],n=14):Point[]{const d=xs.slice(1).map((x,i)=>x-xs[i]);const g=wilder(d.map(x=>Math.max(x,0)),n),l=wilder(d.map(x=>Math.max(-x,0)),n);return [null,...g.map((x,i)=>x===null||l[i]===null?null:l[i]===0?(x===0?50:100):100-100/(1+x/l[i]!))].slice(0,xs.length)}
+export function macd(xs:number[]){const a=ema(xs,12),b=ema(xs,26);const line=a.map((x,i)=>x===null||b[i]===null?null:x-b[i]!);const valid=line.filter((x):x is number=>x!==null);const sig=ema(valid,9);let j=0;const signal=line.map(x=>x===null?null:sig[j++]);return {line,signal,histogram:line.map((x,i)=>x===null||signal[i]===null?null:x-signal[i]!)}}
+export function stochastic(b:Bar[],n=14):Point[]{return b.map((x,i)=>{if(i<n-1)return null;const w=b.slice(i-n+1,i+1),h=Math.max(...w.map(y=>y.high)),l=Math.min(...w.map(y=>y.low));return h===l?null:100*(x.close-l)/(h-l)})}
+export function vwap(b:Bar[]):Point[]{let pv=0,v=0;return b.map(x=>{if(x.volume===undefined||!Number.isFinite(x.volume)||x.volume<0)return null;pv+=(x.high+x.low+x.close)/3*x.volume;v+=x.volume;return v?pv/v:null})}
+export function supertrend(b:Bar[],n=10,k=3):Point[]{const a=atr(b,n);let upper=0,lower=0,trend=0,ready=false;return b.map((x,i)=>{const av=a[i];if(av===null)return null;const mid=(x.high+x.low)/2,u=mid+k*av,l=mid-k*av;if(!ready){upper=u;lower=l;trend=u;ready=true;return trend}const prevUpper=upper;upper=u<upper||b[i-1].close>upper?u:upper;lower=l>lower||b[i-1].close<lower?l:lower;trend=trend===prevUpper?(x.close>upper?lower:upper):(x.close<lower?upper:lower);return trend})}
