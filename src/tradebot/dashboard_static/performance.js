@@ -288,7 +288,12 @@
          ["BTC","GOLD"].some(k=>report.accounts?.[k]?.status==="loading"))
         wait=3000;
     }catch(_){
+      // A failed refresh invalidates the prior selection: never silently
+      // restore filtered results from an earlier signed broker snapshot.
       current={accounts:{}};
+      tradeRange=null;
+      if(rangeStatus)rangeStatus.textContent=
+        "Filter cleared: signed broker history is temporarily unavailable";
       render();
       sync.textContent="Signed performance unavailable";
       sync.dataset.state="warn";
