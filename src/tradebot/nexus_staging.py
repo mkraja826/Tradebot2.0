@@ -22,8 +22,10 @@ from http.server import ThreadingHTTPServer
 from tradebot.dashboard import create_handler
 
 
-DEFAULT_STAGING_PORT = 18767
-_PROTECTED_PORTS = frozenset((18766, 8765))
+DEFAULT_STAGING_PORT = 18867
+# VM preflight (2026-12-05) discovered 18767 enrollment, 18768 admin
+# approval, and 18769 BTC approval listeners. Never bind these ports.
+_PROTECTED_PORTS = frozenset((8765, 18766, 18767, 18768, 18769))
 
 
 class _StaticSnapshot:
