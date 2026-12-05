@@ -174,3 +174,44 @@ Do not alter/merge/deploy BTC V3.1 or Gold V2, systemd units, VM files,
 firewall/proxy rules, secrets, exchange account settings, order handlers,
 risk gates or broker configurations. This checklist and its CI checks
 only **prepare** a future dashboard release review.
+
+
+## Actual VM staging verification — 5 December 2026
+
+An existing isolated staging service was observed and verified during the
+approved VM checks; do **not** start a second copy on the same port.
+
+- Unit: `nexustrade-staging-20261205.service`
+- Bound only to `127.0.0.1:18867`, running as unprivileged
+  `recover-shell` under commit
+  `a5aacc10331259b4f8289589e48f1e35fc3d4d6a`.
+- `GET /`, `/performance.js`, `/nexus-date-ranges.js`,
+  `/api/isolated/overview`, and `/api/isolated/performance` return
+  **HTTP 200**; the financial endpoint returns JSON.
+- The financial report correctly declares `is_mock=true`, `stale=true`;
+  BTC and Gold statuses are `unavailable`, and neither signed history
+  nor wallet profitability is claimed. No real account figures were
+  collected through this endpoint.
+- `GET /api/fire` and `GET /api/chart-desk` return HTTP 404.
+  Legacy BTC/Gold FIRE POST requests return HTTP 405.
+- The redacted release probe reports **release_gate_blocked:
+  /api/isolated/performance evidence is stale**. This is the correct
+  outcome for mock staging, not a test failure or permission to release.
+- Existing production dashboard and frozen trading engines remained
+  active with unchanged checked PIDs: dashboard 3424058,
+  BTC V3.1 3329243, Gold V2 demo 3351979.
+- Live BTC/Gold private data directories exist but are owned by a
+  separate restricted account. The staging user has not been granted
+  access; usable signed parent and child demo identity provisioning
+  has **not** been established. No secrets, credentials, file
+  permissions, execution configurations, or engine services were
+  changed to bypass these boundaries.
+- The staging port is loopback-only and has no separately verified
+  authenticated public preview URL.
+
+**Updated gate:** Synthetic staging HTTP routing and read-only security
+checks are complete; **signed account-by-account broker verification
+remains blocked** until secure, separately reviewed read-only access
+can be provisioned. Never substitute connected analytics, local mock
+data, or generic main-account history for signed isolated BTC/Gold
+evidence. No production promotion is authorized.
