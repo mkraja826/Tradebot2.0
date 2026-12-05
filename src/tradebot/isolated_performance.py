@@ -270,6 +270,67 @@ def _trade_distribution(trades, *, truncated=False):
     }
 
 
+def _verified_trade_cohorts(trades, *, start_us, end_us, truncated):
+    """Group only broker-reconciled FIRE outcomes by request's IST day.
+
+    The receipt timestamp is the original recorded attempt time, NOT the
+    position close/realization time. Financial results here describe a
+    verified cohort of requests, never account-wide realized daily P&L.
+    A truncated local ledger cannot prove a complete cohort population.
+    """
+    if truncated:
+        return {"status": "incomplete_receipt_history",
+                "window_start": _utc(start_us), "as_of": _utc(end_us),
+                "days": None, "is_account_net_realized_pnl": False}
+    if end_us < OFFICIAL_INCEPTION_US:
+        return {"status": "before_inception",
+                "window_start": _utc(start_us), "as_of": _utc(end_us),
+                "days": None, "is_account_net_realized_pnl": False}
+    offset_us = 330 * 60 * 1_000_000
+    day_us = 86400 * 1_000_000
+    groups = {}
+    for row in trades:
+        stamp = timestamp_us(row.get("time"))
+        if not start_us <= stamp <= end_us:
+            raise ValueError("Reconciled receipt outside signed period")
+        if stamp < OFFICIAL_INCEPTION_US:
+            continue
+        day_id = (stamp + offset_us) // day_us
+        day = datetime.fromtimestamp(day_id * 86400, timezone.utc).date().isoformat()
+        group = groups.setdefault(day, {"recorded_attempts": 0,
+                                         "verified_closed_trades": 0,
+                                         "verified_wins": 0,
+                                         "verified_losses": 0,
+                                         "unverified_or_open": 0,
+                                         "no_order": 0,
+                                         "_net": Decimal(0)})
+        group["recorded_attempts"] += 1
+        if (row.get("is_net_realized_pnl") is True and
+                row.get("reconciliation_status") == "broker_reconciled" and
+                row.get("net_realized_pnl_usd") is not None):
+            pnl = number(row["net_realized_pnl_usd"])
+            group["_net"] += pnl
+            group["verified_closed_trades"] += 1
+            group["verified_wins"] += pnl > 0
+            group["verified_losses"] += pnl < 0
+        elif row.get("reconciliation_status") == "no_order":
+            group["no_order"] += 1
+        else:
+            group["unverified_or_open"] += 1
+    days = []
+    for day, values in sorted(groups.items()):
+        net = values.pop("_net")
+        days.append({"date_ist": day, **values,
+                     "verified_subset_net_usd": (
+                         _amount(net) if values["verified_closed_trades"] else None)})
+    return {"status": "complete_bounded_receipt_history",
+            "window_start": _utc(start_us), "as_of": _utc(end_us),
+            "official_inception": _utc(OFFICIAL_INCEPTION_US),
+            "date_basis": "fire_request_recorded_at_ist",
+            "is_account_net_realized_pnl": False,
+            "is_full_strategy_profitability": False, "days": days}
+
+
 def _overlap_evidence_summary(trade, product, fills, postings):
     """Bounded reference counts only; never expose IDs, amounts or infer P&L."""
     empty = {"status": "unavailable"}
@@ -543,6 +604,8 @@ def collect_account_performance(broker, root, symbol, *, now=None):
         "verified_subset_win_rate_pct":_amount(Decimal(wins)*100/len(verified)) if verified and not overflow else None,
         "verified_subset_wins":wins,
         "verified_subset_losses":losses,
+        "official_trade_cohorts": _verified_trade_cohorts(
+            trades, start_us=start, end_us=end, truncated=overflow),
         "trade_rows":trades[:40],
         "warning":"Account wallet cash flow is not attributable FIRE net P&L. "
                   "Only completely reconciled closed FIRE outcomes are counted; "
