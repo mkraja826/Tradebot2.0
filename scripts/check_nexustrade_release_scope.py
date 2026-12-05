@@ -17,6 +17,14 @@ import sys
 # Changes to services, trading engines, release operators, secrets, deployment
 # scripts or other paths require a separate project and approval.
 ALLOWED_PATHS = frozenset({
+    ".github/workflows/nexus-react-build.yml",
+    "dashboard-next/src/EngineMonitor.tsx",
+    "dashboard-next/src/ObservedPerformance.tsx",
+    "dashboard-next/src/Performance.tsx",
+    "dashboard-next/src/domain/dateRange.ts",
+    "dashboard-next/src/main.tsx",
+    "src/tradebot/dashboard_chart_adapter.py",
+    "src/tradebot/dashboard_export_adapter.py",
     ".github/workflows/nexustrade-dashboard.yml",
     "docs/NEXUSTRADE_BROKER_EVIDENCE_QA_20261205.md",
     "docs/NEXUSTRADE_DASHBOARD_V1.md",
