@@ -57,6 +57,36 @@ A future actual staging runner must explicitly invoke
 `create_handler(..., read_only=True)` with isolated data and maintain
 the separate deployment/reconciliation gates below.
 
+## Dedicated staging launcher (prepared, NOT deployed)
+
+The dashboard branch now provides the standalone
+`python -m tradebot.nexus_staging --port 18767` launcher.
+
+- Binds only to **127.0.0.1** on a separate staging port; the known
+  production ports 18766 and 8765 are explicitly rejected.
+- Uses **mock-only mode by default**, even when broker environment
+  variables happen to exist; no credential readers or FIRE controllers
+  are constructed. The mock API clearly withholds all financial totals.
+- Serves static assets and only the two isolated read-only account
+  endpoints. All legacy GET trading/replay/parent routes return 404,
+  while every POST returns HTTP 405 before execution dispatch.
+- Real child-account read-only observation is **not enabled by default**:
+  it requires both `--broker-readonly --ack-demo-readonly` and explicitly
+  supplied isolated data/credential directories, plus separate staging
+  authorization. Both BTC and Gold child readers use
+  `allow_orders=False` under existing isolated account verification.
+- `--check-only` validates settings without constructing account
+  readers, opening a socket, or touching the VM.
+- `tests/test_nexus_staging_launcher.py` and the staging HTTP
+  fixture are executed in GitHub Actions with synthetic data and no
+  broker credentials.
+
+**Known limitation:** restricting legacy GET routes can make
+market-chart and parent-dashboard widgets unavailable in this isolated
+smoke-test mode. This is intentional until read-only chart data is
+independently commissioned; mock staging is not a completed UI demo or
+a production-ready financial dashboard.
+
 ## Dashboard-only staged acceptance process (not yet authorized)
 
 1. Confirm exact reviewed SHA and all CI checks. Capture the deployed
