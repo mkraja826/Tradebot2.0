@@ -150,6 +150,86 @@ class PerformanceTests(unittest.TestCase):
                     CompleteReadOnlyBroker(now), self.root, "BTCUSD", now=now)
                 self.assertIsNone(report["official_since_inception_wallet"])
 
+    def test_extended_inception_wallet_deduplicates_signed_gap_boundary(self):
+        """When 7d rolls past Dec 1, fetch gap and count shared ID once."""
+        from tradebot.isolated_performance import OFFICIAL_INCEPTION_US
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        end = int(now.timestamp() * 1_000_000)
+        recent_start = end - 7 * 86400 * 1_000_000
+
+        def item(id_, stamp, amount):
+            return {"id": str(id_), "created_at": stamp,
+                    "asset_symbol": "USD", "transaction_type": "cashflow",
+                    "amount": amount, "product_id": None, "meta_data": {}}
+
+        overlap = item(900, recent_start, "1.00")
+
+        class ExtendedBroker(CompleteReadOnlyBroker):
+            def __init__(self):
+                super().__init__(now)
+                self.windows = []
+
+            def wallet_postings(self, start, finish):
+                self.windows.append((start, finish))
+                if (start, finish) == (recent_start, end):
+                    return [overlap, item(901, end - 3600 * 1_000_000, "2.00")]
+                if (start, finish) == (OFFICIAL_INCEPTION_US, recent_start):
+                    return [item(902, OFFICIAL_INCEPTION_US, "5.00"), overlap]
+                raise AssertionError("Unexpected wallet window")
+
+        broker = ExtendedBroker()
+        report = collect_account_performance(
+            broker, self.root, "BTCUSD", now=now)
+        self.assertEqual(
+            broker.windows,
+            [(recent_start, end), (OFFICIAL_INCEPTION_US, recent_start)])
+        self.assertEqual(report["official_since_inception_status"],
+                         "complete_signed_history")
+        self.assertEqual(Decimal(
+            report["official_since_inception_wallet"]["posted_net_usd"]),
+            Decimal("8.00"))
+        self.assertEqual(Decimal(report["wallet"]["last_7d"]["posted_net_usd"]),
+                         Decimal("3.00"))
+        self.assertEqual(report["official_since_inception_wallet"]
+                         ["included_postings"], 3)
+        self.assertTrue(all(method == "GET" for method, _ in broker.calls))
+
+    def test_bad_extended_history_withholds_total_but_keeps_recent_report(self):
+        """An incomplete or out-of-range gap cannot create an official total."""
+        from tradebot.isolated_performance import OFFICIAL_INCEPTION_US
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        end = int(now.timestamp() * 1_000_000)
+        recent_start = end - 7 * 86400 * 1_000_000
+
+        class InvalidGapBroker(CompleteReadOnlyBroker):
+            def wallet_postings(self, start, finish):
+                if start == recent_start and finish == end:
+                    return super().wallet_postings(start, finish)
+                if start == OFFICIAL_INCEPTION_US and finish == recent_start:
+                    return [{"id":"900", "created_at":OFFICIAL_INCEPTION_US - 1,
+                             "asset_symbol":"USD", "transaction_type":"cashflow",
+                             "amount":"999.00", "product_id":None,"meta_data":{}}]
+                raise AssertionError("Unexpected gap")
+
+        report = collect_account_performance(
+            InvalidGapBroker(now), self.root, "BTCUSD", now=now)
+        self.assertEqual(report["status"], "complete_broker_window")
+        self.assertEqual(report["official_since_inception_status"],
+                         "history_unavailable")
+        self.assertIsNone(report["official_since_inception_wallet"])
+        self.assertEqual(Decimal(report["wallet"]["last_7d"]["posted_net_usd"]),
+                         Decimal("14.20"))
+
+    def test_official_history_horizon_fails_closed(self):
+        """A 30d retrieval cap must not be misrepresented as full inception."""
+        now = datetime(2027, 1, 15, 12, tzinfo=timezone.utc)
+        broker = CompleteReadOnlyBroker(now)
+        report = collect_account_performance(
+            broker, self.root, "BTCUSD", now=now)
+        self.assertEqual(report["official_since_inception_status"],
+                         "history_horizon_exceeded")
+        self.assertIsNone(report["official_since_inception_wallet"])
+
     def test_unknown_posting_category_never_becomes_zero_pnl(self):
         stamp=int(self.now.timestamp()*1000000)
         out=_cashflows([{"at_us":stamp,"asset":"USD","type":"mystery",
