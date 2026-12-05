@@ -13,6 +13,9 @@ on:
       - "tests/test_isolated_performance.py"
       - "scripts/verify_nexustrade_dashboard_endpoint.py"
       - "tests/test_nexus_release_probe.py"
+      - "scripts/check_nexustrade_release_scope.py"
+      - "tests/test_nexus_release_scope.py"
+      - "docs/NEXUSTRADE_RELEASE_CANDIDATE.md"
       - ".github/workflows/nexustrade-dashboard.yml"
   pull_request:
     paths:
@@ -24,6 +27,9 @@ on:
       - "tests/test_isolated_performance.py"
       - "scripts/verify_nexustrade_dashboard_endpoint.py"
       - "tests/test_nexus_release_probe.py"
+      - "scripts/check_nexustrade_release_scope.py"
+      - "tests/test_nexus_release_scope.py"
+      - "docs/NEXUSTRADE_RELEASE_CANDIDATE.md"
       - ".github/workflows/nexustrade-dashboard.yml"
 
 permissions:
@@ -49,3 +55,9 @@ jobs:
           python-version: "3.12"
       - name: Offline dashboard release endpoint probe tests
         run: python -m unittest discover -s tests -p test_nexus_release_probe.py -v
+      - name: Offline dashboard change-scope unit tests
+        run: python -m unittest discover -s tests -p test_nexus_release_scope.py -v
+      - name: Fetch baseline dashboard branch for candidate scope check
+        run: git fetch --no-tags --depth=1 origin recover/dashboard-react-redesign
+      - name: Reject any trading-engine or service changes in dashboard candidate
+        run: python scripts/check_nexustrade_release_scope.py --base FETCH_HEAD --head HEAD
