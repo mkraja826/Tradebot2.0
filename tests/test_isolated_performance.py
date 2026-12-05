@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import json
@@ -405,6 +405,60 @@ class PerformanceTests(unittest.TestCase):
         # The fallback covers recent seven-day receipts only, never Dec 1.
         self.assertNotEqual(report["official_trade_cohorts"]["window_start"],
                             report["official_inception"])
+
+    def test_signed_official_history_rejects_shared_broker_trade_evidence(self):
+        """Two historical FIRE receipts cannot both claim the same signed IDs."""
+        from tradebot.isolated_performance import OFFICIAL_INCEPTION_US
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        with sqlite3.connect(self.root / "fire-ops.sqlite") as db:
+            for i in range(2):
+                at = datetime(2026, 12, 2+i, 3, tzinfo=timezone.utc)
+                db.execute("INSERT INTO fire_requests VALUES (?,?,?,?)",
+                    (format(4001+i, "032x"), at.isoformat(),
+                     "flat_verified", json.dumps({"contracts":1})))
+        class EmptySignedHistory(CompleteReadOnlyBroker):
+            def product_fills(self, product_id, *, start_time_us, end_time_us):
+                assert product_id == 12
+                return []
+            def wallet_postings(self, start, end):
+                if end-start == 7*86400*1_000_000:
+                    return super().wallet_postings(start,end)
+                return []
+        for overlapping in (True, False):
+            with self.subTest(overlapping=overlapping):
+                def synthetic_verified_result(symbol,row,product,broker,
+                                              fills,postings,start,end):
+                    self.assertEqual(symbol, "BTCUSD")
+                    self.assertEqual(start, OFFICIAL_INCEPTION_US)
+                    self.assertEqual(end, int(now.timestamp()*1_000_000))
+                    pnl = "10" if row["id"] == format(4001,"032x") else "-3"
+                    claim = "same-signed-id" if overlapping else row["id"]
+                    return ({
+                        "time":row["created_at"],"is_net_realized_pnl":True,
+                        "reconciliation_status":"broker_reconciled",
+                        "net_realized_pnl_usd":pnl}, ((claim,), (claim,))
+                # Test only the ownership-conflict combiner; the real
+                # _trade_result independently enforces signed order/fill
+                # and wallet reconciliation on production reports.
+                with patch("tradebot.isolated_performance._trade_result",
+                           side_effect=synthetic_verified_result) as stub:
+                    report = collect_account_performance(
+                        EmptySignedHistory(now),self.root,"BTCUSD",now=now)
+                self.assertEqual(stub.call_count, 2)
+                days = report["official_trade_cohorts"]["days"]
+                if overlapping:
+                    self.assertEqual(sum(x["verified_closed_trades"]
+                                         for x in days), 0)
+                    self.assertEqual(sum(x["unverified_or_open"]
+                                         for x in days), 2)
+                    self.assertTrue(all(x["verified_subset_net_usd"] is None
+                                        for x in days))
+                else:
+                    self.assertEqual(sum(x["verified_closed_trades"]
+                                         for x in days), 2)
+                    self.assertEqual(sum(
+                        Decimal(x["verified_subset_net_usd"])
+                        for x in days), Decimal("7"))
 
     def test_official_receipt_cap_withholds_entire_cohort(self):
         from tradebot.isolated_performance import (
