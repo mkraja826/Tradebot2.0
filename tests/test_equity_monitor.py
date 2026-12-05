@@ -182,7 +182,13 @@ class MonitorTests(unittest.TestCase):
         self.assertFalse(report["trade_authorized"])
         self.assertEqual(report["monitoring"]["equity_collector"], "healthy")
         self.assertIn("watchdog_heartbeat_stale", report["alert_codes"])
-        self.assertNotIn("1000", json.dumps(events))
+        # Do not scan all serialized text for "1000": dynamic event
+        # timestamps can naturally contain those four digits.
+        self.assertTrue(all(set(event) <= {
+            "event", "id", "code", "transition", "severity", "at_us"}
+            for event in events))
+        self.assertTrue(all("net_equity" not in event
+                            for event in events))
 
     def test_authentication_failure_reports_code_without_upstream_secrets(self):
         old = self.seed_ledger().latest_observed_us()
