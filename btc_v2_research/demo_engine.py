@@ -735,6 +735,10 @@ class Engine:
                     saved=self.journal.state("position"),
                     protected=verified_shadow_protection(self.journal,snapshot,recovery),now=self.clock())
                 self.qa("v32_stop_shadow",**proposal)
+                from btc_v2_research.loss_execution_preview import preview_stop
+                preview=preview_stop(journal=self.journal,snapshot=snapshot,recovery=recovery,
+                                     proposal=proposal,now=self.clock())
+                self.qa("v32_stop_execution_preview",**preview)
             except Exception as exc:
                 self.qa("v32_stop_shadow",status="unavailable",error_type=type(exc).__name__,execution_effect="none")
         # Existing positions are managed independently of new entry evidence.
@@ -791,6 +795,10 @@ class Engine:
                     contract_value=product["contract_value"],taker_fee=product["taker_commission_rate"],
                     slippage_fraction="0.001")
                 self.qa("v32_recovery_shadow",**proposal)
+                from btc_v2_research.loss_execution_preview import preview_entry
+                preview=preview_entry(journal=self.journal,snapshot=snapshot,recovery=recovery,
+                                      proposal=proposal,now=self.clock())
+                self.qa("v32_entry_execution_preview",**preview)
             except Exception as exc:
                 self.qa("v32_recovery_shadow",status="unavailable",error_type=type(exc).__name__,execution_effect="none")
         record_attempt(self.journal,strength=weighted["strength"])
