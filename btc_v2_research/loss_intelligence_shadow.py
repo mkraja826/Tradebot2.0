@@ -5,6 +5,36 @@ from btc_v2_research.intraday_signals import completed
 from btc_v2_research.loss_intelligence_journal import LossIntelligenceJournal
 
 
+def verified_shadow_protection(journal, snapshot, recovery):
+    """Require receipt lineage as well as structural validity for V3.2.
+
+    Do not interpret an observed external trigger as an acknowledged amendment.
+    This check does not modify ownership or affect existing V3.1 management.
+    """
+    if (recovery.get("status") != "protected" or len(snapshot.get("positions", [])) != 1
+            or len(snapshot.get("orders", [])) != 2 or journal.pending()):
+        return False
+    if not all(snapshot.get("identity", {}).get(k) is True for k in
+               ("account_identity_verified", "parent_membership_verified", "gold_main_isolation_verified")):
+        return False
+    orders = snapshot["orders"]
+    if {o.get("stop_order_type") for o in orders} != {"stop_loss_order", "take_profit_order"}:
+        return False
+    keys = ("id","product_id","product_symbol","client_order_id","side",
+            "size","unfilled_size","reduce_only","stop_order_type","stop_trigger_method")
+    try:
+        for order in orders:
+            old = journal.owned_order(order["id"])
+            if old is None or any(old.get(k) != order.get(k) for k in keys):
+                return False
+            current, durable = Decimal(str(order["stop_price"])), Decimal(str(old["stop_price"]))
+            if not current.is_finite() or not durable.is_finite() or current <= 0 or current != durable:
+                return False
+    except (ValueError, KeyError, TypeError, ArithmeticError):
+        return False
+    return True
+
+
 class LossIntelligenceShadow:
     def __init__(self, journal):
         self.state = LossIntelligenceJournal(journal)
