@@ -77,13 +77,27 @@ class ExecutionPolicyTests(unittest.TestCase):
         self.assertFalse(self.venue.calls)
 
     def test_owned_stop_amendment_and_reduce_only_exit_use_existing_executor(self):
-        self.policy()
+        policy=self.policy()
         self.assertEqual(self.entry(49)["status"],"confirmed")
         self.atomic_children()
-        self.assertEqual(self.engine.reconcile(self.snapshot())["status"],"protected")
-        result=self.engine.execute(self.snapshot(),event="v32:stop:1:amend",action="amend",
-                                   order_id=200,trigger="59500")
+        self.venue.mark="59700"
+        snapshot=self.snapshot()
+        recovery=self.engine.reconcile(snapshot)
+        self.assertEqual(recovery["status"],"protected")
+        with self.assertRaises(ValueError):
+            self.engine.execute(snapshot,event="v32:stop:0:amend",action="amend",
+                                order_id=200,trigger="59500")
+        close_time=self.now//300*300
+        market=dict(context=dict(status="observed",asof=self.now,atr=200,hour_trend=-1,
+                                 checks={"prior_low":59550}),
+                    five=[dict(time=close_time-600,close=59500),
+                          dict(time=close_time-300,close=59500)],
+                    weighted={"features":{"flow":-0.9}})
+        p=policy.stop(snapshot=snapshot,recovery=recovery,market=market,now=self.now)
+        self.assertEqual(p["action"],"amend")
+        result=self.engine.execute(snapshot,event="v32:stop:1:amend",action=p["action"],**p["fields"])
         self.assertEqual(result["status"],"confirmed")
+        self.assertEqual(self.venue.orders[200]["stop_price"],"59500")
         self.assertEqual(self.venue.orders[201]["stop_price"],"62000")
         with self.assertRaises(ValueError):
             self.engine.execute(self.snapshot(),event="v32:stop:2:amend",action="amend",
@@ -91,8 +105,14 @@ class ExecutionPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.execute(self.snapshot(),event="v32:stop:3:amend",action="amend",
                                 order_id=201,trigger="63000")
-        result=self.engine.execute(self.snapshot(),event="v32:stop:4:exit",action="exit",
-                                   side="sell",size=49)
+        self.now+=300
+        market["context"]["asof"]=self.now
+        market["five"].append(dict(time=close_time,close=59500))
+        snapshot=self.snapshot()
+        p=policy.stop(snapshot=snapshot,recovery=self.engine.reconcile(snapshot),
+                      market=market,now=self.now)
+        self.assertEqual(p["action"],"exit")
+        result=self.engine.execute(snapshot,event="v32:stop:4:exit",action=p["action"],**p["fields"])
         self.assertEqual(result["status"],"confirmed")
         self.assertTrue(json.loads(self.venue.calls[-1].data)["reduce_only"])
 
