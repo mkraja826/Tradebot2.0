@@ -18,7 +18,9 @@ def connect(path):
     c.execute("CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, observed INTEGER NOT NULL, expiry INTEGER NOT NULL, payload TEXT NOT NULL, outcome TEXT)")
     return c
 
-def record(c,candidate,forecast,rows,now):
+REGIMES=('breakout_up','breakout_down','reversal_candidate','volatile','trend_up','trend_down','compression','range','uncertain')
+
+def record(c,candidate,forecast,rows,now,context=None):
     expiry=int(vol.expiry(candidate["expiry"]))
     if not 7200<=expiry-now<=604800:raise ValueError("invalid observation horizon")
     if candidate["execution_enabled"] is not False or forecast["execution_enabled"] is not False:raise ValueError("not research")
@@ -39,6 +41,12 @@ def record(c,candidate,forecast,rows,now):
     key=canonical([candidate["asset"],candidate["expiry"],candidate["strategy"],legs[0].multiplier,now//86400])
     id=hashlib.sha256(key.encode()).hexdigest()
     payload=dict(asset=candidate["asset"],expiry=candidate["expiry"],strategy=candidate["strategy"],observed_at=now,legs=enriched,fee_reserve=candidate["fee_reserve"],max_loss=m["max_loss"],probabilities=predictions,robust_positive=forecast["robust_positive"],source="production_public_ticker",fill_verified=False,fee_verified=False)
+    if context is not None:
+        if context.get('regime') not in REGIMES or context.get('history_source')!='coinbase_spot_closed_hourly' or context.get('last_closed_at')!=now//3600*3600:
+            raise ValueError('invalid market context provenance')
+        if not all(type(context.get(k)) in (int,float) and math.isfinite(context[k]) for k in ('vol_ratio','forecast24','return24','return168')):
+            raise ValueError('invalid market context values')
+        payload['market_context']={k:context[k] for k in ('regime','history_source','last_closed_at','vol_ratio','forecast24','return24','return168')}
     if c.execute("SELECT 1 FROM observations WHERE id=?",(id,)).fetchone():return False
     if c.execute("SELECT count(*) FROM observations").fetchone()[0]>=MAX_RECORDS:raise ValueError("journal capacity")
     c.execute("INSERT INTO observations VALUES(?,?,?,?,NULL)",(id,now,expiry,canonical(payload)))
@@ -69,17 +77,18 @@ def summary(c):
 
 def capture(c,paths=1000):
     end=int(time.time())//3600*3600
-    models={}
+    models={};contexts={}
     for asset in ("BTC","ETH"):
         seq=regime.spot(asset,end)
         r=regime.logreturns([p for t,p in seq]);models[asset]=(r,vol.fit_garch(r))
+        contexts[asset]=dict(regime.classify(seq),history_source='coinbase_spot_closed_hourly',last_closed_at=seq[-1][0]+3600)
     rows=scanner.public_rows(scanner.PROD);now=rows[0]["received_at"]
     if now//3600*3600!=end:raise ValueError("hour boundary; retry next run")
     good=[r for r in rows if qq.classify(r)=="research_eligible"]
     candidates=list(st.candidates(good,now));n=0
     for candidate in candidates:
         forecast=prob.evaluate(candidate,*models[candidate["asset"]],now,paths)
-        n+=record(c,candidate,forecast,good,now)
+        n+=record(c,candidate,forecast,good,now,contexts[candidate['asset']])
     return n,len(candidates)
 
 class Tests(unittest.TestCase):
@@ -114,6 +123,17 @@ class Tests(unittest.TestCase):
             expiry=now+86400
             rows=[dict(symbol="other"+str(k),asset="BTC",expiry="081226",timestamp=expiry,strike=k,kind="C",settlement=120-k,multiplier=1.) for k in (90,95)]
             self.assertEqual(reconcile(c,{("BTC","081226"):rows},expiry),0)
+    def test_context(self):
+        with tempfile.TemporaryDirectory() as d,connect(pathlib.Path(d)/"db") as c:
+            now,p,f,r=self.fixture()
+            ctx=dict(regime="range",history_source="coinbase_spot_closed_hourly",last_closed_at=now//3600*3600,vol_ratio=1.,forecast24=.8,return24=.01,return168=-.02)
+            self.assertTrue(record(c,p,f,r,now,ctx))
+            self.assertEqual(json.loads(c.execute("SELECT payload FROM observations").fetchone()[0])["market_context"],ctx)
+    def test_context_future(self):
+        with tempfile.TemporaryDirectory() as d,connect(pathlib.Path(d)/"db") as c:
+            now,p,f,r=self.fixture()
+            ctx=dict(regime="range",history_source="coinbase_spot_closed_hourly",last_closed_at=now//3600*3600+3600,vol_ratio=1.,forecast24=.8,return24=.01,return168=-.02)
+            with self.assertRaises(ValueError):record(c,p,f,r,now,ctx)
     def test_invalid_probability(self):
         with tempfile.TemporaryDirectory() as d,connect(pathlib.Path(d)/"db") as c:
             now,p,f,r=self.fixture();f["scenarios"]["normal"]["probability_profit"]=1.1
