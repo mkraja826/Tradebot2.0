@@ -1,16 +1,19 @@
 """Sanitized, bounded public-options dashboard snapshot. No broker access."""
 import json, math, os, sqlite3, time
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 SOURCE=Path("/var/lib/recover-options-v1-research")
 EXPORT=Path("/var/lib/recover-options-dashboard/status.json")
+MONITOR_SOURCE=Path("/var/lib/recover-options-monitor/latest.json")
+MONITOR_EXPORT=Path("/var/lib/recover-options-dashboard/monitor.json")
 MAX_ROWS=2000
 MAX_BYTES=2_000_000
 
 def num(v):
     return v if type(v) in (int,float) and math.isfinite(v) else None
 
-def read_status(path=EXPORT,now=None):
+def read_status(path=EXPORT,now=None,monitor_path=MONITOR_EXPORT):
     now=int(time.time()) if now is None else now
     try:
         with open(path,"rb") as f:raw=f.read(MAX_BYTES+1)
@@ -19,10 +22,10 @@ def read_status(path=EXPORT,now=None):
         if doc.get("schema")!=1 or doc.get("execution_enabled") is not False:raise ValueError("schema")
         stamp=num(doc.get("completed_at"))
         if stamp is None or stamp>now+30:raise ValueError("timestamp")
-        return dict(doc,available=True,stale=now-stamp>900)
+        return dict(doc,available=True,stale=now-stamp>900,monitor=read_monitor(monitor_path,now))
     except (OSError,ValueError,TypeError,AttributeError):
         return dict(schema=1,available=False,stale=True,execution_enabled=False,
-                    account_verified=False,reason="options_snapshot_unavailable")
+                    account_verified=False,reason="options_snapshot_unavailable",monitor=read_monitor(monitor_path,now))
 
 def build(source=SOURCE):
     with open(source/"status.json","rb") as f:raw=f.read(65537)
@@ -61,6 +64,62 @@ def publish(source=SOURCE,dest=EXPORT):
     try:
         with os.fdopen(fd,"wb") as f:f.write(data);f.flush();os.fsync(f.fileno())
         os.chmod(tmp,0o644);os.replace(tmp,dest)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+
+
+def monitor_view(doc,now):
+    if not isinstance(doc,dict) or doc.get("mode")!="scheduled_read_only_monitor" or doc.get("execution_enabled") is not False or doc.get("autonomous_ready") is not False:
+        raise ValueError("monitor schema")
+    stamp=num(doc.get("observed_at"))
+    if stamp is None or stamp>now+30:raise ValueError("monitor timestamp")
+    if now-stamp>1200:return dict(available=False,stale=True,execution_enabled=False,reason="monitor_stale")
+    if doc.get("account_suffix")!="4574" or doc.get("error_type"):
+        return dict(available=False,stale=False,execution_enabled=False,reason="monitor_capture_unavailable")
+    balance=Decimal(str(doc["available_usd"]))
+    if not balance.is_finite() or not 0<=balance<=Decimal("1000000000"):raise ValueError("wallet")
+    counts={k:doc.get(k) for k in ("positions","pending_orders","lifecycle_events")}
+    if any(type(v) is not int or not 0<=v<=10000 for v in counts.values()):raise ValueError("counts")
+    return dict(available=True,stale=False,observed_at=stamp,environment="delta-india-demo",
+                account_suffix="4574",available_usd=float(balance),**counts,
+                diagnostic_ready=doc.get("diagnostic_ready") is True,
+                lifecycle_review=doc.get("lifecycle_review") is not False,
+                closure_reconciled=doc.get("closure_status") in ("external_closure_reconciled","journal_closure_reconciled"),
+                execution_enabled=False,autonomous_ready=False)
+
+def read_monitor(path=MONITOR_EXPORT,now=None):
+    now=int(time.time()) if now is None else now
+    try:
+        with open(path,"rb") as f:raw=f.read(32769)
+        if len(raw)>32768:raise ValueError("monitor size")
+        return monitor_view(json.loads(raw),now)
+    except (OSError,ValueError,TypeError,AttributeError,KeyError,InvalidOperation):
+        return dict(available=False,stale=True,execution_enabled=False,reason="monitor_unavailable")
+
+def publish_monitor(source=MONITOR_SOURCE,dest=MONITOR_EXPORT,gid=None):
+    """Export only allowlisted fields, never raw reports. Private file; no
+    account data in the public chain export. Requires an explicit dashboard group."""
+    import tempfile
+    if type(gid) is not int or gid<=0:raise ValueError("explicit dashboard group required")
+    now=int(time.time())
+    view=read_monitor(source,now)
+    if view.get("available"):
+        doc=dict(mode="scheduled_read_only_monitor",observed_at=view["observed_at"],
+            account_suffix=view["account_suffix"],available_usd=view["available_usd"],
+            positions=view["positions"],pending_orders=view["pending_orders"],lifecycle_events=view["lifecycle_events"],
+            diagnostic_ready=view["diagnostic_ready"],lifecycle_review=view["lifecycle_review"],
+            closure_status="external_closure_reconciled" if view["closure_reconciled"] else "unavailable",
+            execution_enabled=False,autonomous_ready=False)
+    else:
+        doc=dict(mode="scheduled_read_only_monitor",observed_at=now,
+                 error_type="Unavailable",execution_enabled=False,autonomous_ready=False)
+    fd,tmp=tempfile.mkstemp(dir=dest.parent,prefix=".monitor-")
+    try:
+        with os.fdopen(fd,"wb") as f:
+            f.write(json.dumps(doc,allow_nan=False,separators=(",",":")).encode())
+            f.flush();os.fsync(f.fileno())
+            os.fchown(f.fileno(),0,gid);os.fchmod(f.fileno(),0o640)
+        os.replace(tmp,dest)
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
 
