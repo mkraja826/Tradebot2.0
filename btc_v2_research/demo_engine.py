@@ -112,13 +112,21 @@ def capture(transport, evidence, *, clock=time.time,identity_authorization=None)
 
 class Engine:
     def __init__(self, *, journal, transport, evidence, key, secret, clock=time.time,
-                 sender=None, authorize=None):
+                 sender=None, authorize=None, loss_shadow=None, loss_execution=None):
         self.journal, self.transport, self.evidence = journal, transport, evidence
         self.clock, self.key, self.secret = clock, key, secret
         self.sender = sender if sender is not None else DemoHTTPExecutor(enabled=False)
         # Live authorization must be supplied by the reviewed release integration.
         # No CLI enable switch and no environment-variable arm are provided.
         self.authorize = authorize if authorize is not None else lambda action, snapshot, transaction: False
+        # Research-only dependency. The service does not supply it by default.
+        self.loss_shadow = loss_shadow
+        # Not constructed by the default service. Requires separate release review.
+        if loss_execution is not None and loss_execution.journal is not journal:
+            raise ValueError("loss_execution_journal_mismatch")
+        if loss_execution is not None and loss_shadow is not None:
+            raise ValueError("loss_execution_and_shadow_mutually_exclusive")
+        self.loss_execution = loss_execution
 
     def snapshot(self):
         return capture(self.transport, self.evidence, clock=self.clock,
@@ -316,7 +324,11 @@ class Engine:
         saved=self.journal.state("position")
         position=snapshot["positions"]
         if saved and saved.get("entry_intent") and position:
-            self._discover_brackets(snapshot,saved)
+            bracket=self._discover_brackets(snapshot,saved)
+            if bracket and bracket.get("status")=="review_required":
+                return self.qa("recovery",status="blocked",reason=bracket["reason"],
+                               protection_verified=self._protection(snapshot)["takeover_candidate"],
+                               external_amendment_review_required=True)
         unknown=[o for o in snapshot["orders"] if self.journal.owned_order(o["id"]) is None]
         if unknown:
             return self.qa("recovery",status="blocked",reason="unowned_orders",unknown_order_count=len(unknown))
@@ -412,6 +424,69 @@ class Engine:
         fields=saved["entry_fields"];intent=saved["entry_intent"]
         def blocked(reason):
             return self.qa('bracket_reconciliation',status='blocked',reason=reason)
+        # Discovery is for unknown orders. Already acknowledged amendments
+        # must be compared to their durable order receipts, not initial prices.
+        # Never use this path to claim a new order or relax scope validation.
+        current=snapshot["orders"]
+        keys=("id","product_id","product_symbol","client_order_id","side",
+              "size","unfilled_size","reduce_only","stop_order_type","stop_trigger_method")
+        if len(current)==2:
+            owned=[self.journal.owned_order(o["id"]) for o in current]
+            protection_ok=self._protection(snapshot)["takeover_candidate"]
+            if all(old is not None for old in owned) and not protection_ok:
+                if any(old.get("stop_price")!=o.get("stop_price") or
+                       any(old.get(k)!=o.get(k) for k in keys if k not in ("size","unfilled_size"))
+                       for old,o in zip(owned,current)):
+                    return self.qa("bracket_reconciliation",status="review_required",
+                                   reason="external_protection_structure_unverified",
+                                   execution_effect="none")
+            if protection_ok and all(old is not None and all(old.get(k)==o.get(k) for k in keys)
+                   and number(old["stop_price"])==number(o["stop_price"])
+                   for old,o in zip(owned,current)):
+                return self.qa('bracket_reconciliation',status='verified',
+                               reason='durable_existing_bracket_match')
+            # Existing ownership is not evidence of who modified the trigger.
+            # Never overwrite an acknowledged receipt with an observation.
+            if protection_ok and all(old is not None for old in owned):
+                def review(reason, **extra):
+                    return self.qa("bracket_reconciliation",status="review_required",
+                                   reason=reason,execution_effect="none",**extra)
+                if not all(all(old.get(k)==o.get(k) for k in keys)
+                           for old,o in zip(owned,current)):
+                    return review("owned_bracket_scope_changed")
+                if self.journal.pending():
+                    return review("external_amendment_pending_intents")
+                if not all(snapshot["identity"].get(k) is True for k in
+                           ("account_identity_verified","parent_membership_verified",
+                            "gold_main_isolation_verified")):
+                    return review("external_amendment_identity_unverified")
+                p=snapshot["positions"][0]
+                if p["size"]*saved["direction"]<=0 or abs(p["size"])>saved["maximum_size"]:
+                    return review("external_amendment_position_scope_changed")
+                changed=[(old,o) for old,o in zip(owned,current)
+                         if number(old["stop_price"])!=number(o["stop_price"])]
+                try:
+                    for old,o in changed:
+                        raw=self._recovery_read(snapshot,self.transport.get,
+                                                "/v2/orders/"+str(o["id"]))
+                        if "user_id" in raw and str(raw["user_id"])!=self.journal.account:
+                            return review("external_amendment_account_mismatch")
+                        observed=normalized_order(raw)
+                        if (any(observed.get(k)!=o.get(k) for k in keys)
+                                or number(observed["stop_price"])!=number(o["stop_price"])
+                                or observed["state"] not in ("open","pending")):
+                            return review("external_amendment_snapshot_disagreement")
+                    if len(changed)==1 and changed[0][1]["stop_order_type"]=="stop_loss_order":
+                        old,o=changed[0]
+                        tighter=(number(o["stop_price"])-number(old["stop_price"]))*p["size"]>0
+                        if tighter:
+                            return review("external_tighter_stop_observed",
+                                          prior_trigger=str(old["stop_price"]),
+                                          observed_trigger=str(o["stop_price"]),
+                                          protection_verified=True)
+                    return review("external_protection_change_requires_review")
+                except Exception as exc:
+                    return review("external_amendment_read_unverified",error_type=type(exc).__name__)
         stage='acknowledged_parent'
         try:
             # Closed parents can disappear from Delta's client-ID lookup. Use
@@ -497,6 +572,11 @@ class Engine:
         if not all(snapshot["identity"].get(k) is True for k in (
                 "account_identity_verified","parent_membership_verified","gold_main_isolation_verified")):
             raise ValueError("identity_unverified")
+        loss_policy=getattr(self,"loss_execution",None)
+        if event.startswith("v32:") and loss_policy is None:
+            raise ValueError("v32_policy_not_enabled")
+        if action=="entry" and loss_policy is not None and not event.startswith("v32:entry:"):
+            raise ValueError("v32_entry_event_required")
         previous=self.journal.db.execute("SELECT payload,state FROM intents WHERE event=?",(event,)).fetchone()
         if previous:
             stored=json.loads(previous[0])
@@ -513,16 +593,29 @@ class Engine:
         if position and saved and saved.get("legacy_recovery_policy")=="preserve_until_flat":
             return self.qa("execution",status="blocked",action=action,
                            reason="legacy_position_preserve_until_flat",execution_effect="none")
+        if event.startswith("v32:stop:"):
+            from btc_v2_research.loss_intelligence_shadow import verified_shadow_protection
+            if (action not in ("exit","amend") or not verified_shadow_protection(self.journal,snapshot,recovery)
+                    or not loss_policy.stop_matches(snapshot=snapshot,action=action,fields=fields,now=self.clock())):
+                raise ValueError("v32_stop_protection_unverified")
+            if action=="amend" and not any(o["id"]==fields.get("order_id") and o["stop_order_type"]=="stop_loss_order" for o in snapshot["orders"]):
+                raise ValueError("v32_stop_target_mismatch")
         target=None
         if action=="exit" and any(o["reduce_only"] is True and o["stop_order_type"] is None
                                  and o["unfilled_size"]>0 for o in snapshot["orders"]):
             return self.qa("execution",status="blocked",action=action,reason="exit_fill_in_progress")
         if action=="entry":
             if (recovery["status"]!="flat" or type(fields["size"]) is not int
-                    or fields["size"]!=snapshot["sizing"]["quantity"] or fields["size"]<=0
+                    or fields["size"]<=0
                     or snapshot["sizing"].get("entry_sizing_verified") is not True
                     or snapshot.get("sizing_by_allocation",{}).get(snapshot["sizing"]["allocation"])!=snapshot["sizing"]):
                 raise ValueError("entry_state_or_sizing_mismatch")
+            loss_policy=getattr(self,"loss_execution",None)
+            if loss_policy is None:
+                if fields["size"]!=snapshot["sizing"]["quantity"]:
+                    raise ValueError("entry_state_or_sizing_mismatch")
+            elif not loss_policy.entry_matches(snapshot=snapshot,fields=fields,now=self.clock()):
+                raise ValueError("unverified_recovery_sizing")
             sign=1 if fields["side"]=="buy" else -1 if fields["side"]=="sell" else 0
             mark=number(snapshot["mark"]);stop=number(fields["stop"]);take=number(fields["target"])
             if not sign or min(stop,take)<=0 or sign*(mark-stop)<=0 or sign*(take-mark)<=0:
@@ -591,6 +684,13 @@ class Engine:
             self._fresh(snapshot)
             if not 0<=self.clock()-snapshot["quote_at"]<=10:
                 raise ValueError("stale_execution_quote")
+            loss_policy=getattr(self,"loss_execution",None)
+            if action=="entry" and loss_policy is not None and not loss_policy.entry_matches(
+                    snapshot=snapshot,fields=fields,now=self.clock()):
+                raise ValueError("recovery_sizing_changed_before_send")
+            if event.startswith("v32:stop:") and not loss_policy.stop_matches(
+                    snapshot=snapshot,action=action,fields=fields,now=self.clock()):
+                raise ValueError("v32_stop_proposal_changed_before_send")
             authorized=self.authorize(action,snapshot,transaction) is True
         except Exception:
             self.journal.record_pre_send_abort(intent,"preparation_failed")
@@ -657,6 +757,34 @@ class Engine:
     def cycle(self,snapshot,market):
         self._fresh(snapshot)
         recovery=self.reconcile(snapshot)
+        # Optional V3.2 execution remains disabled in the default service.
+        loss_policy=getattr(self,"loss_execution",None)
+        if loss_policy is not None and snapshot["positions"]:
+            try:
+                preview=loss_policy.stop(snapshot=snapshot,recovery=recovery,market=market,now=self.clock())
+            except Exception as exc:
+                preview=dict(status="withheld",reason="stop_policy_unavailable",error_type=type(exc).__name__,execution_effect="none")
+            self.qa("v32_stop_policy",**preview)
+            if preview.get("status")=="execution_preview":
+                bucket=int(snapshot["captured_at"])//15
+                # All mutations still pass through existing durable execution and authorization.
+                return self.execute(snapshot,event=f"v32:stop:{bucket}:{preview['action']}",
+                                    action=preview["action"],**preview["fields"])
+        # Optional V3.2 shadow evidence cannot alter execution or protection.
+        shadow=getattr(self,"loss_shadow",None)
+        if shadow is not None and snapshot["positions"]:
+            try:
+                from btc_v2_research.loss_intelligence_shadow import verified_shadow_protection
+                proposal=shadow.observe_position(snapshot=snapshot,market=market,
+                    saved=self.journal.state("position"),
+                    protected=verified_shadow_protection(self.journal,snapshot,recovery),now=self.clock())
+                self.qa("v32_stop_shadow",**proposal)
+                from btc_v2_research.loss_execution_preview import preview_stop
+                preview=preview_stop(journal=self.journal,snapshot=snapshot,recovery=recovery,
+                                     proposal=proposal,now=self.clock())
+                self.qa("v32_stop_execution_preview",**preview)
+            except Exception as exc:
+                self.qa("v32_stop_shadow",status="unavailable",error_type=type(exc).__name__,execution_effect="none")
         # Existing positions are managed independently of new entry evidence.
         if snapshot["positions"]:
             observe(self.journal,now=self.clock(),flat=False)
@@ -704,7 +832,31 @@ class Engine:
         tick=Decimal("0.1")
         stop=(number(bracket["stop"])/tick).to_integral_value(rounding=ROUND_FLOOR if side>0 else ROUND_CEILING)*tick
         target=(number(bracket["target"])/tick).to_integral_value(rounding=ROUND_CEILING if side>0 else ROUND_FLOOR)*tick
+        if shadow is not None:
+            try:
+                product=snapshot["product"]
+                proposal=shadow.observe_entry(sizing=sizing,mark=mark,stop=stop,
+                    contract_value=product["contract_value"],taker_fee=product["taker_commission_rate"],
+                    slippage_fraction="0.001")
+                self.qa("v32_recovery_shadow",**proposal)
+                from btc_v2_research.loss_execution_preview import preview_entry
+                preview=preview_entry(journal=self.journal,snapshot=snapshot,recovery=recovery,
+                                      proposal=proposal,now=self.clock())
+                self.qa("v32_entry_execution_preview",**preview)
+            except Exception as exc:
+                self.qa("v32_recovery_shadow",status="unavailable",error_type=type(exc).__name__,execution_effect="none")
+        quantity=sizing["quantity"]
+        if loss_policy is not None:
+            try:
+                preview=loss_policy.entry(snapshot=snapshot,recovery=recovery,stop=stop,now=self.clock())
+            except Exception as exc:
+                preview=dict(status="withheld",reason="recovery_policy_unavailable",error_type=type(exc).__name__)
+            self.qa("v32_entry_policy",**preview)
+            if preview.get("status")!="execution_preview" or preview["proposed_quantity"]<=0:
+                return self.qa("entry_conditions",status="blocked",reason="v32_recovery_size_unavailable",execution_effect="none")
+            quantity=preview["proposed_quantity"]
         record_attempt(self.journal,strength=weighted["strength"])
-        return self.execute(snapshot,event=f"entry:v31:{int(asof)//15}",action="entry",
-                            side="buy" if side>0 else "sell",size=sizing["quantity"],
+        entry_event=f"v32:entry:{int(asof)//15}" if loss_policy is not None else f"entry:v31:{int(asof)//15}"
+        return self.execute(snapshot,event=entry_event,action="entry",
+                            side="buy" if side>0 else "sell",size=quantity,
                             stop=str(stop),target=str(target))

@@ -12,7 +12,7 @@ class DemoTransport:
     PATHS=frozenset(("/v2/profile","/v2/wallet/balances","/v2/positions","/v2/orders","/v2/products",
                     "/v2/positions/margined","/v2/products/BTCUSD",
                     "/v2/products/84/orders/leverage","/v2/tickers/BTCUSD",
-                    "/v2/fills","/v2/orders/history"))
+                    "/v2/fills","/v2/orders/history","/v2/wallet/transactions"))
     def __init__(self,key,secret,endpoint=DEMO_HOST,clock=time.time,opener=None):
         if endpoint!=DEMO_HOST or not key or not secret:
             raise ValueError("explicit demo credentials required")
@@ -27,6 +27,15 @@ class DemoTransport:
                     or any(type(p[k]) is not int for k in ("start_time","end_time"))
                     or not 0<p["start_time"]<=p["end_time"]):
                 raise ValueError("bounded_btc_history_scope_required")
+        if path == "/v2/wallet/transactions":
+            p=params or {}
+            if (not {"asset_ids","start_time","end_time"}.issubset(p)
+                    or set(p)-{"asset_ids","start_time","end_time","page_size","after"}
+                    or not re.fullmatch(r"[1-9][0-9]{0,19}",str(p["asset_ids"]))
+                    or any(type(p[k]) is not int for k in ("start_time","end_time"))
+                    or not 0<p["start_time"]<=p["end_time"]
+                    or p["end_time"]-p["start_time"]>86_400_000_000):
+                raise ValueError("bounded_wallet_history_scope_required")
         if path not in self.PATHS and not re.fullmatch(
                 r"/v2/orders/(?:[1-9][0-9]{0,19}|client_order_id/rv3[0-9a-f]{24})", path):
             raise ValueError("unapproved read path")
@@ -48,12 +57,12 @@ class DemoTransport:
         return data["result"]
 
     def pages(self,path,params=None,*,max_pages=40):
-        if path not in ("/v2/products","/v2/orders","/v2/fills","/v2/orders/history"):
+        if path not in ("/v2/products","/v2/orders","/v2/fills","/v2/orders/history","/v2/wallet/transactions"):
             raise ValueError("unsupported pagination path")
         query=dict(params or {})
         if "after" in query or "before" in query or not 1<=max_pages<=40:
             raise ValueError("invalid pagination configuration")
-        query["page_size"]=50 if path in ("/v2/fills","/v2/orders/history") else 100
+        query["page_size"]=50 if path in ("/v2/fills","/v2/orders/history","/v2/wallet/transactions") else 100
         seen=set()
         rows=[]
         for _ in range(max_pages):
