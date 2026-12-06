@@ -112,7 +112,7 @@ def capture(transport, evidence, *, clock=time.time,identity_authorization=None)
 
 class Engine:
     def __init__(self, *, journal, transport, evidence, key, secret, clock=time.time,
-                 sender=None, authorize=None, loss_shadow=None):
+                 sender=None, authorize=None, loss_shadow=None, loss_execution=None):
         self.journal, self.transport, self.evidence = journal, transport, evidence
         self.clock, self.key, self.secret = clock, key, secret
         self.sender = sender if sender is not None else DemoHTTPExecutor(enabled=False)
@@ -121,6 +121,10 @@ class Engine:
         self.authorize = authorize if authorize is not None else lambda action, snapshot, transaction: False
         # Research-only dependency. The service does not supply it by default.
         self.loss_shadow = loss_shadow
+        # Not constructed by the default service. Requires separate release review.
+        if loss_execution is not None and loss_execution.journal is not journal:
+            raise ValueError("loss_execution_journal_mismatch")
+        self.loss_execution = loss_execution
 
     def snapshot(self):
         return capture(self.transport, self.evidence, clock=self.clock,
@@ -588,10 +592,16 @@ class Engine:
             return self.qa("execution",status="blocked",action=action,reason="exit_fill_in_progress")
         if action=="entry":
             if (recovery["status"]!="flat" or type(fields["size"]) is not int
-                    or fields["size"]!=snapshot["sizing"]["quantity"] or fields["size"]<=0
+                    or fields["size"]<=0
                     or snapshot["sizing"].get("entry_sizing_verified") is not True
                     or snapshot.get("sizing_by_allocation",{}).get(snapshot["sizing"]["allocation"])!=snapshot["sizing"]):
                 raise ValueError("entry_state_or_sizing_mismatch")
+            loss_policy=getattr(self,"loss_execution",None)
+            if loss_policy is None:
+                if fields["size"]!=snapshot["sizing"]["quantity"]:
+                    raise ValueError("entry_state_or_sizing_mismatch")
+            elif not loss_policy.entry_matches(snapshot=snapshot,fields=fields,now=self.clock()):
+                raise ValueError("unverified_recovery_sizing")
             sign=1 if fields["side"]=="buy" else -1 if fields["side"]=="sell" else 0
             mark=number(snapshot["mark"]);stop=number(fields["stop"]);take=number(fields["target"])
             if not sign or min(stop,take)<=0 or sign*(mark-stop)<=0 or sign*(take-mark)<=0:
@@ -660,6 +670,10 @@ class Engine:
             self._fresh(snapshot)
             if not 0<=self.clock()-snapshot["quote_at"]<=10:
                 raise ValueError("stale_execution_quote")
+            loss_policy=getattr(self,"loss_execution",None)
+            if action=="entry" and loss_policy is not None and not loss_policy.entry_matches(
+                    snapshot=snapshot,fields=fields,now=self.clock()):
+                raise ValueError("recovery_sizing_changed_before_send")
             authorized=self.authorize(action,snapshot,transaction) is True
         except Exception:
             self.journal.record_pre_send_abort(intent,"preparation_failed")
@@ -726,6 +740,19 @@ class Engine:
     def cycle(self,snapshot,market):
         self._fresh(snapshot)
         recovery=self.reconcile(snapshot)
+        # Optional V3.2 execution remains disabled in the default service.
+        loss_policy=getattr(self,"loss_execution",None)
+        if loss_policy is not None and snapshot["positions"]:
+            try:
+                preview=loss_policy.stop(snapshot=snapshot,recovery=recovery,market=market,now=self.clock())
+            except Exception as exc:
+                preview=dict(status="withheld",reason="stop_policy_unavailable",error_type=type(exc).__name__,execution_effect="none")
+            self.qa("v32_stop_policy",**preview)
+            if preview.get("status")=="execution_preview":
+                bucket=int(snapshot["captured_at"])//15
+                # All mutations still pass through existing durable execution and authorization.
+                return self.execute(snapshot,event=f"v32:stop:{bucket}:{preview['action']}",
+                                    action=preview["action"],**preview["fields"])
         # Optional V3.2 shadow evidence cannot alter execution or protection.
         shadow=getattr(self,"loss_shadow",None)
         if shadow is not None and snapshot["positions"]:
@@ -801,7 +828,17 @@ class Engine:
                 self.qa("v32_entry_execution_preview",**preview)
             except Exception as exc:
                 self.qa("v32_recovery_shadow",status="unavailable",error_type=type(exc).__name__,execution_effect="none")
+        quantity=sizing["quantity"]
+        if loss_policy is not None:
+            try:
+                preview=loss_policy.entry(snapshot=snapshot,recovery=recovery,stop=stop,now=self.clock())
+            except Exception as exc:
+                preview=dict(status="withheld",reason="recovery_policy_unavailable",error_type=type(exc).__name__)
+            self.qa("v32_entry_policy",**preview)
+            if preview.get("status")!="execution_preview" or preview["proposed_quantity"]<=0:
+                return self.qa("entry_conditions",status="blocked",reason="v32_recovery_size_unavailable",execution_effect="none")
+            quantity=preview["proposed_quantity"]
         record_attempt(self.journal,strength=weighted["strength"])
         return self.execute(snapshot,event=f"entry:v31:{int(asof)//15}",action="entry",
-                            side="buy" if side>0 else "sell",size=sizing["quantity"],
+                            side="buy" if side>0 else "sell",size=quantity,
                             stop=str(stop),target=str(target))
