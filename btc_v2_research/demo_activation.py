@@ -246,6 +246,9 @@ class AuthorizationProvider:
                 return False
             if action=="entry" and policy is not None and not event.startswith("v32:entry:"):
                 return False
+            if event.startswith("v32:stop:") and (action not in ("exit","amend") or
+                    not policy.stop_matches(snapshot=snapshot,action=action,fields=payload["fields"],now=self.clock())):
+                return False
             return (self.active() and action in POLICY["actions"] and payload["action"] == action
                     and payload["account"] == self.account and payload["product_id"] == 84
                     and transaction["fingerprint"] == digest(payload)
