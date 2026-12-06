@@ -432,7 +432,7 @@ def create_handler(state, *, allowed_hosts=None, read_only=False, react_dir=None
             path = urlsplit(self.path).path
             if read_only and path not in (
                 set(react_assets or ASSET_TYPES) |
-                {"/api/isolated/overview", "/api/isolated/performance"} |
+                {"/api/isolated/overview", "/api/isolated/performance", "/api/options/research"} |
                 ({"/api/current-execution"} if callable(getattr(state, "current_execution", None)) else set()) |
                 ({"/api/system-health"} if callable(getattr(state, "system_health", None)) else set()) |
                 ({"/api/storage-cleanup"} if getattr(state, "storage_maintenance", None) is not None else set()) |
@@ -458,6 +458,10 @@ def create_handler(state, *, allowed_hosts=None, read_only=False, react_dir=None
                     self._headers(0, 'application/json', 400)
                     return
                 mime = 'application/json; charset=utf-8'
+            elif path == "/api/options/research" and read_only:
+                from tradebot.dashboard_options_adapter import read_status
+                data = json.dumps(read_status(), separators=(",", ":"), allow_nan=False).encode()
+                mime = "application/json; charset=utf-8"
             elif path == "/api/system-health" and callable(getattr(state, "system_health", None)):
                 data = json.dumps(state.system_health(), separators=(",", ":"), allow_nan=False).encode()
                 mime = "application/json; charset=utf-8"
