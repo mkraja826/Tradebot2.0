@@ -5,6 +5,7 @@ The simulator models one already defined-risk BTC/ETH option bundle per
 journal. Synthetic receipts are NOT exchange fills or margin evidence.
 """
 import argparse
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -106,34 +107,64 @@ class Simulator:
         return dict(matches=observed==expected,expected=expected,observed=observed,
             review_required=observed!=expected,execution_enabled=False,synthetic=True)
 
+@contextlib.contextmanager
+def connection(path,timeout=5):
+    db=sqlite3.connect(path,timeout=timeout)
+    try:
+        db.execute("PRAGMA synchronous=FULL")
+        with db:yield db
+    finally:db.close()
+
+
 class Journal:
     """Atomic append/replay; no side effects outside the dedicated test DB."""
     def __init__(self,path,plan):
         self.path=path;self.plan=plan;plan.validate()
         self.digest=hashlib.sha256(canonical(dataclasses.asdict(plan)).encode()).hexdigest()
-        with sqlite3.connect(path,timeout=5) as db:
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS plan_identity (id INTEGER PRIMARY KEY CHECK(id=1), digest TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS sim_receipts (seq INTEGER PRIMARY KEY,event_id TEXT UNIQUE NOT NULL,payload TEXT NOT NULL)")
             db.execute("INSERT OR IGNORE INTO plan_identity VALUES(1,?)",(self.digest,))
+            exists=db.execute("SELECT count(*) FROM sqlite_master WHERE name='sim_head'").fetchone()[0]
+            if not exists and db.execute("SELECT count(*) FROM sim_receipts").fetchone()[0]:
+                raise ValueError("legacy simulation journal requires independent review")
+            db.execute("CREATE TABLE IF NOT EXISTS sim_hashes(seq INTEGER PRIMARY KEY,event_id TEXT NOT NULL,payload_hash TEXT NOT NULL,chain_hash TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS sim_head(id INTEGER PRIMARY KEY CHECK(id=1),seq INTEGER NOT NULL,hash TEXT NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO sim_head VALUES(1,0,?)",(self.digest,))
             self._replay(db)
+    def _insert(self,db,event):
+        seq,previous=db.execute("SELECT seq,hash FROM sim_head WHERE id=1").fetchone()
+        payload=canonical(event);ph=hashlib.sha256(payload.encode()).hexdigest()
+        head=hashlib.sha256(canonical([self.digest,seq+1,previous,event["id"],ph]).encode()).hexdigest()
+        db.execute("INSERT INTO sim_receipts(seq,event_id,payload) VALUES(?,?,?)",(seq+1,event["id"],payload))
+        db.execute("INSERT INTO sim_hashes VALUES(?,?,?,?)",(seq+1,event["id"],ph,head))
+        db.execute("UPDATE sim_head SET seq=?,hash=? WHERE id=1",(seq+1,head))
     def _replay(self,db):
         if db.execute("SELECT digest FROM plan_identity WHERE id=1").fetchone()!=(self.digest,):
             raise ValueError("journal belongs to another bundle")
         sim=Simulator(self.plan)
-        for eid,payload in db.execute("SELECT event_id,payload FROM sim_receipts ORDER BY seq"):
+        previous=self.digest;n=0
+        for seq,eid,payload,he,ph,head in db.execute("SELECT r.seq,r.event_id,r.payload,h.event_id,h.payload_hash,h.chain_hash FROM sim_receipts r LEFT JOIN sim_hashes h ON h.seq=r.seq ORDER BY r.seq"):
+            n+=1
+            if seq!=n or he!=eid or hashlib.sha256(payload.encode()).hexdigest()!=ph or head!=hashlib.sha256(canonical([self.digest,seq,previous,eid,ph]).encode()).hexdigest():
+                raise ValueError("simulation journal chain mismatch")
+            previous=head
             event=json.loads(payload)
             if event.get("id")!=eid:raise ValueError("receipt integrity failure")
             sim.apply(event)
+        if db.execute("SELECT seq,hash FROM sim_head WHERE id=1").fetchone()!=(n,previous) or db.execute("SELECT count(*) FROM sim_hashes").fetchone()[0]!=n:
+            raise ValueError("simulation journal head mismatch")
         return sim
     def append(self,event):
-        with sqlite3.connect(self.path,timeout=5) as db:
+        with connection(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
             sim=self._replay(db)
             if sim.apply(event):
-                db.execute("INSERT INTO sim_receipts(event_id,payload) VALUES(?,?)",(event["id"],canonical(event)))
+                self._insert(db,event)
             return sim.snapshot()
     def recover(self):
-        with sqlite3.connect(self.path,timeout=5) as db:
+        with connection(self.path) as db:
             return self._replay(db).snapshot()
 
 def fill(id,kind,leg,qty,price=2.,fee=.01):

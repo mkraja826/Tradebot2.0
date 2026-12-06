@@ -34,3 +34,5 @@ jobs:
               python "$module" --self-test || exit 1
             fi
           done
+      - name: Validate public WebSocket capture syntax
+        run: node --check recover_options_v1/capture_public_ws.mjs

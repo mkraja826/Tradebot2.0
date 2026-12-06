@@ -1,0 +1,380 @@
+{
+  "environment": "demo",
+  "asset": "ETH",
+  "symbol": "P-ETH-1440-091226",
+  "captures": {
+    "products": {
+      "environment": "demo",
+      "kind": "products",
+      "symbol": "P-ETH-1440-091226",
+      "url": "https://cdn-ind.testnet.deltaex.org/v2/products/P-ETH-1440-091226",
+      "started_at": 1796578892.65636,
+      "received_at": 1796578893.1094701,
+      "elapsed_monotonic": 0.4532370999950217,
+      "sha256": "47bc61ef85a98bb4f74a50283e21d5ecd0787ee1843eb38561f99a95d7227319",
+      "response": {
+        "success": true,
+        "result": {
+          "settlement_price": null,
+          "product_specs": {
+            "backup_vol_expiry_time": 31536000,
+            "isolated_liq_penalty_factor": 0.001,
+            "max_deviation_from_external_vol": 0.75,
+            "max_lower_deviation_from_external_vol": 1,
+            "max_oi_usd": 1000000,
+            "max_upper_deviation_from_external_vol": 20,
+            "max_volatility": 5,
+            "min_volatility": 0.1,
+            "only_reduce_only_orders_allowed": false,
+            "premium_commission_rate": 0.035,
+            "synth_fut_symbol": "SYN-ETH-091226-1200",
+            "vol_calculation_method": "orderbook",
+            "vol_expiry_time": 31536000
+          },
+          "barrier_price": null,
+          "state": "live",
+          "settlement_time": "2026-12-09T12:00:00Z",
+          "funding_method": "mark_price",
+          "strike_price": "1440",
+          "tick_size": "0.01",
+          "position_notional_limit": null,
+          "quoting_asset": {
+            "id": 3,
+            "name": "US Dollar",
+            "networks": [],
+            "symbol": "USD",
+            "precision": 8,
+            "base_withdrawal_fee": "0.000000000000000000",
+            "interest_credit": false,
+            "interest_slabs": null,
+            "kyc_deposit_limit": "0.000000000000000000",
+            "kyc_withdrawal_limit": "0.000000000000000000",
+            "min_withdrawal_amount": "0.000000000000000000",
+            "minimum_precision": 2,
+            "sort_priority": null,
+            "variable_withdrawal_fee": "0.000000000000000000"
+          },
+          "position_size_limit": 10000000,
+          "annualized_funding": "0",
+          "taker_commission_rate": "0.0001",
+          "settling_asset": {
+            "id": 3,
+            "name": "US Dollar",
+            "networks": [],
+            "symbol": "USD",
+            "precision": 8,
+            "base_withdrawal_fee": "0.000000000000000000",
+            "interest_credit": false,
+            "interest_slabs": null,
+            "kyc_deposit_limit": "0.000000000000000000",
+            "kyc_withdrawal_limit": "0.000000000000000000",
+            "min_withdrawal_amount": "0.000000000000000000",
+            "minimum_precision": 2,
+            "sort_priority": null,
+            "variable_withdrawal_fee": "0.000000000000000000"
+          },
+          "symbol": "P-ETH-1440-091226",
+          "default_leverage": "100.000000000000000000",
+          "liquidation_penalty_factor": "1",
+          "contract_type": "put_options",
+          "auction_finish_time": null,
+          "maintenance_margin_scaling_factor": "0.00001",
+          "trading_status": "operational",
+          "insurance_fund_margin_contribution": "1",
+          "maker_commission_rate": "0.0001",
+          "underlying_asset": {
+            "id": 1,
+            "name": "Ethereum",
+            "networks": [],
+            "symbol": "ETH",
+            "precision": 18,
+            "base_withdrawal_fee": "0.000000000000000000",
+            "interest_credit": false,
+            "interest_slabs": null,
+            "kyc_deposit_limit": "0.000000000000000000",
+            "kyc_withdrawal_limit": "0.000000000000000000",
+            "min_withdrawal_amount": "0.000000000000000000",
+            "minimum_precision": 4,
+            "sort_priority": 2,
+            "variable_withdrawal_fee": "0.000000000000000000"
+          },
+          "notional_type": "vanilla",
+          "auction_start_time": "2026-12-06T12:00:23Z",
+          "is_quanto": false,
+          "disruption_reason": null,
+          "contract_value": "0.01",
+          "initial_margin_scaling_factor": "0.00002",
+          "initial_margin": "1",
+          "short_description": "ETH  Put",
+          "maintenance_margin": "0.5",
+          "impact_notional": "10000",
+          "id": 214238,
+          "price_band": "100",
+          "contract_unit_currency": "ETH",
+          "ui_config": {
+            "default_trading_view_candle": "60",
+            "leverage_slider_values": [
+              1,
+              2,
+              5,
+              10,
+              20,
+              50,
+              100
+            ],
+            "price_clubbing_values": [
+              0.01,
+              0.1,
+              0.5,
+              1,
+              2.5
+            ],
+            "show_bracket_orders": false,
+            "sort_priority": 2,
+            "tags": [
+              "New"
+            ]
+          },
+          "max_leverage_notional": "100000",
+          "spot_index": {
+            "id": 7,
+            "config": {
+              "price_alert_enabled": true,
+              "price_alert_shard": 1,
+              "quoting_asset": "USD",
+              "service_id": 2,
+              "underlying_asset": "ETH"
+            },
+            "description": "",
+            "symbol": ".DEETHUSD",
+            "constituent_exchanges": [],
+            "constituent_indices": {
+              "expression": "${e1} * ${e2}",
+              "indices": {
+                "e1": ".DEETHUSDT",
+                "e2": ".DEUSDTUSD"
+              }
+            },
+            "health_interval": 300,
+            "impact_size": "10.000000000000000000",
+            "index_type": "spot_pair",
+            "is_composite": true,
+            "price_method": "orderbook",
+            "quoting_asset_id": 3,
+            "tick_size": "0.000100000000000000",
+            "underlying_asset_id": 1
+          },
+          "description": "ETH put option expiring on 9-12-2026",
+          "impact_size": 10000,
+          "launch_time": "2026-12-06T12:00:23Z",
+          "basis_factor_max_limit": "10000"
+        }
+      },
+      "execution_enabled": false
+    },
+    "tickers": {
+      "environment": "demo",
+      "kind": "tickers",
+      "symbol": "P-ETH-1440-091226",
+      "url": "https://cdn-ind.testnet.deltaex.org/v2/tickers/P-ETH-1440-091226",
+      "started_at": 1796578893.1096494,
+      "received_at": 1796578893.801376,
+      "elapsed_monotonic": 0.6918901000026381,
+      "sha256": "bdf44f68487c293b020405e5ffc3de5f70c2b560d78dd8d586a8ce68e3fd74e8",
+      "response": {
+        "success": true,
+        "result": {
+          "oi_reduce_only_mode": false,
+          "close": 47.5,
+          "leverage": 100,
+          "time": "2026-12-05T17:39:28.616112678Z",
+          "strike_price": "1440",
+          "tick_size": "0.010000000000000000",
+          "tags": [
+            "New"
+          ],
+          "oi_value_symbol": "ETH",
+          "oi_change_usd_6h": "0.0000",
+          "turnover": 1524.8196,
+          "turnover_usd": 1524.8196,
+          "volume": 1.07,
+          "mark_low_24h": "33.8276331",
+          "quotes": {
+            "ask_iv": "0.99544953",
+            "bid_iv": "0.97944087",
+            "mark_iv": "0.99509614",
+            "ask_size": "3441",
+            "best_ask": "48.3",
+            "best_bid": "47.5",
+            "bid_size": "5171",
+            "impact_mid_price": null
+          },
+          "oi": "1.0000",
+          "mark_vol": "0.99509614",
+          "symbol": "P-ETH-1440-091226",
+          "contract_type": "put_options",
+          "greeks": {
+            "delta": "-0.47312611",
+            "theta": "-9.00234467",
+            "spot": "1443.01",
+            "gamma": "0.00318489",
+            "rho": "-0.05533577",
+            "vega": "0.49972273"
+          },
+          "mark_price": "48.31052646",
+          "turnover_symbol": "USD",
+          "high": 56.5,
+          "oi_value_usd": "1440.2800",
+          "low": 47.5,
+          "mark_high_24h": "72.05511484",
+          "ltp_change_24h": "-15.9292",
+          "top_tag": "",
+          "contract_value": "0.010000000000000000",
+          "product_trading_status": "operational",
+          "mark_change_24h": "36.6214",
+          "oi_value": "1.0000",
+          "size": 107,
+          "spot_price": "1442.84",
+          "oi_contracts": "100",
+          "underlying_asset_symbol": "ETH",
+          "open": 56.5,
+          "price_band": {
+            "lower_limit": "23.27569994",
+            "upper_limit": "97.90496915"
+          },
+          "sort_priority": 2,
+          "product_id": 214238,
+          "timestamp": 1796578890696323,
+          "description": "ETH  Put"
+        }
+      },
+      "execution_enabled": false
+    },
+    "l2orderbook": {
+      "environment": "demo",
+      "kind": "l2orderbook",
+      "symbol": "P-ETH-1440-091226",
+      "url": "https://cdn-ind.testnet.deltaex.org/v2/l2orderbook/P-ETH-1440-091226",
+      "started_at": 1796578893.801627,
+      "received_at": 1796578894.2025385,
+      "elapsed_monotonic": 0.4010210999986157,
+      "sha256": "2952cea3d734603e4b5602f29cfd3e4c2d05af89fe6861bcbe61aee5763f2395",
+      "response": {
+        "success": true,
+        "result": {
+          "symbol": "P-ETH-1440-091226",
+          "buy": [
+            {
+              "size": 5171,
+              "depth": "5171",
+              "price": "47.50"
+            },
+            {
+              "size": 6235,
+              "depth": "11406",
+              "price": "47.20"
+            },
+            {
+              "size": 9409,
+              "depth": "20815",
+              "price": "44.71"
+            },
+            {
+              "size": 14200,
+              "depth": "35015",
+              "price": "44.70"
+            },
+            {
+              "size": 13293,
+              "depth": "48308",
+              "price": "40.13"
+            },
+            {
+              "size": 8151,
+              "depth": "56459",
+              "price": "40.12"
+            },
+            {
+              "size": 9350,
+              "depth": "65809",
+              "price": "36.73"
+            },
+            {
+              "size": 10724,
+              "depth": "76533",
+              "price": "36.72"
+            },
+            {
+              "size": 12302,
+              "depth": "88835",
+              "price": "34.80"
+            },
+            {
+              "size": 14111,
+              "depth": "102946",
+              "price": "30.80"
+            }
+          ],
+          "sell": [
+            {
+              "size": 3441,
+              "depth": "3441",
+              "price": "48.30"
+            },
+            {
+              "size": 4150,
+              "depth": "7591",
+              "price": "48.60"
+            },
+            {
+              "size": 6266,
+              "depth": "13857",
+              "price": "51.09"
+            },
+            {
+              "size": 9461,
+              "depth": "23318",
+              "price": "51.10"
+            },
+            {
+              "size": 8856,
+              "depth": "32174",
+              "price": "55.67"
+            },
+            {
+              "size": 5428,
+              "depth": "37602",
+              "price": "55.68"
+            },
+            {
+              "size": 6227,
+              "depth": "43829",
+              "price": "59.07"
+            },
+            {
+              "size": 7143,
+              "depth": "50972",
+              "price": "59.08"
+            },
+            {
+              "size": 8195,
+              "depth": "59167",
+              "price": "61.00"
+            },
+            {
+              "size": 9401,
+              "depth": "68568",
+              "price": "65.00"
+            }
+          ],
+          "last_updated_at": 1796578883827000
+        }
+      },
+      "execution_enabled": false
+    }
+  },
+  "observed_validation": {
+    "review_required": "stale or future market data"
+  },
+  "execution_enabled": false
+}

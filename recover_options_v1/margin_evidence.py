@@ -42,12 +42,44 @@ def analyze(account,snapshot,wallet,prefs,now):
         all_margin_fields_zero=not missing and all(b.number(values[k])==0 for k in MARGIN_FIELDS),
         execution_enabled=False,diagnostic_only=True)
 
+def registry_mode(account,rows):
+    # The documented parent-key GET includes the main account itself. Never
+    # persist the response: it contains unrelated personal information.
+    if not isinstance(rows,list) or len(rows)>100:raise b.BrokerError("registry schema")
+    matches=[r for r in rows if isinstance(r,dict) and str(r.get("id"))==account]
+    if len(matches)!=1:raise b.BrokerError("main account missing or duplicated")
+    r=matches[0]
+    if r.get("is_sub_account") is not False:raise b.BrokerError("main account identity not established")
+    mode=r.get("margin_mode")
+    if mode not in ("isolated","portfolio","cross"):raise b.BrokerError("unknown margin mode")
+    index=r.get("pf_index_symbol")
+    return dict(explicit_margin_mode=mode,margin_mode_verified=True,
+        margin_mode_source="authenticated_GET_sub_accounts_exact_main_id",
+        portfolio_margin_enabled=mode=="portfolio",
+        main_account_verified=True,pf_index_symbol=index if index in INDEXES else None)
+
+
 def capture(reader):
     account=str(reader._c["account_id"]);snap=reader.snapshot()
     path="/v2/users/trading_preferences"
     prefs=reader.get(path)["result"]
     wallet=reader.get("/v2/wallet/balances")["result"]
-    return analyze(account,snap,wallet,prefs,int(time.time()))
+    result=analyze(account,snap,wallet,prefs,int(time.time()))
+    try:
+        obj=reader.get("/v2/sub_accounts")
+        if (obj.get("meta") or {}).get("after"):raise b.BrokerError("registry incomplete")
+        registry=registry_mode(account,obj["result"])
+        if result["explicit_margin_mode"] is not None and result["explicit_margin_mode"]!=registry["explicit_margin_mode"]:
+            raise b.BrokerError("conflicting margin modes")
+        result.update(registry)
+    except (b.BrokerError,KeyError,TypeError):
+        # A preference hint cannot override missing independent account evidence.
+        result.update(margin_mode_verified=False,portfolio_margin_enabled=None,
+                      margin_mode_source="unverified",registry_review_required=True)
+    result["initial_maintenance_liquidation_requirements_verified"]=False
+    result["portfolio_configuration_keys"]={k:sorted(v) if isinstance(v,dict) else []
+        for k,v in (prefs.get("enabled_portfolios") or {}).items() if k in INDEXES}
+    return result
 
 def publish(path,result):
     p=pathlib.Path(path);data=json.dumps(result,sort_keys=True,allow_nan=False).encode()
@@ -88,6 +120,17 @@ class Tests(unittest.TestCase):
         with self.assertRaises(b.BrokerError):self.run_case(a,s,w,p)
     def test_nonzero(self):
         a,s,w,p=self.fixture();w[0]["portfolio_margin"]="5";self.assertFalse(self.run_case(a,s,w,p)["all_margin_fields_zero"])
+    def test_registry_main_mode(self):
+        r=registry_mode("1234574",[dict(id=1234574,is_sub_account=False,margin_mode="portfolio",pf_index_symbol=".DEXBTUSD",email="do-not-export")])
+        self.assertTrue(r["portfolio_margin_enabled"]);self.assertNotIn("email",r)
+    def test_registry_identity(self):
+        for rows in ([],[dict(id=9,is_sub_account=False,margin_mode="isolated")],
+                     [dict(id=1234574,is_sub_account=True,margin_mode="isolated")],
+                     [dict(id=1234574,is_sub_account=False,margin_mode="unknown")]):
+            with self.assertRaises(b.BrokerError):registry_mode("1234574",rows)
+    def test_registry_duplicate(self):
+        r=dict(id=1234574,is_sub_account=False,margin_mode="isolated")
+        with self.assertRaises(b.BrokerError):registry_mode("1234574",[r,r])
     def test_publish(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d)/"latest.json";publish(p,self.run_case(*self.fixture()));self.assertFalse(json.loads(p.read_text())["execution_enabled"])

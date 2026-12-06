@@ -1,0 +1,388 @@
+{
+  "environment": "production_public",
+  "asset": "BTC",
+  "symbol": "P-BTC-46500-181226",
+  "captures": {
+    "products": {
+      "environment": "production_public",
+      "kind": "products",
+      "symbol": "P-BTC-46500-181226",
+      "url": "https://api.india.delta.exchange/v2/products/P-BTC-46500-181226",
+      "started_at": 1796578894.66016,
+      "received_at": 1796578895.0583525,
+      "elapsed_monotonic": 0.3983378000120865,
+      "sha256": "272a06b3136db02aa4863a2cdab21866c557dfb038d39426884e52a7ba32c4bc",
+      "response": {
+        "success": true,
+        "result": {
+          "liquidation_penalty_factor": "0.5",
+          "state": "live",
+          "maker_commission_rate": "0.0001",
+          "launch_time": "2026-12-04T22:55:08Z",
+          "maintenance_margin": "0.5",
+          "is_quanto": false,
+          "position_notional_limit": null,
+          "barrier_price": null,
+          "taker_commission_rate": "0.0001",
+          "disruption_reason": null,
+          "trading_status": "operational",
+          "ui_config": {
+            "default_trading_view_candle": "60",
+            "leverage_slider_values": [
+              1,
+              2,
+              5,
+              10,
+              25,
+              50,
+              100
+            ],
+            "price_clubbing_values": [
+              0.1,
+              0.5,
+              1,
+              2.5,
+              5,
+              10
+            ],
+            "show_bracket_orders": false,
+            "sort_priority": 1,
+            "tags": []
+          },
+          "funding_method": "mark_price",
+          "symbol": "P-BTC-46500-181226",
+          "contract_value": "0.001",
+          "insurance_fund_margin_contribution": "5",
+          "product_specs": {
+            "backup_vol_expiry_time": 31536000,
+            "delta_ob_illiquidity_factor": "0.01",
+            "isolated_liq_penalty_factor": 0.0005,
+            "isolated_liq_premium_penalty_factor": 0.2,
+            "max_deviation_from_external_vol": 0.75,
+            "max_lower_deviation_from_external_vol": 0.5,
+            "max_oi_usd": 40000000,
+            "max_upper_deviation_from_external_vol": 1.2,
+            "max_volatility": 3,
+            "min_volatility": 0.1,
+            "only_reduce_only_orders_allowed": false,
+            "premium_commission_rate": 0.035,
+            "spot_price_ob_illiquidity_factor": "0.004",
+            "synth_fut_symbol": "SYN-BTC-181226-1200",
+            "vol_calculation_method": "orderbook",
+            "vol_expiry_time": 31536000
+          },
+          "annualized_funding": "10.95",
+          "spot_index": {
+            "id": 14,
+            "config": {
+              "price_alert_enabled": true,
+              "price_alert_group": "low_vol_coin",
+              "price_alert_shard": 1,
+              "quoting_asset": "USD",
+              "service_id": 1,
+              "underlying_asset": "BTC"
+            },
+            "description": "Bitcoin spot price index quoted in US Dollar",
+            "symbol": ".DEXBTUSD",
+            "constituent_exchanges": [],
+            "constituent_indices": {
+              "expression": "${e1} * ${e2}",
+              "indices": {
+                "e1": ".DEXBTUSDT",
+                "e2": ".DEUSDTUSD"
+              }
+            },
+            "health_interval": 300,
+            "impact_size": "1.000000000000000000",
+            "index_type": "spot_pair",
+            "is_composite": true,
+            "price_method": "orderbook",
+            "quoting_asset_id": 14,
+            "tick_size": "0.500000000000000000",
+            "underlying_asset_id": 13
+          },
+          "short_description": "BTC  Put",
+          "default_leverage": "100.000000000000000000",
+          "position_size_limit": 50000,
+          "impact_size": 200,
+          "price_band": "2",
+          "initial_margin_scaling_factor": "0.000002",
+          "impact_notional": "10000",
+          "basis_factor_max_limit": "10.95",
+          "notional_type": "vanilla",
+          "contract_unit_currency": "BTC",
+          "auction_start_time": "2026-12-04T22:55:08Z",
+          "max_leverage_notional": "200000",
+          "settlement_time": "2026-12-18T12:00:00Z",
+          "settlement_price": null,
+          "underlying_asset": {
+            "id": 13,
+            "name": "Bitcoin",
+            "networks": [],
+            "symbol": "BTC",
+            "precision": 8,
+            "base_withdrawal_fee": "0.000000000000000000",
+            "min_withdrawal_amount": "0.000000000000000000",
+            "variable_withdrawal_fee": "0.000000000000000000",
+            "interest_credit": false,
+            "interest_slabs": null,
+            "kyc_deposit_limit": "0.000000000000000000",
+            "kyc_withdrawal_limit": "0.000000000000000000",
+            "minimum_precision": 4,
+            "sort_priority": 1
+          },
+          "id": 169263,
+          "quoting_asset": {
+            "id": 14,
+            "name": "US Dollar",
+            "networks": [],
+            "symbol": "USD",
+            "precision": 8,
+            "base_withdrawal_fee": "0.000000000000000000",
+            "min_withdrawal_amount": "0.000000000000000000",
+            "variable_withdrawal_fee": "0.000000000000000000",
+            "interest_credit": false,
+            "interest_slabs": null,
+            "kyc_deposit_limit": "0.000000000000000000",
+            "kyc_withdrawal_limit": "0.000000000000000000",
+            "minimum_precision": 2,
+            "sort_priority": 3
+          },
+          "initial_margin": "1",
+          "contract_type": "put_options",
+          "auction_finish_time": null,
+          "description": "BTC put option expiring on 18-12-2026",
+          "tick_size": "0.1",
+          "strike_price": "46500",
+          "maintenance_margin_scaling_factor": "0.000001",
+          "settling_asset": {
+            "id": 14,
+            "name": "US Dollar",
+            "networks": [],
+            "symbol": "USD",
+            "precision": 8,
+            "base_withdrawal_fee": "0.000000000000000000",
+            "min_withdrawal_amount": "0.000000000000000000",
+            "variable_withdrawal_fee": "0.000000000000000000",
+            "interest_credit": false,
+            "interest_slabs": null,
+            "kyc_deposit_limit": "0.000000000000000000",
+            "kyc_withdrawal_limit": "0.000000000000000000",
+            "minimum_precision": 2,
+            "sort_priority": 3
+          }
+        }
+      },
+      "execution_enabled": false
+    },
+    "tickers": {
+      "environment": "production_public",
+      "kind": "tickers",
+      "symbol": "P-BTC-46500-181226",
+      "url": "https://api.india.delta.exchange/v2/tickers/P-BTC-46500-181226",
+      "started_at": 1796578895.058557,
+      "received_at": 1796578895.387076,
+      "elapsed_monotonic": 0.3287283999961801,
+      "sha256": "b04071824d94cb27f68ff645e6f1fe2076dc5a353e10ea46ad6036a038e343d1",
+      "response": {
+        "success": true,
+        "result": {
+          "spot_price": "46547.1",
+          "greeks": {
+            "delta": "-0.46186270",
+            "theta": "-143.56474170",
+            "spot": "46537.1",
+            "gamma": "0.00004669",
+            "rho": "-8.01233603",
+            "vega": "33.17638922"
+          },
+          "close": 3438.0,
+          "tick_size": "0.100000000000000000",
+          "oi_value_usd": "10414.3648",
+          "time": "2026-12-05T17:32:31.042190304Z",
+          "underlying_asset_symbol": "BTC",
+          "turnover": 10484.6118,
+          "oi_change_usd_6h": "10440.5300",
+          "tags": [],
+          "mark_price": "3364.05101328",
+          "contract_value": "0.001000000000000000",
+          "product_id": 169263,
+          "product_trading_status": "operational",
+          "oi": "0.2240",
+          "mark_change_24h": "-26.7260",
+          "oi_value_symbol": "BTC",
+          "mark_low_24h": "2903.26037362",
+          "quotes": {
+            "ask_iv": "1.03660194",
+            "ask_size": "7463",
+            "best_ask": "3430",
+            "best_bid": "3313",
+            "bid_iv": "1.00133557",
+            "bid_size": "11547",
+            "impact_mid_price": null,
+            "mark_iv": "1.01811464"
+          },
+          "oi_contracts": "224",
+          "turnover_symbol": "USD",
+          "high": 3567.0,
+          "low": 3148.0,
+          "top_tag": "",
+          "symbol": "P-BTC-46500-181226",
+          "price_band": {
+            "lower_limit": "1648.84441836",
+            "upper_limit": "6704.22743372"
+          },
+          "contract_type": "put_options",
+          "strike_price": "46500",
+          "leverage": 100,
+          "size": 227,
+          "open": 3210.0,
+          "mark_vol": "1.01811464",
+          "sort_priority": 1,
+          "timestamp": 1796578891707928,
+          "ltp_change_24h": "7.1028",
+          "turnover_usd": 10484.6118,
+          "description": "BTC  Put",
+          "volume": 0.227,
+          "mark_high_24h": "5717.87394805",
+          "oi_value": "0.2240",
+          "oi_reduce_only_mode": false
+        }
+      },
+      "execution_enabled": false
+    },
+    "l2orderbook": {
+      "environment": "production_public",
+      "kind": "l2orderbook",
+      "symbol": "P-BTC-46500-181226",
+      "url": "https://api.india.delta.exchange/v2/l2orderbook/P-BTC-46500-181226",
+      "started_at": 1796578895.3873954,
+      "received_at": 1796578895.8140357,
+      "elapsed_monotonic": 0.42681280001124833,
+      "sha256": "f52005e4fb29058f87b3be8308096801269fc4479434930c9cb43f93767f2269",
+      "response": {
+        "success": true,
+        "result": {
+          "symbol": "P-BTC-46500-181226",
+          "buy": [
+            {
+              "size": 11557,
+              "depth": "11557",
+              "price": "3328.0"
+            },
+            {
+              "size": 11586,
+              "depth": "23143",
+              "price": "3312.0"
+            },
+            {
+              "size": 14879,
+              "depth": "38022",
+              "price": "3287.0"
+            },
+            {
+              "size": 19109,
+              "depth": "57131",
+              "price": "3247.0"
+            },
+            {
+              "size": 15678,
+              "depth": "72809",
+              "price": "3196.0"
+            },
+            {
+              "size": 8887,
+              "depth": "81696",
+              "price": "3154.0"
+            },
+            {
+              "size": 9659,
+              "depth": "91355",
+              "price": "3118.0"
+            },
+            {
+              "size": 10499,
+              "depth": "101854",
+              "price": "3076.0"
+            },
+            {
+              "size": 11411,
+              "depth": "113265",
+              "price": "3027.0"
+            },
+            {
+              "size": 12403,
+              "depth": "125668",
+              "price": "2968.0"
+            },
+            {
+              "size": 2,
+              "depth": "1.2567E+5",
+              "price": "2500.0"
+            }
+          ],
+          "sell": [
+            {
+              "size": 7470,
+              "depth": "7.47E+3",
+              "price": "3445.0"
+            },
+            {
+              "size": 7710,
+              "depth": "1.518E+4",
+              "price": "3451.0"
+            },
+            {
+              "size": 9905,
+              "depth": "25085",
+              "price": "3461.0"
+            },
+            {
+              "size": 12725,
+              "depth": "3.781E+4",
+              "price": "3477.0"
+            },
+            {
+              "size": 10438,
+              "depth": "48248",
+              "price": "3497.0"
+            },
+            {
+              "size": 5910,
+              "depth": "54158",
+              "price": "3514.0"
+            },
+            {
+              "size": 6425,
+              "depth": "60583",
+              "price": "3528.0"
+            },
+            {
+              "size": 6985,
+              "depth": "67568",
+              "price": "3545.0"
+            },
+            {
+              "size": 7593,
+              "depth": "75161",
+              "price": "3564.0"
+            },
+            {
+              "size": 8254,
+              "depth": "83415",
+              "price": "3588.0"
+            }
+          ],
+          "last_updated_at": 1796578895036000
+        }
+      },
+      "execution_enabled": false
+    }
+  },
+  "observed_validation": {
+    "observed_depth_sufficient": true,
+    "book_age_seconds": 0.7780356407165527,
+    "structural_checks_passed": true
+  },
+  "execution_enabled": false
+}

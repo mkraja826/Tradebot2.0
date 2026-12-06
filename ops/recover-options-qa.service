@@ -1,0 +1,33 @@
+[Unit]
+Description=Recover Options sanitized read-only commissioning QA
+After=local-fs.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+User=recoveroptionsqa
+Group=www-data
+ExecStart=/usr/bin/python3 /opt/recover-options-qa/qa_snapshot.py --check
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=monitor:/var/lib/recover-options-monitor/latest.json
+LoadCredential=research:/var/lib/recover-options-unified/latest.json
+StateDirectory=recover-options-qa
+StateDirectoryMode=0750
+UMask=0027
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=/etc/recover-options-main /etc/recover-trading /etc/recover-btc-v3
+MemoryMax=64M
+CPUQuota=10%
+TimeoutStartSec=45

@@ -13,6 +13,7 @@ from order_transport import ack, canonical, order_body
 def fill_proof(receipt,body,symbol,fills,account):
     if not receipt or receipt.get("terminal") is not True:raise b.BrokerError("terminal acknowledgement required")
     matches=[f for f in fills.values() if f["order_id"]==str(receipt["order_id"])]
+    if len({f["id"] for f in matches})!=len(matches):raise b.BrokerError("duplicate independent fill identity")
     qty=0;total=b.number(0);fees=b.number(0)
     for f in matches:
         if f["product_id"]!=str(body["product_id"]) or f["symbol"]!=symbol or f["side"]!=body["side"] or f["type"]!="normal" or f["settling_asset"]!="USD":

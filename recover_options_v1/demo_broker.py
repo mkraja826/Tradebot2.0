@@ -7,7 +7,7 @@ BASE="https://cdn-ind.testnet.deltaex.org"
 CREDENTIAL_PATH="/etc/recover-options-main/credentials.json"
 ALLOWED=MappingProxyType({"/v2/wallet/balances":("",),"/v2/positions/margined":("",),
          "/v2/orders":("?state=open&page_size=100","?state=pending&page_size=100"),
-         "/v2/users/trading_preferences":("",)})
+         "/v2/users/trading_preferences":("",), "/v2/sub_accounts":("",)})
 class BrokerError(Exception):pass
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kw):return None

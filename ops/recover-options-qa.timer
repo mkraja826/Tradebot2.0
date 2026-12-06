@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh sanitized Options commissioning QA every 60 seconds
+
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=60
+AccuracySec=5
+Unit=recover-options-qa.service
+
+[Install]
+WantedBy=timers.target

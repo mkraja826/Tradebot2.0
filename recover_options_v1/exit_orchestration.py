@@ -2,7 +2,7 @@
 import argparse, dataclasses, datetime, hashlib, json, math, pathlib, sqlite3, tempfile, unittest
 from bundle_preview import bindings, next_preview
 from demo_broker import BrokerError
-from execution_sim import Plan, Journal, fill, canonical
+from execution_sim import Plan, Journal, fill, canonical, connection
 from strategies import Leg
 from exits import Policy, Quote, evaluate
 
@@ -26,7 +26,7 @@ def decide(journal,products,quotes,now,exit_fee_reserve,policy=Policy(),syntheti
     base=dict(execution_enabled=False,synthetic=True,actual_fill_verified=False,calibrated=False)
     if synthetic_metadata_verified is not True:return dict(base,action="unavailable",reason="unverified_synthetic_metadata")
     # No real exchange metadata is promoted by this integration.
-    with sqlite3.connect(journal.path,timeout=5) as db:
+    with connection(journal.path) as db:
         db.execute("BEGIN IMMEDIATE")
         sim=journal._replay(db)
         db.execute("CREATE TABLE IF NOT EXISTS exit_state(id INTEGER PRIMARY KEY CHECK(id=1),peak REAL NOT NULL,last_eval INTEGER NOT NULL,decision TEXT)")
@@ -60,7 +60,7 @@ def decide(journal,products,quotes,now,exit_fee_reserve,policy=Policy(),syntheti
                 decision=canonical(result)
                 event=dict(id="exit-"+hashlib.sha256((journal.digest+str(now)).encode()).hexdigest(),kind="request_close")
                 sim.apply(event)
-                db.execute("INSERT INTO sim_receipts(event_id,payload) VALUES(?,?)",(event["id"],canonical(event)))
+                journal._insert(db,event)
             db.execute("INSERT INTO exit_state VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET peak=excluded.peak,last_eval=excluded.last_eval,decision=excluded.decision",(peak,now,decision))
             if not sim.closing:return dict(base,action="monitor",diagnostic=result,phase=sim.phase())
         # An already-latched exit must survive missing/stale quotes and retries.

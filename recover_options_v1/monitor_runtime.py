@@ -34,6 +34,9 @@ def combine(closure,margin,ledger,snapshot,research,states,now):
         pending_orders=snapshot["open_count"],closure_status=closure.get("status"),
         lifecycle_events=ledger.get("events"),lifecycle_review=ledger.get("review_required"),
         account_snapshot_atomic=False,automatic_adoption=False,execution_enabled=False,
+        margin_diagnostics={k:margin.get(k) for k in ("explicit_margin_mode","margin_mode_verified",
+            "margin_mode_source","portfolio_margin_enabled","main_account_verified","pf_index_symbol",
+            "wallet_usd","auto_topup","portfolio_configuration_keys","exchange_multi_leg_margin_verified")},
         autonomous_ready=False)
 
 def service_states():
