@@ -19,8 +19,8 @@ posting, with an approximate 5–10 minute log delay; it is not an SLA.
 
 - Latest candidate CI and all regression/authorization tests pass.
 - Verify the actual demo product funding interval independently. Obtain an
-  authoritative posting-completeness rule or explicitly review an alternative
-  provisional accounting policy. The latter is not implemented in this PR.
+  authoritative posting-completeness rule for final reconciliation; the
+  operator-approved provisional policy below is implemented for entry sizing.
 - Commission the finality/episode provider: stable flat boundaries, owned
   entry/exit IDs, initial monetary risk, ledger coverage and trusted
   market-recovery evidence. No generic true callbacks.
@@ -38,12 +38,27 @@ posting, with an approximate 5–10 minute log delay; it is not an SLA.
   account binding, protection, exact size, recovery state, and no foreign
   orders. Revert only with a documented safe position/journal recovery plan.
 
-## Decision needed
+## Approved provisional accounting policy (2026-12-06)
 
-The strict policy requires verified funding finality before reduced risk is
-computed for a new entry. Exchange support does not publish an absolute
-posting deadline. Do not replace evidence with an arbitrary waiting time.
-A possible separate design is conservative provisional recovery based on
-verified fill gross minus commission, with funding adjustments reconciled
-later and no risk restoration based on unverified funding. That is a
-material policy change requiring review and tests; not approved by this note.
+The operator approved verified closed-fill gross P&L minus commissions for
+immediate conservative recovery sizing. Pending funding does not block the
+next otherwise eligible demo entry. This does not waive ownership, complete
+broker-fill coverage, account binding, flat state, or execution authorization.
+
+`ProvisionalCheckpoint` and `ProvisionalRuntime` implement this separate mode.
+The existing strict checkpoint cannot be mixed with it. Bootstrap remains
+explicit and requires a reviewed, fully reconciled flat baseline. Funding
+remains unknown until independently reconciled. Final settlement adjusts the
+same ordered episode exactly once; a funding credit cannot erase an earlier
+provisional loss reduction. Only verified positive closes with qualifying
+market recovery restore risk, and no restoration is allowed with unresolved
+funding records in the tail. A bounded pending backlog (1,000 episodes)
+and late-fill changes withhold entry pending reconciliation, not protection.
+
+The entry-critical refresh has no funding network dependency. A separate
+commissioned audited provider must supply fully verified funding settlement
+prefixes; no provider is invented here. The source and safe scheduling of
+funding reconciliation, baseline bootstrap, candidate runtime composition,
+stop-loss evidence, and deployment acceptance still require commissioning.
+No default service enables provisional execution. V3.2 grant scope explicitly
+binds the new accounting mode. This branch is not deployed.
