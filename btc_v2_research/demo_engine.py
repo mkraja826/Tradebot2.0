@@ -730,8 +730,10 @@ class Engine:
         shadow=getattr(self,"loss_shadow",None)
         if shadow is not None and snapshot["positions"]:
             try:
+                from btc_v2_research.loss_intelligence_shadow import verified_shadow_protection
                 proposal=shadow.observe_position(snapshot=snapshot,market=market,
-                    saved=self.journal.state("position"),protected=recovery["status"]=="protected",now=self.clock())
+                    saved=self.journal.state("position"),
+                    protected=verified_shadow_protection(self.journal,snapshot,recovery),now=self.clock())
                 self.qa("v32_stop_shadow",**proposal)
             except Exception as exc:
                 self.qa("v32_stop_shadow",status="unavailable",error_type=type(exc).__name__,execution_effect="none")
