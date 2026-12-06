@@ -595,7 +595,8 @@ class Engine:
                            reason="legacy_position_preserve_until_flat",execution_effect="none")
         if event.startswith("v32:stop:"):
             from btc_v2_research.loss_intelligence_shadow import verified_shadow_protection
-            if action not in ("exit","amend") or not verified_shadow_protection(self.journal,snapshot,recovery):
+            if (action not in ("exit","amend") or not verified_shadow_protection(self.journal,snapshot,recovery)
+                    or not loss_policy.stop_matches(snapshot=snapshot,action=action,fields=fields,now=self.clock())):
                 raise ValueError("v32_stop_protection_unverified")
             if action=="amend" and not any(o["id"]==fields.get("order_id") and o["stop_order_type"]=="stop_loss_order" for o in snapshot["orders"]):
                 raise ValueError("v32_stop_target_mismatch")
@@ -687,6 +688,9 @@ class Engine:
             if action=="entry" and loss_policy is not None and not loss_policy.entry_matches(
                     snapshot=snapshot,fields=fields,now=self.clock()):
                 raise ValueError("recovery_sizing_changed_before_send")
+            if event.startswith("v32:stop:") and not loss_policy.stop_matches(
+                    snapshot=snapshot,action=action,fields=fields,now=self.clock()):
+                raise ValueError("v32_stop_proposal_changed_before_send")
             authorized=self.authorize(action,snapshot,transaction) is True
         except Exception:
             self.journal.record_pre_send_abort(intent,"preparation_failed")
