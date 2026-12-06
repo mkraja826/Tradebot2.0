@@ -61,3 +61,29 @@ def observation_status(*, cycles, observed_effective_times, now_us):
     return {"status":"missing_or_zero_funding_unverified" if missing else "observed_cycle_match",
             "expected_cycles":len(expected),"observed_cycles":len(observed),
             "missing_cycles":len(missing),"posting_finality_verified":False}
+
+
+def audit_episode_cycles(*, episode, fills, wallet_window, interval_seconds, schedule_verified):
+    """Conservative coverage check, not a finality assertion.
+
+    Requires one matching ledger row per expected cycle; zero-rate and delayed
+    post-close observations must be independently resolved by the provider.
+    """
+    try:
+        opened=min(f["filled_at_us"] for f in fills if f["order_id"]==episode["entry_order_id"])
+        closed=max(f["filled_at_us"] for f in fills if f["order_id"] in episode["exit_order_ids"])
+        cycles=expected_holding_cycles(opened_us=opened,closed_us=closed,
+            interval_seconds=interval_seconds,schedule_verified=schedule_verified)
+        observed=[]
+        for row in wallet_window["rows"]:
+            if row.get("transaction_type")!="funding":
+                continue
+            posted=stamp(row["created_at"])
+            if episode["start_us"]<=posted<=episode["end_us"]:
+                observed.append(funding_effective_time(row,interval_seconds=interval_seconds,
+                                                      schedule_verified=schedule_verified))
+        status=observation_status(cycles=cycles,observed_effective_times=observed,
+                                 now_us=wallet_window["end_us"])
+        return status["status"]=="observed_cycle_match"
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError):
+        return False
