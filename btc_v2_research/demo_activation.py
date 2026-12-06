@@ -31,6 +31,7 @@ POLICY_V32 = dict(POLICY, allocation="adaptive_v32_loss_recovery",
                   recovery_accounting="provisional_closed_fills_finalized_wins_only")
 GATES_V32 = GATES + ("settlement_recovery", "loss_stop_validation")
 GRANT = Path("/etc/recover-btc-v3/activation.json")
+GRANT_V32 = Path("/etc/recover-btc-v3/activation-v32.json")
 OPERATORS = Path("/etc/recover-btc-v3/operator-passkeys.json")
 IDENTITY = Path("/etc/recover-btc-v3/account-evidence.json")
 
@@ -291,6 +292,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("operation",choices=("prepare","approve","export"))
     parser.add_argument("--revision",required=True)
+    parser.add_argument("--v32",action="store_true",help="Prepare or publish the distinct V3.2 grant")
     parser.add_argument("--artifacts",type=Path)
     parser.add_argument("--assertion",type=Path)
     parser.add_argument("--nonce")
@@ -303,14 +305,14 @@ def main():
     try:
         if args.operation=="prepare":
             artifacts={}
-            for gate in GATES:
+            for gate in GATES_V32 if args.v32 else GATES:
                 doc=secure_document(args.artifacts/(gate+".json"))
                 if doc.get("passed") is not True or doc.get("revision")!=args.revision:
                     raise ValueError("acceptance_artifact_not_passed_for_revision")
                 artifacts[gate]=digest(doc)
             request=review_request(revision=args.revision,account=identity["btc_id"],
                                    evidence=artifacts,duration=None if args.continuous else args.duration,
-                                   identity_binding_sha256=binding_digest(identity))
+                                   identity_binding_sha256=binding_digest(identity),v32=args.v32)
             store.issue(request)
             print(json.dumps(dict(request=request,challenge=b64(challenge(request)),rp_id=RP_ID,
                                   origin=ORIGIN,user_verification="required",transmission_enabled=False)))
@@ -320,10 +322,10 @@ def main():
             if row is None:raise ValueError("unissued_activation")
             request=json.loads(row[0]);assertion=secure_document(args.assertion)
             record=next(r for r in secure_document(OPERATORS)["credentials"] if r["id"]==assertion["id"])
-            grant=store.approve(request,assertion,record,revision=args.revision,account=identity["btc_id"])
+            grant=store.approve(request,assertion,record,revision=args.revision,account=identity["btc_id"],v32=args.v32)
         else:
             grant=store.export(args.nonce)
-            validate_request(grant["request"],revision=args.revision,account=identity["btc_id"],now=time.time())
+            validate_request(grant["request"],revision=args.revision,account=identity["btc_id"],now=time.time(),v32=args.v32)
         # If a crash occurs after ledger commit, export publishes the SAME grant,
         # never consumes a second assertion or extends its original expiry.
         temporary=directory/(".activation-"+secrets.token_hex(12))
@@ -331,7 +333,7 @@ def main():
         with os.fdopen(fd,"wb") as stream:
             stream.write(encoded(grant));stream.flush();os.fsync(stream.fileno())
         os.chown(temporary,0,grp.getgrnam("recoverbtcv3").gr_gid);os.chmod(temporary,0o640)
-        os.replace(temporary,GRANT)
+        os.replace(temporary,GRANT_V32 if args.v32 else GRANT)
         fd=os.open(directory,os.O_DIRECTORY)
         try:os.fsync(fd)
         finally:os.close(fd)
