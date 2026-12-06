@@ -79,8 +79,12 @@ class EvidenceTests(unittest.TestCase):
                   posting_finality_verified=True,flat_before_verified=True,flat_after_verified=True,
                   ownership_verified=True,broker_window_complete=True,ledger_semantics_verified=True)
         batch=dict(scope,complete_final_coverage=True,episodes=[dict(settlement=args)])
-        source=AuditedSettlementSource(provider=lambda **kwargs:batch)
+        self.assertFalse(AuditedSettlementSource(provider=lambda **kwargs:batch)(**scope)["complete_final_coverage"])
+        source=AuditedSettlementSource(provider=lambda **kwargs:batch,
+                                       funding_cycle_audit=lambda **kwargs:True)
         self.assertTrue(source(**scope)["complete_final_coverage"])
+        self.assertFalse(AuditedSettlementSource(provider=lambda **kwargs:batch,
+                         funding_cycle_audit=lambda **kwargs:False)(**scope)["complete_final_coverage"])
         args["posting_finality_verified"]=False
         self.assertFalse(source(**scope)["complete_final_coverage"])
         args["posting_finality_verified"]=True
