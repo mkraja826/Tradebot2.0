@@ -124,6 +124,8 @@ class Engine:
         # Not constructed by the default service. Requires separate release review.
         if loss_execution is not None and loss_execution.journal is not journal:
             raise ValueError("loss_execution_journal_mismatch")
+        if loss_execution is not None and loss_shadow is not None:
+            raise ValueError("loss_execution_and_shadow_mutually_exclusive")
         self.loss_execution = loss_execution
 
     def snapshot(self):
@@ -570,6 +572,11 @@ class Engine:
         if not all(snapshot["identity"].get(k) is True for k in (
                 "account_identity_verified","parent_membership_verified","gold_main_isolation_verified")):
             raise ValueError("identity_unverified")
+        loss_policy=getattr(self,"loss_execution",None)
+        if event.startswith("v32:") and loss_policy is None:
+            raise ValueError("v32_policy_not_enabled")
+        if action=="entry" and loss_policy is not None and not event.startswith("v32:entry:"):
+            raise ValueError("v32_entry_event_required")
         previous=self.journal.db.execute("SELECT payload,state FROM intents WHERE event=?",(event,)).fetchone()
         if previous:
             stored=json.loads(previous[0])
@@ -586,6 +593,12 @@ class Engine:
         if position and saved and saved.get("legacy_recovery_policy")=="preserve_until_flat":
             return self.qa("execution",status="blocked",action=action,
                            reason="legacy_position_preserve_until_flat",execution_effect="none")
+        if event.startswith("v32:stop:"):
+            from btc_v2_research.loss_intelligence_shadow import verified_shadow_protection
+            if action not in ("exit","amend") or not verified_shadow_protection(self.journal,snapshot,recovery):
+                raise ValueError("v32_stop_protection_unverified")
+            if action=="amend" and not any(o["id"]==fields.get("order_id") and o["stop_order_type"]=="stop_loss_order" for o in snapshot["orders"]):
+                raise ValueError("v32_stop_target_mismatch")
         target=None
         if action=="exit" and any(o["reduce_only"] is True and o["stop_order_type"] is None
                                  and o["unfilled_size"]>0 for o in snapshot["orders"]):
@@ -839,6 +852,7 @@ class Engine:
                 return self.qa("entry_conditions",status="blocked",reason="v32_recovery_size_unavailable",execution_effect="none")
             quantity=preview["proposed_quantity"]
         record_attempt(self.journal,strength=weighted["strength"])
-        return self.execute(snapshot,event=f"entry:v31:{int(asof)//15}",action="entry",
+        entry_event=f"v32:entry:{int(asof)//15}" if loss_policy is not None else f"entry:v31:{int(asof)//15}"
+        return self.execute(snapshot,event=entry_event,action="entry",
                             side="buy" if side>0 else "sell",size=quantity,
                             stop=str(stop),target=str(target))
