@@ -169,6 +169,24 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
             report.update(entry_sizing_verified=snapshot["sizing"]["entry_sizing_verified"],
                           settlement_verified=snapshot["sizing"]["settlement"]=="USD",
                           available_margin_verified=snapshot["sizing"]["quantity"]>0)
+            # Optional V3.2 settlement bridge. No default service activation.
+            settlement=getattr(engine,"settlement_runtime",None)
+            if settlement is not None:
+                # Reconcile durable flat state first; never enroll an unresolved close.
+                if not snapshot["positions"] and not snapshot["orders"]:
+                    flat=engine.reconcile(snapshot)
+                    if flat.get("status")=="flat":
+                        settled=settlement.refresh(snapshot)
+                        report["v32_settlement_status"]=settled.get("status")
+                        report["v32_settlement_ready"]=settled.get("ready") is True
+                        report["v32_settlement_reason"]=settled.get("reason")
+                    else:
+                        report["v32_settlement_status"]="withheld"
+                        report["v32_settlement_ready"]=False
+                        report["v32_settlement_reason"]="flat_reconciliation_pending"
+                else:
+                    report["v32_settlement_status"]="position_management"
+                    report["v32_settlement_ready"]=False
             outcome=engine.cycle(snapshot,context) if report.get("market_status")=="observed" else engine.reconcile(snapshot)
             report["engine_status"]=outcome.get("status",outcome.get("event"))
             for key in ("conditions","failed_conditions","selected_quantity","cooldown_remaining","immediate_confirmation","allocation_per_entry","strategy","decision","recovery_status"):
