@@ -115,9 +115,10 @@ class AuditedSettlementSource:
     enroll a batch. It never manufactures finality from observed rows or a
     fixed delay. Provider commissioning and bootstrapping remain separate.
     """
-    def __init__(self, *, provider, funding_effective_time=None):
+    def __init__(self, *, provider, funding_effective_time=None, funding_cycle_audit=None):
         self.provider=provider
         self.funding_effective_time=funding_effective_time
+        self.funding_cycle_audit=funding_cycle_audit
 
     def __call__(self, **scope):
         withheld=dict(**scope,complete_final_coverage=False,episodes=[])
@@ -143,6 +144,13 @@ class AuditedSettlementSource:
                     episode=args["episode"],fills=args["fills"],wallet_window=args["wallet_window"],
                     holding_interval_verified=True,funding_effective_time=self.funding_effective_time)
                 if audit.get("status")!="observed_metadata_match":
+                    return withheld
+                # A commissioned cycle audit must independently establish that
+                # expected funding observations are accounted for. A missing
+                # row cannot silently count as zero funding.
+                if self.funding_cycle_audit is None or self.funding_cycle_audit(
+                        episode=args["episode"],fills=args["fills"],
+                        wallet_window=args["wallet_window"]) is not True:
                     return withheld
             return result
         except Exception:
