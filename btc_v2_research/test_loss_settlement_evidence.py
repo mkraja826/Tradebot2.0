@@ -1,7 +1,7 @@
 """Observed ledger metadata, not simulated proof of finality."""
 import unittest
 from copy import deepcopy
-from btc_v2_research.loss_settlement_evidence import audit_episode_metadata
+from btc_v2_research.loss_settlement_evidence import audit_episode_metadata, AuditedSettlementSource
 
 
 class EvidenceTests(unittest.TestCase):
@@ -72,6 +72,21 @@ class EvidenceTests(unittest.TestCase):
                          "scope_or_holding_interval_unverified")
         self.wallet["rows"].append(deepcopy(self.wallet["rows"][0]))
         self.assertEqual(self.audit()["reason"],"wallet_identity_or_coverage")
+
+    def test_audited_source_rejects_missing_finality_and_metadata(self):
+        scope=dict(account_id="11",after_us=100,through_us=900,after_sequence=0)
+        args=dict(account_id="11",episode=self.ep,fills=self.fills,wallet_window=self.wallet,
+                  posting_finality_verified=True,flat_before_verified=True,flat_after_verified=True,
+                  ownership_verified=True,broker_window_complete=True,ledger_semantics_verified=True)
+        batch=dict(scope,complete_final_coverage=True,episodes=[dict(settlement=args)])
+        source=AuditedSettlementSource(provider=lambda **kwargs:batch)
+        self.assertTrue(source(**scope)["complete_final_coverage"])
+        args["posting_finality_verified"]=False
+        self.assertFalse(source(**scope)["complete_final_coverage"])
+        args["posting_finality_verified"]=True
+        self.wallet["rows"][0]["meta_data"]["fill_uuid"]="unknown"
+        self.assertFalse(source(**scope)["complete_final_coverage"])
+        self.assertFalse(AuditedSettlementSource(provider=None)(**scope)["complete_final_coverage"])
 
 
 if __name__=="__main__":
