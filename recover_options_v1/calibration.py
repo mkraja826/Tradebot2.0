@@ -1,7 +1,7 @@
 """Offline probability calibration diagnostics for hypothetical expiry observations.
 No strategy updates, account access or orders. Time-purged chronological holdout.
 """
-import argparse, collections, json, math, pathlib, sqlite3, statistics, tempfile, unittest
+import argparse, collections, json, math, pathlib, sqlite3, statistics, tempfile, unittest, time
 import performance as perf
 
 MIN_TRAIN_DATES=30
@@ -122,6 +122,6 @@ if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--db");p.add_argument("--output");a=p.parse_args()
     if a.self_test:raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests)).wasSuccessful())
     if not a.db:p.error("journal required")
-    doc=evaluate(load(a.db))
+    doc=evaluate(load(a.db));doc["generated_at"]=int(time.time())
     if a.output:perf.publish(a.output,doc)
     print(json.dumps(doc,allow_nan=False))

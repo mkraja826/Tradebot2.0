@@ -119,3 +119,9 @@ NexusTrade can expose `/options-readiness/` and `/api/options/readiness` through
 its existing host/authentication boundary. Bind the sanitized QA directory
 read-only to `/run/recover-options-qa` in the dashboard service; the route refuses
 stale snapshots and never reads the Options credential or commission directory.
+
+Probability calibration can run as a read-only post-step of the existing
+Options performance service, against the same public forward-validation
+journal. Its output retains insufficient-evidence status until chronological
+holdout coverage exists. The dashboard forward-count view may reuse the
+performance report from that journal; it must not invent settled trades.

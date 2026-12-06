@@ -32,7 +32,7 @@ def build(reports,now):
     analytics={}
     for name in ('research','performance','forward','regime','calibration'):
         r=reports.get(name,{});t=next((r[k] for k in ('completed_at','observed_at','generated_at','generated') if finite(r.get(k))),None)
-        source=r.get('overall') if name=='performance' and isinstance(r.get('overall'),dict) else r
+        source=r.get('overall') if name in ('performance','forward') and isinstance(r.get('overall'),dict) else r
         values={k:source[k] for k in ('evaluated','observations','settled','pending','overdue','calibrated') if finite(source.get(k)) or type(source.get(k)) is bool}
         analytics[name]=dict(available=bool(r) and r.get('execution_enabled') is False,observed_at=t,
             age_seconds=now-t if t is not None else None,values=values,
