@@ -416,7 +416,7 @@ def create_handler(state, *, allowed_hosts=None, read_only=False, react_dir=None
             self.send_header("Content-Security-Policy",
                              "default-src 'none'; script-src 'self'; " +
                              ("style-src 'self' 'unsafe-inline'; " if react_assets else "style-src 'self'; ") +
-                             "connect-src 'self'; "
+                             ("connect-src 'self' wss://socket-ind-pub.testnet.deltaex.org; " if react_assets else "connect-src 'self'; ") +
                              "img-src 'self'; frame-ancestors 'none'; "
                              "base-uri 'none'; form-action 'none'")
             self.end_headers()

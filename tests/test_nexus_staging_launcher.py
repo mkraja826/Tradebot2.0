@@ -15,11 +15,11 @@ from tradebot.nexus_staging import build_state, parse_args, main
 
 
 @contextmanager
-def mock_http_server(state=None):
+def mock_http_server(state=None, react_dir=None):
     # Always returns unavailable financial metrics; no real credentials.
     state = build_state() if state is None else state
     srv = ThreadingHTTPServer(
-        ("127.0.0.1", 0), create_handler(state, read_only=True))
+        ("127.0.0.1", 0), create_handler(state, read_only=True, react_dir=react_dir))
     worker = Thread(target=srv.serve_forever, daemon=True)
     worker.start()
     try:
@@ -31,6 +31,21 @@ def mock_http_server(state=None):
 
 
 class StagingLauncherTests(unittest.TestCase):
+    def test_react_csp_allows_only_the_demo_public_stream(self):
+        with TemporaryDirectory() as directory:
+            Path(directory, 'index.html').write_text('<html></html>')
+            Path(directory, 'assets').mkdir()
+            Path(directory, 'assets', 'app.js').write_text('void 0')
+            with mock_http_server(react_dir=directory) as host:
+                with urlopen(host) as response:
+                    csp = response.headers['Content-Security-Policy']
+                self.assertIn("connect-src 'self' wss://socket-ind-pub.testnet.deltaex.org;", csp)
+                self.assertNotIn('wss://socket.india.delta.exchange', csp)
+                self.assertIn("script-src 'self';", csp)
+            with mock_http_server() as host:
+                with urlopen(host) as response:
+                    self.assertIn("connect-src 'self';", response.headers['Content-Security-Policy'])
+
     def test_storage_action_needs_owner_origin_nonce_and_leaves_trade_posts_disabled(self):
         from tradebot.dashboard_storage import StorageMaintenance
         import os
