@@ -106,3 +106,44 @@ def audit_episode_metadata(*, account_id, episode, fills, wallet_window,
                     posting_finality_verified=False,execution_effect="none")
     except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError):
         return withheld("invalid_or_incomplete_metadata")
+
+
+class AuditedSettlementSource:
+    """Adapter for a commissioned, trusted finality/episode provider.
+
+    This wrapper checks actual metadata before letting the existing runtime
+    enroll a batch. It never manufactures finality from observed rows or a
+    fixed delay. Provider commissioning and bootstrapping remain separate.
+    """
+    def __init__(self, *, provider, funding_effective_time=None):
+        self.provider=provider
+        self.funding_effective_time=funding_effective_time
+
+    def __call__(self, **scope):
+        withheld=dict(**scope,complete_final_coverage=False,episodes=[])
+        try:
+            if self.provider is None:
+                return withheld
+            result=self.provider(**scope)
+            if (any(result.get(k)!=v for k,v in scope.items()) or
+                    result.get("complete_final_coverage") is not True or
+                    not isinstance(result.get("episodes"),list) or len(result["episodes"])>100):
+                return withheld
+            for item in result["episodes"]:
+                args=item["settlement"]
+                if (args["account_id"]!=scope["account_id"] or
+                        args.get("posting_finality_verified") is not True or
+                        args.get("flat_before_verified") is not True or
+                        args.get("flat_after_verified") is not True or
+                        args.get("ownership_verified") is not True or
+                        args.get("broker_window_complete") is not True or
+                        args.get("ledger_semantics_verified") is not True):
+                    return withheld
+                audit=audit_episode_metadata(account_id=args["account_id"],
+                    episode=args["episode"],fills=args["fills"],wallet_window=args["wallet_window"],
+                    holding_interval_verified=True,funding_effective_time=self.funding_effective_time)
+                if audit.get("status")!="observed_metadata_match":
+                    return withheld
+            return result
+        except Exception:
+            return withheld
