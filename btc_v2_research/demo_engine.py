@@ -112,13 +112,15 @@ def capture(transport, evidence, *, clock=time.time,identity_authorization=None)
 
 class Engine:
     def __init__(self, *, journal, transport, evidence, key, secret, clock=time.time,
-                 sender=None, authorize=None):
+                 sender=None, authorize=None, loss_shadow=None):
         self.journal, self.transport, self.evidence = journal, transport, evidence
         self.clock, self.key, self.secret = clock, key, secret
         self.sender = sender if sender is not None else DemoHTTPExecutor(enabled=False)
         # Live authorization must be supplied by the reviewed release integration.
         # No CLI enable switch and no environment-variable arm are provided.
         self.authorize = authorize if authorize is not None else lambda action, snapshot, transaction: False
+        # Research-only dependency. The service does not supply it by default.
+        self.loss_shadow = loss_shadow
 
     def snapshot(self):
         return capture(self.transport, self.evidence, clock=self.clock,
@@ -657,6 +659,15 @@ class Engine:
     def cycle(self,snapshot,market):
         self._fresh(snapshot)
         recovery=self.reconcile(snapshot)
+        # Optional V3.2 shadow evidence cannot alter execution or protection.
+        shadow=getattr(self,"loss_shadow",None)
+        if shadow is not None and snapshot["positions"]:
+            try:
+                proposal=shadow.observe_position(snapshot=snapshot,market=market,
+                    saved=self.journal.state("position"),protected=recovery["status"]=="protected",now=self.clock())
+                self.qa("v32_stop_shadow",**proposal)
+            except Exception as exc:
+                self.qa("v32_stop_shadow",status="unavailable",error_type=type(exc).__name__,execution_effect="none")
         # Existing positions are managed independently of new entry evidence.
         if snapshot["positions"]:
             observe(self.journal,now=self.clock(),flat=False)
@@ -704,6 +715,15 @@ class Engine:
         tick=Decimal("0.1")
         stop=(number(bracket["stop"])/tick).to_integral_value(rounding=ROUND_FLOOR if side>0 else ROUND_CEILING)*tick
         target=(number(bracket["target"])/tick).to_integral_value(rounding=ROUND_CEILING if side>0 else ROUND_FLOOR)*tick
+        if shadow is not None:
+            try:
+                product=snapshot["product"]
+                proposal=shadow.observe_entry(sizing=sizing,mark=mark,stop=stop,
+                    contract_value=product["contract_value"],taker_fee=product["taker_commission_rate"],
+                    slippage_fraction="0.001")
+                self.qa("v32_recovery_shadow",**proposal)
+            except Exception as exc:
+                self.qa("v32_recovery_shadow",status="unavailable",error_type=type(exc).__name__,execution_effect="none")
         record_attempt(self.journal,strength=weighted["strength"])
         return self.execute(snapshot,event=f"entry:v31:{int(asof)//15}",action="entry",
                             side="buy" if side>0 else "sell",size=sizing["quantity"],
