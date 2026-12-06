@@ -25,6 +25,10 @@ POLICY = dict(symbol="BTCUSD", product_id=84, environment="delta_demo",
               actions=["entry", "exit", "protect", "amend"], cancel_allowed=False,
               adaptive_sl_tp=True)
 GATES = ("execution_acceptance", "account_isolation", "position_recovery", "sizing")
+# Explicit distinct signed scope: a V3.1 grant cannot activate the new policy.
+POLICY_V32 = dict(POLICY, allocation="adaptive_v32_loss_recovery",
+                  loss_recovery=True, early_loss_stop=True, risk_multipliers=["1","0.75","0.50","0.25"])
+GATES_V32 = GATES + ("settlement_recovery", "loss_stop_validation")
 GRANT = Path("/etc/recover-btc-v3/activation.json")
 OPERATORS = Path("/etc/recover-btc-v3/operator-passkeys.json")
 IDENTITY = Path("/etc/recover-btc-v3/account-evidence.json")
@@ -54,7 +58,7 @@ def binding_digest(evidence):
     return digest(dict(binding={k:evidence[k] for k in fields},revoked=evidence.get("binding_revoked",False)))
 
 
-def review_request(*, revision, account, evidence, now=None, duration=3600,identity_binding_sha256=None):
+def review_request(*, revision, account, evidence, now=None, duration=3600,identity_binding_sha256=None,v32=False):
     now = int(time.time() if now is None else now)
     if (not re.fullmatch(r"[a-f0-9]{40}", revision)
             or duration is not None and (type(duration) is not int or not 60 <= duration <= 86400)):
@@ -62,11 +66,15 @@ def review_request(*, revision, account, evidence, now=None, duration=3600,ident
     if (identity_binding_sha256 is not None and not re.fullmatch(r"[a-f0-9]{64}",identity_binding_sha256)
             or duration is None and identity_binding_sha256 is None):
         raise ValueError("continuous_authorization_requires_identity_binding")
-    if set(evidence) != set(GATES) or any(not re.fullmatch(r"[a-f0-9]{64}", v) for v in evidence.values()):
+    if type(v32) is not bool:
+        raise ValueError("invalid_policy_selection")
+    gates=GATES_V32 if v32 else GATES
+    policy=POLICY_V32 if v32 else POLICY
+    if set(evidence) != set(gates) or any(not re.fullmatch(r"[a-f0-9]{64}", v) for v in evidence.values()):
         raise ValueError("acceptance_artifact_hashes_required")
     return dict(version=2, action="activate_btc_v3_demo", revision=revision,
                 account_sha256=hashlib.sha256(str(account).encode()).hexdigest(),
-                policy=json.loads(encoded(POLICY)), evidence=evidence, nonce=b64(secrets.token_bytes(32)),
+                policy=json.loads(encoded(policy)), evidence=evidence, nonce=b64(secrets.token_bytes(32)),
                 issued_at=now, approval_expires_at=now+300,
                 execution_expires_at=now+duration if duration is not None else None,
                 lifetime="time_limited" if duration is not None else "until_revoked",
@@ -77,15 +85,19 @@ def challenge(request):
     return hashlib.sha256(b"recover-btc-v3-activation-v1\0" + encoded(request)).digest()
 
 
-def validate_request(request, *, revision, account, now, approval=False):
+def validate_request(request, *, revision, account, now, approval=False,v32=False):
+    if type(v32) is not bool:
+        raise ValueError("invalid_policy_selection")
+    policy=POLICY_V32 if v32 else POLICY
+    gates=GATES_V32 if v32 else GATES
     expected = {"version", "action", "revision", "account_sha256", "policy", "evidence", "nonce",
                 "issued_at", "approval_expires_at", "execution_expires_at","lifetime","identity_binding_sha256"}
     if (set(request) != expected or request["version"] != 2
             or request["action"] != "activate_btc_v3_demo" or request["revision"] != revision
             or request["account_sha256"] != hashlib.sha256(str(account).encode()).hexdigest()
-            or request["policy"] != POLICY or len(unb64(request["nonce"])) != 32):
+            or request["policy"] != policy or len(unb64(request["nonce"])) != 32):
         raise ValueError("activation_scope_mismatch")
-    if set(request["evidence"]) != set(GATES) or any(
+    if set(request["evidence"]) != set(gates) or any(
             not re.fullmatch(r"[a-f0-9]{64}", v) for v in request["evidence"].values()):
         raise ValueError("invalid_acceptance_artifacts")
     a, b, c = (request[k] for k in ("issued_at", "approval_expires_at", "execution_expires_at"))
@@ -162,9 +174,9 @@ class ActivationStore:
         with self.db:
             self.db.execute("INSERT INTO requests VALUES (?,?,0)", (request["nonce"], encoded(request).decode()))
 
-    def approve(self, request, assertion, record, *, revision, account, now=None):
+    def approve(self, request, assertion, record, *, revision, account, now=None,v32=False):
         now = int(time.time() if now is None else now)
-        validate_request(request, revision=revision, account=account, now=now, approval=True)
+        validate_request(request, revision=revision, account=account, now=now, approval=True,v32=v32)
         try:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute("SELECT payload,used FROM requests WHERE nonce=?", (request["nonce"],)).fetchone()
@@ -192,15 +204,19 @@ class ActivationStore:
 
 
 class AuthorizationProvider:
-    def __init__(self, *, revision, account, clock=time.time, grant_path=GRANT, operators_path=OPERATORS):
+    def __init__(self, *, revision, account, clock=time.time, grant_path=GRANT, operators_path=OPERATORS,loss_execution=None):
         self.revision, self.account, self.clock = revision, str(account), clock
         self.grant_path, self.operators_path = grant_path, operators_path
+        if loss_execution is not None and loss_execution.journal.account != self.account:
+            raise ValueError("loss_policy_account_mismatch")
+        self.loss_execution=loss_execution
 
     def active(self):
         try:
             grant = secure_document(self.grant_path)
             request = grant["request"]
-            validate_request(request, revision=self.revision, account=self.account, now=self.clock())
+            validate_request(request, revision=self.revision, account=self.account, now=self.clock(),
+                             v32=self.loss_execution is not None)
             if request['identity_binding_sha256'] is not None:
                 identity=secure_document(IDENTITY)
                 if (identity.get('btc_id')!=self.account or identity.get('binding_revoked',False) is not False
@@ -224,6 +240,12 @@ class AuthorizationProvider:
         try:
             payload = transaction["payload"]
             sizing = snapshot["sizing"]
+            policy=getattr(self,"loss_execution",None)
+            event=payload.get("event","")
+            if not isinstance(event,str) or (event.startswith("v32:") and policy is None):
+                return False
+            if action=="entry" and policy is not None and not event.startswith("v32:entry:"):
+                return False
             return (self.active() and action in POLICY["actions"] and payload["action"] == action
                     and payload["account"] == self.account and payload["product_id"] == 84
                     and transaction["fingerprint"] == digest(payload)
@@ -232,7 +254,9 @@ class AuthorizationProvider:
                     and (action != "entry" or (sizing.get("entry_sizing_verified") is True
                          and type(sizing.get("quantity")) is int and sizing["quantity"] > 0
                          and type(payload["fields"].get("size")) is int
-                         and payload["fields"]["size"] == sizing["quantity"]
+                         and 0<payload["fields"]["size"]<=sizing["quantity"]
+                         and (payload["fields"]["size"] == sizing["quantity"] if policy is None else
+                              policy.entry_matches(snapshot=snapshot,fields=payload["fields"],now=self.clock()) is True)
                          and payload.get("entry_allocation") == sizing["allocation"]))
                     and sizing["settlement"] == "USD"
                     and all(snapshot["identity"].get(k) is True for k in (
