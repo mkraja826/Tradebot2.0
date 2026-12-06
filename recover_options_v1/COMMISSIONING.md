@@ -8,7 +8,9 @@ deployment scope.
 ## Implemented validation
 
 - `margin_evidence` obtains the exact main-account mode using the documented
-  authenticated `GET /v2/sub_accounts`. It exports only selected settings; the
+  authenticated `GET /v2/sub_accounts` when that response actually includes the main
+  account. The observed demo response omitted it; this remains unverified.
+  It exports only selected settings; the
   raw registry contains personal information and must never be persisted.
   Preferences and empty portfolio settings alone do not establish margin mode.
 - `margin_scenarios` exercises all eight strategies on BTC and ETH under
@@ -112,3 +114,8 @@ The documentation's REST ticker examples and IV/Greek descriptions are not
 uniform enough to certify every unit conversion. Preserve raw values and
 require exchange confirmation for vega/theta/rho scaling, IV annualization and
 account-specific fee/tax treatment before using them in execution decisions.
+
+NexusTrade can expose `/options-readiness/` and `/api/options/readiness` through
+its existing host/authentication boundary. Bind the sanitized QA directory
+read-only to `/run/recover-options-qa` in the dashboard service; the route refuses
+stale snapshots and never reads the Options credential or commission directory.

@@ -6,7 +6,7 @@ After=local-fs.target
 Type=oneshot
 DynamicUser=yes
 User=recoveroptionsqa
-Group=www-data
+Group=recovertrading
 ExecStart=/usr/bin/python3 /opt/recover-options-qa/qa_snapshot.py --check
 Environment=PYTHONDONTWRITEBYTECODE=1
 LoadCredential=monitor:/var/lib/recover-options-monitor/latest.json

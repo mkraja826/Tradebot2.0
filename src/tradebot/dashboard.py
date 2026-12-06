@@ -405,7 +405,14 @@ def create_handler(state, *, allowed_hosts=None):
                     self.wfile.write(data)
                 return
             path = urlsplit(self.path).path
-            if path == "/api/overview":
+            if path in ("/options-readiness", "/options-readiness/", "/options-readiness/index.html", "/options-readiness/latest.json", "/api/options/readiness"):
+                from tradebot.options_qa import response as options_qa_response
+                try:
+                    data, mime = options_qa_response(path)
+                except (OSError, ValueError, TypeError):
+                    self._headers(0, "application/json", 503)
+                    return
+            elif path == "/api/overview":
                 data = json.dumps(state.snapshot(), separators=(",", ":")).encode()
                 mime = "application/json; charset=utf-8"
             elif path == "/api/isolated/overview":

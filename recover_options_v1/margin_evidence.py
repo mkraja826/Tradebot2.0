@@ -72,10 +72,11 @@ def capture(reader):
         if result["explicit_margin_mode"] is not None and result["explicit_margin_mode"]!=registry["explicit_margin_mode"]:
             raise b.BrokerError("conflicting margin modes")
         result.update(registry)
-    except (b.BrokerError,KeyError,TypeError):
+    except (b.BrokerError,KeyError,TypeError) as exc:
+        reason=str(exc) if isinstance(exc,b.BrokerError) and str(exc) in ("main account missing or duplicated","main account identity not established","unknown margin mode","conflicting margin modes","registry incomplete") else "registry read or schema unavailable"
         # A preference hint cannot override missing independent account evidence.
         result.update(margin_mode_verified=False,portfolio_margin_enabled=None,
-                      margin_mode_source="unverified",registry_review_required=True)
+                      margin_mode_source="unverified",registry_review_required=True,registry_status=reason)
     result["initial_maintenance_liquidation_requirements_verified"]=False
     result["portfolio_configuration_keys"]={k:sorted(v) if isinstance(v,dict) else []
         for k,v in (prefs.get("enabled_portfolios") or {}).items() if k in INDEXES}
