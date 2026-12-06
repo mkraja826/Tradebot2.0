@@ -13,6 +13,7 @@ class LossExecutionPolicy:
         self.journal = journal
         self.shadow = LossIntelligenceShadow(journal)
         self.settlement_ready = settlement_ready
+        self._stop_preview = None
 
     def _entry_proposal(self, *, snapshot, stop, now):
         state = self.shadow.state.recovery()
@@ -58,9 +59,30 @@ class LossExecutionPolicy:
             return False
 
     def stop(self, *, snapshot, recovery, market, now):
+        self._stop_preview = None
         from btc_v2_research.loss_intelligence_shadow import verified_shadow_protection
         proposal = self.shadow.observe_position(snapshot=snapshot,market=market,
             saved=self.journal.state("position"),
             protected=verified_shadow_protection(self.journal,snapshot,recovery),now=now)
-        return preview_stop(journal=self.journal,snapshot=snapshot,recovery=recovery,
-                            proposal=proposal,now=now)
+        preview = preview_stop(journal=self.journal,snapshot=snapshot,recovery=recovery,
+                               proposal=proposal,now=now)
+        if preview.get("status") == "execution_preview":
+            self._stop_preview = (snapshot["captured_at"],snapshot["quote_at"],
+                self.journal.state("position")["entry_intent"],preview["action"],dict(preview["fields"]))
+        return preview
+
+    def stop_matches(self, *, snapshot, action, fields, now):
+        """Bind the immediate execution to the actual in-process stop proposal.
+
+        No proposal is restored after restart. The durable order journal handles
+        uncertain transmissions; a new cycle needs fresh evidence.
+        """
+        try:
+            captured,quote,position_id,expected,proposed = self._stop_preview
+            return (snapshot["binding"].btc_id==self.journal.account and
+                    captured==snapshot["captured_at"] and quote==snapshot["quote_at"] and
+                    0<=now-captured<=30 and 0<=now-quote<=10 and
+                    self.journal.state("position")["entry_intent"]==position_id and
+                    action==expected and all(fields.get(k)==v for k,v in proposed.items()))
+        except Exception:
+            return False
