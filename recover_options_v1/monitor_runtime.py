@@ -63,7 +63,7 @@ def run():
     lr=dict(lr,reopen_replay_verified=True)
     closure=classify(account,o,c,snapshot,product["contract_value"])
     margin=capture_margin(b.DemoReadOnly(creds))
-    research=read(ROOT/FILES["research"][0])
+    research=read(pathlib.Path(os.environ["CREDENTIALS_DIRECTORY"])/"research-report")
     return combine(closure,margin,lr,snapshot,research,service_states(),int(time.time()))
 
 def publish(path,doc):
