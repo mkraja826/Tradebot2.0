@@ -2,7 +2,8 @@ import React from 'react';
 
 type Quote={symbol:string;underlying:'BTC'|'ETH';option_type:'call_options'|'put_options';expiry_code:string;strike:number|null;bid:number|null;ask:number|null;mark_vol_raw:number|null;delta:number|null;gamma:number|null;theta:number|null;vega:number|null;oi:number|null;valid_quote:boolean};
 type Source={contracts:number|null;valid_two_sided_quotes:number|null;received_at:number|null};
-type Snapshot={schema:1;available:boolean;stale:boolean;execution_enabled:false;account_verified:false;completed_at?:number;chain_observed_at?:number;archive?:string;sources?:Record<string,Source>;chain?:Quote[]};
+type Monitor={available:boolean;stale:boolean;execution_enabled:false;autonomous_ready?:false;account_suffix?:string;observed_at?:number;available_usd?:number;positions?:number;pending_orders?:number;lifecycle_events?:number;diagnostic_ready?:boolean;lifecycle_review?:boolean;closure_reconciled?:boolean;reason?:string};
+type Snapshot={monitor?:Monitor;schema:1;available:boolean;stale:boolean;execution_enabled:false;account_verified:false;completed_at?:number;chain_observed_at?:number;archive?:string;sources?:Record<string,Source>;chain?:Quote[]};
 const num=(v:unknown,d=2)=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-IN',{maximumFractionDigits:d}):'—';
 const stamp=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?new Date(v*1000).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'} )+' IST':'Unavailable';
 function decode(v:unknown):Snapshot{
@@ -23,12 +24,21 @@ export function OptionsResearch(){
   }catch(e){if(active&&!(e instanceof DOMException&&e.name==='AbortError')){E('Research snapshot unavailable');D(null)}}}
   void refresh();const id=setInterval(refresh,60000);return()=>{active=false;c?.abort();clearInterval(id)};
  },[]);
+ const monitor=data?.monitor;
  const rows=(data?.chain??[]).filter(r=>r&&r.underlying===asset);
  const expiries=Array.from(new Set(rows.map(r=>r.expiry_code))).sort((a,b)=>(a.slice(4)+a.slice(2,4)+a.slice(0,2)).localeCompare(b.slice(4)+b.slice(2,4)+b.slice(0,2)));
  const filtered=rows.filter(r=>(expiry==='all'||r.expiry_code===expiry)&&(kind==='all'||r.option_type===kind)&&(!valid||r.valid_quote)).sort((a,b)=>(a.strike??0)-(b.strike??0)||a.option_type.localeCompare(b.option_type));
  const pages=Math.max(1,Math.ceil(filtered.length/25)),idx=Math.min(page,pages-1);
  return <section aria-label="Options research">
-  <article><h2>Options research</h2><p>Public market data only. Account not verified. Execution disabled. No validated profitability or trade signals.</p><p role="status">{error||(!data?'Loading scanner data…':!data.available?'Scanner snapshot unavailable':data.stale?'Scanner snapshot stale':'Scanner snapshot available')}</p><small>Last scan: {stamp(data?.completed_at)}</small></article>
+  <article><h2>Options research</h2><p>Public market research and separate demo account diagnostics. Autonomous execution disabled. No validated profitability or trade signals.</p><p role="status">{error||(!data?'Loading scanner data…':!data.available?'Scanner snapshot unavailable':data.stale?'Scanner snapshot stale':'Scanner snapshot available')}</p><small>Last scan: {stamp(data?.completed_at)}</small></article>
+  <article aria-label="Demo account monitoring"><h3>Options demo account</h3>
+  {monitor?.available&&!monitor.stale&&monitor.execution_enabled===false&&monitor.autonomous_ready===false?
+   <><p>Main account •{monitor.account_suffix} · Delta India Demo · Read-only</p>
+   <div className="options-source-grid"><article><h4>Available balance</h4><p>${num(monitor.available_usd)}</p></article><article><h4>Open positions</h4><p>{num(monitor.positions,0)}</p></article><article><h4>Pending orders</h4><p>{num(monitor.pending_orders,0)}</p></article><article><h4>Lifecycle records</h4><p>{num(monitor.lifecycle_events,0)}</p></article></div>
+   <p role="status">{monitor.diagnostic_ready?'Operational diagnostics passed':'Operational diagnostics require review'} · {monitor.lifecycle_review?'Lifecycle review required':'No lifecycle review flagged'}</p>
+   <p>Commissioning closure: {monitor.closure_reconciled?'Reconciled':'Not verified'}. Automated trading: disabled.</p><small>Last account check: {stamp(monitor.observed_at)}</small></>:
+   <p role="status">Account monitoring {monitor?.stale?'stale or unavailable':'unavailable'}. Balance and position counts withheld.</p>}
+  </article>
   {data?.available&&<><div className="options-source-grid">{['production_public','demo_public'].map(k=>{const s=data.sources?.[k];return <article key={k}><h3>{k==='production_public'?'Production public market':'Demo public market'}</h3><p>Contracts: {num(s?.contracts,0)}</p><p>Two-sided quotes: {num(s?.valid_two_sided_quotes,0)} / {num(s?.contracts,0)}</p><small>{stamp(s?.received_at)}</small></article>})}</div>
   <article><h3>Option chain — production archive</h3><p>Snapshot: {stamp(data.chain_observed_at)}. Hourly archive, not streaming quotes. Exchange timestamp freshness and pricing units are not verified.</p>
   <div className="filters"><select aria-label="Underlying" value={asset} onChange={e=>{A(e.target.value as 'BTC'|'ETH');X('all');P(0)}}><option>BTC</option><option>ETH</option></select>
