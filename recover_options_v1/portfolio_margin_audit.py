@@ -18,17 +18,18 @@ def audit(row,account,now):
     if index not in INDEXES:raise ValueError("index")
     stamp=row.get("timestamp")
     if type(stamp) is not int or not 0<=now-stamp/1e6<=15:raise ValueError("stale observation")
-    v={k:number(row[k]) for k in FIELDS}
+    v={k:number(row[k]) for k in FIELDS if k!="blocked_margin" or k in row}
+    missing=[k for k in ("blocked_margin","liquidation_risk") if k not in row]
     for k in ("risk_margin","margin_floor","commission","futures_margin_floor","short_options_margin_floor","long_options_margin_floor"):
         if v[k]<0:raise ValueError("negative unsigned field")
-    if any(type(row.get(k)) is not bool for k in ("liquidation_risk","under_liquidation")):raise ValueError("flag type")
+    if type(row.get("under_liquidation")) is not bool or ("liquidation_risk" in row and type(row["liquidation_risk"]) is not bool):raise ValueError("flag type")
     base=max(v["risk_margin"],v["margin_floor"]);u=v["positions_upl"]
     expected=dict(im_wo_ucf=base,im_w_ucf=base-u,mm_wo_ucf=base*D(".8"),mm_w_ucf=base*D(".8")-u,
                   margin_floor=sum(v[k] for k in ("futures_margin_floor","short_options_margin_floor","long_options_margin_floor")))
     # A cent of numerical tolerance is a diagnostic choice, not an exchange rule.
     checks={k:abs(v[k]-x)<=D(".01") for k,x in expected.items()}
-    return dict(index=index,observed_at=stamp/1e6,values={k:str(x) for k,x in v.items()},
-        liquidation_risk=row["liquidation_risk"],under_liquidation=row["under_liquidation"],
+    return dict(index=index,observed_at=stamp/1e6,values={k:str(v[k]) if k in v else None for k in FIELDS},
+        liquidation_risk=row.get("liquidation_risk"),under_liquidation=row["under_liquidation"],missing_optional_fields=missing,complete_risk_flags=not missing,
         arithmetic_checks=checks,arithmetic_consistent=all(checks.values()),
         execution_enabled=False,actual_multi_leg_margin_verified=False)
 def probe():
@@ -99,6 +100,12 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):self.check(dict(self.fixture(),timestamp=(self.now-16)*1000000))
     def test_nan(self):
         with self.assertRaises(ValueError):self.check(dict(self.fixture(),risk_margin="NaN"))
+    def test_sparse_index_message(self):
+        r=self.fixture();del r["blocked_margin"];del r["liquidation_risk"]
+        a=self.check(r);self.assertTrue(a["arithmetic_consistent"]);self.assertIsNone(a["liquidation_risk"]);self.assertIsNone(a["values"]["blocked_margin"]);self.assertFalse(a["complete_risk_flags"])
+    def test_missing_required(self):
+        r=self.fixture();del r["risk_margin"]
+        with self.assertRaises(KeyError):self.check(r)
     def test_no_execution(self):self.assertFalse(self.check(self.fixture())["execution_enabled"])
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--check",action="store_true");a=p.parse_args()
