@@ -65,6 +65,17 @@ class SettlementTests(unittest.TestCase):
         self.wallet["rows"][-1].update(product_id=84,created_at=900)
         self.assertEqual(settle_episode(**self.args)["status"],"settlement_withheld")
 
+    def test_observed_demo_uuid_shape(self):
+        for i,row in enumerate(self.wallet["rows"], 1):
+            row.pop("id")
+            row["uuid"] = "00000000-0000-4000-8000-" + str(i).zfill(12)
+            row["user_id"] = "btc-demo"
+        self.assertEqual(settle_episode(**self.args)["status"],"verified")
+        self.wallet["rows"][1]["uuid"] = self.wallet["rows"][0]["uuid"]
+        self.assertEqual(settle_episode(**self.args)["status"],"settlement_withheld")
+        self.wallet["rows"][1]["uuid"] = "invalid"
+        self.assertEqual(settle_episode(**self.args)["status"],"settlement_withheld")
+
     def test_no_recovery_on_unverified(self):
         adapter=Mock()
         result=apply_verified_settlement(adapter,{"status":"settlement_withheld"},market_recovered=True)
