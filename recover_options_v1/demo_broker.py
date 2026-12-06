@@ -1,11 +1,13 @@
 """Account-bound Delta India demo preflight and non-transmitting order preview."""
 import argparse, datetime, decimal, hashlib, hmac, json, os, pathlib, re, stat, time, unittest
 import urllib.request, urllib.error, urllib.parse
+from types import MappingProxyType
 
 BASE="https://cdn-ind.testnet.deltaex.org"
 CREDENTIAL_PATH="/etc/recover-options-main/credentials.json"
-ALLOWED={"/v2/wallet/balances":("",),"/v2/positions/margined":("",),
-         "/v2/orders":("?state=open&page_size=100","?state=pending&page_size=100")}
+ALLOWED=MappingProxyType({"/v2/wallet/balances":("",),"/v2/positions/margined":("",),
+         "/v2/orders":("?state=open&page_size=100","?state=pending&page_size=100"),
+         "/v2/users/trading_preferences":("",)})
 class BrokerError(Exception):pass
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kw):return None
@@ -39,9 +41,11 @@ class DemoReadOnly:
         if c.get("environment")!="delta-india-demo" or not str(c.get("account_id","")).endswith("4574"):raise BrokerError("unexpected account")
         self._c=c
         self._opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+    def private_allowed(self,path,query):
+        return query in ALLOWED.get(path,())
     def get(self,path,query="",private=True):
         if private:
-            if query not in ALLOWED.get(path,()):raise BrokerError("private endpoint not allowed")
+            if not self.private_allowed(path,query):raise BrokerError("private endpoint not allowed")
         elif not re.fullmatch(r"/v2/products/[CP]-(BTC|ETH)-\d+(?:\.\d+)?-\d{6}",path) or query:
             raise BrokerError("public endpoint not allowed")
         headers={"Accept":"application/json","User-Agent":"RecoverOptionsReadOnly/1.0"}
@@ -123,6 +127,13 @@ class Tests(unittest.TestCase):
     def test_read_allowlist(self):
         b=DemoReadOnly(dict(environment="delta-india-demo",account_id="1234574"))
         with self.assertRaises(BrokerError):b.get("/v2/orders","")
+    def test_policy_immutable(self):
+        with self.assertRaises(TypeError):ALLOWED["/v2/orders"]=("",)
+    def test_preferences_policy(self):
+        b=DemoReadOnly(dict(environment="delta-india-demo",account_id="1234574"))
+        self.assertTrue(b.private_allowed("/v2/users/trading_preferences",""))
+        self.assertFalse(b.private_allowed("/v2/users/trading_preferences","?user_id=2"))
+        self.assertFalse(b.private_allowed("/v2/fills","?page_size=50"))
     def test_account(self):
         with self.assertRaises(BrokerError):DemoReadOnly(dict(environment="production",account_id="1234574"))
     def test_identity_mismatch(self):

@@ -45,10 +45,7 @@ def analyze(account,snapshot,wallet,prefs,now):
 def capture(reader):
     account=str(reader._c["account_id"]);snap=reader.snapshot()
     path="/v2/users/trading_preferences"
-    if path in b.ALLOWED:raise b.BrokerError("unexpected pre-existing route")
-    b.ALLOWED[path]=("",)
-    try:prefs=reader.get(path)["result"]
-    finally:del b.ALLOWED[path]
+    prefs=reader.get(path)["result"]
     wallet=reader.get("/v2/wallet/balances")["result"]
     return analyze(account,snap,wallet,prefs,int(time.time()))
 

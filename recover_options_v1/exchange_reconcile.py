@@ -1,7 +1,7 @@
 """Read-only demo exchange reconciliation. No order submission or position adoption."""
 import argparse, collections, datetime, json, os, pathlib, re, sqlite3, tempfile, time, unittest
 import demo_broker as broker
-from urllib.parse import urlencode
+from urllib.parse import urlencode, parse_qsl
 
 MAX_ROWS=50
 SYMBOL=re.compile(r"[CP]-(BTC|ETH)-\d+(?:\.\d+)?-\d{6}")
@@ -50,6 +50,18 @@ def normalize_fills(rows,account):
     return out
 
 class Reader(broker.DemoReadOnly):
+    def private_allowed(self,path,query):
+        if path not in ("/v2/fills","/v2/orders/history"):
+            return super().private_allowed(path,query)
+        # Validate each request locally; no shared policy mutation during paging.
+        if not isinstance(query,str) or not query.startswith("?"):return False
+        pairs=parse_qsl(query[1:],keep_blank_values=True)
+        params=dict(pairs)
+        if len(params)!=len(pairs) or params.get("page_size")!="50":return False
+        if set(params) not in ({"page_size"},{"page_size","after"}):return False
+        if "after" in params and not 0<len(params["after"])<=2048:return False
+        return query=="?"+urlencode(params)
+
     def history(self,path):
         # Fixed documented GET routes, bounded pagination; no writes.
         if path not in ("/v2/fills","/v2/orders/history"):raise broker.BrokerError("history endpoint not allowed")
@@ -58,10 +70,7 @@ class Reader(broker.DemoReadOnly):
             params={"page_size":50}
             if cursor:params["after"]=cursor
             q="?"+urlencode(params)
-            if path in broker.ALLOWED:raise broker.BrokerError("unexpected existing history route")
-            broker.ALLOWED[path]=(q,)
-            try:obj=self.get(path,q)
-            finally:del broker.ALLOWED[path]
+            obj=self.get(path,q)
             batch=obj.get("result")
             if obj.get("success") is not True or not isinstance(batch,list) or len(batch)>50 or any(not isinstance(r,dict) for r in batch):
                 raise broker.BrokerError("invalid history page")
@@ -148,6 +157,14 @@ class Tests(unittest.TestCase):
         pages=iter([dict(success=True,result=[self.fill()],meta={"after":"a+b"}),dict(success=True,result=[self.fill(id="f2")],meta={})])
         r.get=lambda *a,**k:next(pages)
         self.assertEqual(len(r.history("/v2/fills")),2)
+    def test_private_history_policy(self):
+        r=Reader(dict(environment="delta-india-demo",account_id="4574"))
+        before=dict(broker.ALLOWED)
+        self.assertTrue(r.private_allowed("/v2/fills","?page_size=50&after=a%2Bb"))
+        for q in ("", "?page_size=500", "?page_size=50&user_id=2", "?page_size=50&page_size=50", "?page_size=50&after="):
+            self.assertFalse(r.private_allowed("/v2/fills",q))
+        self.assertEqual(dict(broker.ALLOWED),before)
+        self.assertFalse(r.private_allowed("/v2/orders",""))
     def test_cursor_cycle(self):
         r=Reader(dict(environment="delta-india-demo",account_id="4574"))
         r.get=lambda *a,**k:dict(success=True,result=[],meta={"after":"same"})

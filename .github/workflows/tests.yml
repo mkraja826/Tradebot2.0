@@ -27,3 +27,10 @@ jobs:
         run: bash -n ops/run_dashboard.sh ops/install_dashboard_service.sh
       - name: Validate read-only equity monitor service shell syntax
         run: bash -n ops/run_equity_monitor.sh ops/install_equity_monitor_service.sh
+      - name: Run all Options offline self-tests on Linux
+        run: |
+          for module in recover_options_v1/*.py; do
+            if grep -q -- '--self-test' "$module"; then
+              python "$module" --self-test || exit 1
+            fi
+          done
