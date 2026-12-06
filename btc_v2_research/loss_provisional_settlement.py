@@ -19,13 +19,17 @@ def closed_episodes(journal, fills, first_sequence):
     Confirm entry receipt, original bracket, exact broker order economics,
     and reduce-only closes. Reject interleaved adds/reversals or missing fills.
     """
-    episodes=[]; active=[]; quantity=0; entry_id=None; seen=set()
+    episodes=[]; active=[]; quantity=0; entry_id=None; seen=set(); prior=None
     for f in fills:
         if (f["id"] in seen or f["symbol"]!="BTCUSD" or f["product_id"]!=84 or
                 f["settlement"]!="USD" or type(f["quantity"]) is not int or
                 f["quantity"]<=0 or money(f["price"])<=0 or money(f["commission_usd"])<0 or
                 f["side"] not in ("buy","sell")):
             raise ValueError("invalid_fill")
+        if prior is not None and (f["filled_at_us"]<prior["filled_at_us"] or
+                (f["filled_at_us"]==prior["filled_at_us"] and f["order_id"]!=prior["order_id"])):
+            raise ValueError("ambiguous_fill_order")
+        prior=f
         seen.add(f["id"])
         oid=f["order_id"]; owned=journal.owned_order(oid)
         raw=journal.db.execute("SELECT payload FROM broker_order_history WHERE id=?",(oid,)).fetchone()
@@ -116,7 +120,8 @@ class ProvisionalCheckpoint(SettlementCheckpoint):
 
     def bootstrap(self,*,snapshot,now,through_us,baseline_verified):
         if (baseline_verified is not True or not self._flat(snapshot,now) or self.journal.pending() or
-                through_us!=int(snapshot["captured_at"]*1_000_000) or not self._coverage(through_us,now)):
+                through_us!=int(snapshot["captured_at"]*1_000_000) or not self._coverage(through_us,now) or
+                self.journal.state("broker_history").get("collection_started_us",through_us+1)>through_us):
             raise ValueError("unverified_provisional_baseline")
         with self.journal.db:
             if self._checkpoint() or self.recovery.recovery() or self.journal.state("v32_settlement_checkpoint"):
@@ -156,7 +161,7 @@ class ProvisionalCheckpoint(SettlementCheckpoint):
                 self._put(KEY,updated)
             return dict(status="advanced",sequence=state.last_sequence,enrolled=len(new),
                         pending_funding=len(pending),risk_multiplier=str(state.multiplier),
-                        funding_finality_verified=not pending,execution_effect="none")
+                        funding_backlog_empty=not pending,execution_effect="none")
         except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError):
             return dict(status="withheld",reason="provisional_fill_evidence_incomplete",execution_effect="none")
 
