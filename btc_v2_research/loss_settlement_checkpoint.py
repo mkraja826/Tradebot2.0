@@ -49,7 +49,9 @@ class SettlementCheckpoint:
         if cp is None:return None
         if (cp.get("schema")!=1 or cp.get("account_id")!=self.journal.account or
                 type(cp.get("sequence")) is not int or cp["sequence"]<0 or
-                type(cp.get("through_us")) is not int or cp["through_us"]<=0):
+                type(cp.get("through_us")) is not int or cp["through_us"]<=0 or
+                type(cp.get("baseline_us")) is not int or not 0<cp["baseline_us"]<=cp["through_us"] or
+                not isinstance(cp.get("fills_sha256"),str)):
             raise ValueError("invalid_settlement_checkpoint")
         return cp
 
@@ -61,6 +63,9 @@ class SettlementCheckpoint:
         return [json.loads(row[0]) for row in self.journal.db.execute(
             "SELECT payload FROM broker_fills WHERE filled_at_us>? AND filled_at_us<=? ORDER BY filled_at_us,id",
             (start,end))]
+
+    def _prefix_matches(self,cp):
+        return digest(self._fills(cp["baseline_us"],cp["through_us"]))==cp["fills_sha256"]
 
     def bootstrap(self,*,snapshot,now,through_us,baseline_verified):
         """Explicit reviewed fresh start. Never silently erase prior recovery."""
@@ -74,7 +79,8 @@ class SettlementCheckpoint:
             state=RecoveryState(self.journal.account)
             self._put(self.recovery.RECOVERY_KEY,{"schema":1,"state":asdict(state)})
             self._put(KEY,dict(schema=1,account_id=self.journal.account,
-                               sequence=0,through_us=through_us,observed_at=now))
+                               sequence=0,through_us=through_us,baseline_us=through_us,
+                               fills_sha256=digest([]),observed_at=now))
         return {"status":"initialized","execution_effect":"none"}
 
     def advance(self,*,snapshot,now,through_us,episodes,complete_final_coverage):
@@ -91,7 +97,7 @@ class SettlementCheckpoint:
                     complete_final_coverage is not True or not self._flat(snapshot,now) or
                     self.journal.pending() or type(through_us) is not int or
                     not cp["through_us"]<=through_us<=int(snapshot["captured_at"]*1_000_000) or
-                    not self._coverage(through_us,now)):
+                    not self._coverage(through_us,now) or not self._prefix_matches(cp)):
                 raise ValueError("checkpoint_not_ready")
             if not isinstance(episodes,list) or len(episodes)>100:
                 raise ValueError("invalid_episode_batch")
@@ -138,7 +144,8 @@ class SettlementCheckpoint:
                     self._put(key,receipt)
                 self._put(self.recovery.RECOVERY_KEY,{"schema":1,"state":asdict(state)})
                 self._put(KEY,dict(schema=1,account_id=self.journal.account,
-                    sequence=state.last_sequence,through_us=through_us,observed_at=now))
+                    sequence=state.last_sequence,through_us=through_us,baseline_us=cp["baseline_us"],
+                    fills_sha256=digest(self._fills(cp["baseline_us"],through_us)),observed_at=now))
             return dict(status="advanced",enrolled=len(receipts),sequence=state.last_sequence,
                         risk_multiplier=str(state.multiplier),execution_effect="none")
         except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError):
@@ -157,7 +164,7 @@ class SettlementCheckpoint:
                     sequence!=cp["sequence"] or not self._flat(snapshot,now) or
                     not 0<=now-cp["observed_at"]<=30 or
                     cp["through_us"]<int(snapshot["captured_at"]*1_000_000) or
-                    not self._coverage(cp["through_us"],now)):
+                    not self._coverage(cp["through_us"],now) or not self._prefix_matches(cp)):
                 return False
             through=self.journal.state("broker_history")["through_us"]
             return not self._fills(cp["through_us"],through)
