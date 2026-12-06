@@ -15,10 +15,12 @@ class SettlementRuntime:
         self.finalized_source=finalized_source
         self.clock=clock
         self.checkpoint=SettlementCheckpoint(journal)
+        self._ready_snapshot=None
 
     def ready(self,snapshot,sequence,now):
         # Read-only; execution performs this check repeatedly before sending.
-        return self.checkpoint.ready(snapshot,sequence,now)
+        return (self._ready_snapshot==(snapshot.get('captured_at'),snapshot.get('quote_at'),sequence)
+                and self.checkpoint.ready(snapshot,sequence,now))
 
     def refresh(self,snapshot):
         """Advance only for a fresh, authenticated flat snapshot.
@@ -27,6 +29,7 @@ class SettlementRuntime:
         exact timestamp. A commissioned finality source must provide
         complete attribution of all episodes through that boundary.
         """
+        self._ready_snapshot=None
         withheld=dict(status="withheld",execution_effect="none")
         try:
             now=self.clock()
@@ -59,6 +62,9 @@ class SettlementRuntime:
                 episodes=evidence["episodes"],complete_final_coverage=True)
             if result.get("status")!="advanced":
                 return result
-            return dict(result,ready=self.ready(snapshot,result["sequence"],self.clock()))
+            ready=self.checkpoint.ready(snapshot,result["sequence"],self.clock())
+            if ready:
+                self._ready_snapshot=(snapshot["captured_at"],snapshot["quote_at"],result["sequence"])
+            return dict(result,ready=ready)
         except Exception:
             return dict(withheld,reason="settlement_refresh_failed")
