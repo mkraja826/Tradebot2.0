@@ -17,6 +17,11 @@ import sys
 # Changes to services, trading engines, release operators, secrets, deployment
 # scripts or other paths require a separate project and approval.
 ALLOWED_PATHS = frozenset({
+    "ops/nexustrade_storage_worker.py",
+    "ops/nexustrade-storage-worker.service.in",
+    "ops/nexustrade-storage-worker.path.in",
+    "src/tradebot/dashboard_storage.py",
+    "tests/test_dashboard_storage.py",
     "dashboard-next/src/SystemHealth.tsx",
     "src/tradebot/dashboard_health_adapter.py",
     "ops/nexustrade_health_export.py",

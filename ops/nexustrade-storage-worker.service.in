@@ -1,0 +1,22 @@
+[Unit]
+Description=NexusTrade reviewed package-cache cleanup worker
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -B /opt/recover-dashboard/monitoring/nexustrade_storage_worker.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=-/root/.cache/pip
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/nexustrade-maintenance -/root/.cache/pip /var/cache/apt/archives
+InaccessiblePaths=/var/lib/recover-trading /etc/recover-admin-v2 /var/lib/recover-admin-shell
+MemoryMax=96M
+CPUQuota=20%
+TasksMax=8
+TimeoutStartSec=90
+UMask=0077

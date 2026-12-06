@@ -10,7 +10,7 @@ Environment=PYTHONPATH=/opt/recover-dashboard/nexustrade-current/backend/src
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=HOME=/nonexistent
 EnvironmentFile=/etc/nexustrade-dashboard.env
-ExecStart=/opt/recover-dashboard/releases/nexus-55b32166032f6dca5d335f4d23e45cb1b127351b/venv/bin/python -B -m tradebot.nexus_staging --production --export-dir /var/lib/recover-dashboard-current --react-dir /opt/recover-dashboard/nexustrade-current/frontend --allowed-host tradingbot.micirql.com --port ${NEXUS_PORT}
+ExecStart=/opt/recover-dashboard/releases/nexus-55b32166032f6dca5d335f4d23e45cb1b127351b/venv/bin/python -B -m tradebot.nexus_staging --production --export-dir /var/lib/recover-dashboard-current --react-dir /opt/recover-dashboard/nexustrade-current/frontend --allowed-host tradingbot.micirql.com --port ${NEXUS_PORT} --storage-maintenance-dir /var/lib/nexustrade-maintenance
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15
@@ -19,6 +19,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 ReadOnlyPaths=/var/lib/recover-dashboard-current
+ReadWritePaths=/var/lib/nexustrade-maintenance/requests
 InaccessiblePaths=/var/lib/recover-trading /etc/recover-admin-v2 /var/lib/recover-admin-shell
 RestrictAddressFamilies=AF_UNIX AF_INET
 CapabilityBoundingSet=

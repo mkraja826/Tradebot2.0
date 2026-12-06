@@ -1,0 +1,7 @@
+[Unit]
+Description=Watch narrowly scoped NexusTrade maintenance requests
+[Path]
+PathChanged=/var/lib/nexustrade-maintenance/requests
+Unit=nexustrade-storage-worker.service
+[Install]
+WantedBy=multi-user.target

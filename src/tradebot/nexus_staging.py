@@ -22,6 +22,7 @@ from http.server import ThreadingHTTPServer
 from tradebot.dashboard_export_adapter import read_dashboard_exports, read_current_execution_exports
 from tradebot.dashboard_chart_adapter import DashboardChartAdapter
 from tradebot.dashboard_health_adapter import read_health_export
+from tradebot.dashboard_storage import StorageMaintenance
 
 
 class _ExportSnapshot:
@@ -89,7 +90,7 @@ def _mock_isolated_accounts():
     return overview
 
 
-def build_state(*, broker_readonly=False, data_root=None, key_dir=None, export_dir=None):
+def build_state(*, broker_readonly=False, data_root=None, key_dir=None, export_dir=None, maintenance_dir=None):
     """Create just read-only isolated account readers, never trade controllers."""
     if export_dir is not None:
         if broker_readonly or data_root is not None or key_dir is not None:
@@ -119,6 +120,7 @@ def build_state(*, broker_readonly=False, data_root=None, key_dir=None, export_d
         chart_desk=DashboardChartAdapter() if export_dir is not None else None,
         current_execution=(lambda: read_current_execution_exports(export_dir)) if export_dir is not None else None,
         system_health=(lambda: read_health_export(export_dir)) if export_dir is not None else None,
+        storage_maintenance=StorageMaintenance(maintenance_dir, os.environ.get('NEXUS_MAINTENANCE_OWNER_EMAIL', '')) if maintenance_dir and export_dir else None,
         snapshot=lambda: {"mode": "read_only",
                           "status": "staging_dashboard_only",
                           "trade_authorized": False,
@@ -139,11 +141,14 @@ def parse_args(argv=None):
                         help="Exact additional hostname behind existing authenticated routing")
     parser.add_argument("--production", action="store_true",
                         help="Allow the existing dashboard port in export-only read-only mode")
+    parser.add_argument('--storage-maintenance-dir', help='Opt into the fixed package-cache review queue')
     parser.add_argument("--data-root")
     parser.add_argument("--key-dir")
     parser.add_argument("--check-only", action="store_true",
                         help="Validate safe configuration without binding a port")
     args = parser.parse_args(argv)
+    if args.storage_maintenance_dir and (not args.production or args.storage_maintenance_dir != '/var/lib/nexustrade-maintenance'):
+        parser.error('Storage maintenance requires production and the fixed maintenance directory')
     if args.production and (not args.export_dir or not args.react_dir or args.broker_readonly):
         parser.error("Production requires read-only exports and compiled React assets")
     if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", h)
@@ -177,7 +182,7 @@ def main(argv=None):
         return 0
     state = build_state(
         broker_readonly=args.broker_readonly,
-        data_root=args.data_root, key_dir=args.key_dir, export_dir=args.export_dir)
+        data_root=args.data_root, key_dir=args.key_dir, export_dir=args.export_dir, maintenance_dir=args.storage_maintenance_dir)
     server = ThreadingHTTPServer(
         ("127.0.0.1", args.port), create_handler(state, allowed_hosts=args.allowed_host,
                                                read_only=True, react_dir=args.react_dir))

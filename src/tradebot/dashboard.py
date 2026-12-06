@@ -435,13 +435,30 @@ def create_handler(state, *, allowed_hosts=None, read_only=False, react_dir=None
                 {"/api/isolated/overview", "/api/isolated/performance"} |
                 ({"/api/current-execution"} if callable(getattr(state, "current_execution", None)) else set()) |
                 ({"/api/system-health"} if callable(getattr(state, "system_health", None)) else set()) |
+                ({"/api/storage-cleanup"} if getattr(state, "storage_maintenance", None) is not None else set()) |
                 ({"/api/chart-desk"} if getattr(state, "chart_desk", None) is not None else set())
             ):
                 # The staging handler must not expose legacy parent FIRE,
                 # order-review, chart replay, risk, or unknown GET routes.
                 self._headers(0, "text/plain; charset=utf-8", 404)
                 return
-            if path == "/api/system-health" and callable(getattr(state, "system_health", None)):
+            if path == '/api/storage-cleanup' and getattr(state, 'storage_maintenance', None) is not None:
+                maintenance = state.storage_maintenance
+                values = parse_qs(urlsplit(self.path).query)
+                try:
+                    if values:
+                        if set(values) != {'id'} or len(values['id']) != 1:
+                            raise ValueError('invalid query')
+                        result = maintenance.status(values['id'][0])
+                    else:
+                        result = {'enabled': True, 'csrf': maintenance.csrf, 'minimum_age_days': 7,
+                                  'execution_effect': 'none'}
+                    data = json.dumps(result, allow_nan=False).encode()
+                except (ValueError, OSError):
+                    self._headers(0, 'application/json', 400)
+                    return
+                mime = 'application/json; charset=utf-8'
+            elif path == "/api/system-health" and callable(getattr(state, "system_health", None)):
                 data = json.dumps(state.system_health(), separators=(",", ":"), allow_nan=False).encode()
                 mime = "application/json; charset=utf-8"
             elif path == "/api/current-execution" and callable(getattr(state, "current_execution", None)):
@@ -573,6 +590,31 @@ def create_handler(state, *, allowed_hosts=None, read_only=False, react_dir=None
             self._handle(body=False)
 
         def do_POST(self):
+            maintenance = getattr(state, 'storage_maintenance', None)
+            path = urlsplit(self.path).path
+            if read_only and maintenance is not None and path in ('/api/storage-cleanup/scan', '/api/storage-cleanup/execute'):
+                authority = (self.headers.get('Host') or '').split(':')[0].lower()
+                if authority not in hosts or not maintenance.authorize(self.headers):
+                    self._headers(0, 'application/json', 403)
+                    return
+                try:
+                    size = int(self.headers.get('Content-Length', '0'))
+                    if not 0 < size <= 2048 or self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type') != 'application/json':
+                        raise ValueError('invalid body')
+                    payload = json.loads(self.rfile.read(size))
+                    if not isinstance(payload, dict):
+                        raise ValueError('object required')
+                    result = maintenance.submit(path.rsplit('/', 1)[-1], payload, self.headers)
+                except PermissionError:
+                    self._headers(0, 'application/json', 403)
+                    return
+                except (ValueError, OSError):
+                    self._headers(0, 'application/json', 400)
+                    return
+                data = json.dumps(result).encode()
+                self._headers(len(data), 'application/json', 202)
+                self.wfile.write(data)
+                return
             if read_only:
                 # Fail closed before route/controller dispatch. This also
                 # blocks future POST endpoints added to the legacy dashboard.

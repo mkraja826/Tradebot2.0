@@ -31,6 +31,29 @@ def mock_http_server(state=None):
 
 
 class StagingLauncherTests(unittest.TestCase):
+    def test_storage_action_needs_owner_origin_nonce_and_leaves_trade_posts_disabled(self):
+        from tradebot.dashboard_storage import StorageMaintenance
+        import os
+        with TemporaryDirectory() as directory:
+            Path(directory,'requests').mkdir()
+            state=build_state()
+            state.storage_maintenance=StorageMaintenance(directory,'owner@example.test')
+            with mock_http_server(state) as host:
+                with urlopen(host+'/api/storage-cleanup') as r:token=json.load(r)['csrf']
+                headers={'Content-Type':'application/json','Origin':'https://tradingbot.micirql.com',
+                         'Cf-Access-Authenticated-User-Email':'owner@example.test','X-Nexus-Storage-CSRF':token}
+                for changes in ({'Origin':'https://evil.test'},{'X-Nexus-Storage-CSRF':''},{'Cf-Access-Authenticated-User-Email':'other@example.test'}):
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(host+'/api/storage-cleanup/scan',data=b'{}',headers={**headers,**changes}))
+                    self.assertEqual(error.exception.code,403)
+                with patch.object(os,'O_NOFOLLOW',getattr(os,'O_NOFOLLOW',0),create=True):
+                    with urlopen(Request(host+'/api/storage-cleanup/scan',data=b'{}',headers=headers)) as r:
+                        self.assertEqual(r.status,202)
+                self.assertEqual(len(list(Path(directory,'requests').glob('*.json'))),1)
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(Request(host+'/api/fire',data=b'{}',headers=headers))
+                self.assertEqual(error.exception.code,405)
+
     def test_health_export_route_is_readonly_and_sanitized(self):
         import time
         with TemporaryDirectory() as directory:
@@ -80,6 +103,7 @@ class StagingLauncherTests(unittest.TestCase):
             self.assertEqual(report["mode"], "read_only")
             self.assertTrue(report["is_mock"])
             for route in (
+                '/api/storage-cleanup',
                 "/api/system-health", "/api/current-execution",
                 "/api/overview", "/api/chart-desk", "/api/candles",
                 "/api/fire", "/api/fire-preview",
