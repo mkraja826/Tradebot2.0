@@ -27,7 +27,8 @@ POLICY = dict(symbol="BTCUSD", product_id=84, environment="delta_demo",
 GATES = ("execution_acceptance", "account_isolation", "position_recovery", "sizing")
 # Explicit distinct signed scope: a V3.1 grant cannot activate the new policy.
 POLICY_V32 = dict(POLICY, allocation="adaptive_v32_loss_recovery",
-                  loss_recovery=True, early_loss_stop=True, risk_multipliers=["1","0.75","0.50","0.25"])
+                  loss_recovery=True, early_loss_stop=True, risk_multipliers=["1","0.75","0.50","0.25"],
+                  recovery_accounting="provisional_closed_fills_finalized_wins_only")
 GATES_V32 = GATES + ("settlement_recovery", "loss_stop_validation")
 GRANT = Path("/etc/recover-btc-v3/activation.json")
 OPERATORS = Path("/etc/recover-btc-v3/operator-passkeys.json")
