@@ -85,8 +85,10 @@ class Tests(unittest.TestCase):
     def test_reproducible(self):
         a=terminal_prices(100,24,.5,[],100);self.assertEqual(a,terminal_prices(100,24,.5,[],100))
     def test_bootstrap(self):
-        r=[.01,-.02,.005,.003]*180
+        r=[.01*math.sin(i*.71)+.004*math.cos(i*.13) for i in range(720)]
         self.assertEqual(len(terminal_prices(100,24,.5,r,100,model="bootstrap")),100)
+    def test_degenerate_history(self):
+        with self.assertRaises(ValueError):terminal_prices(100,24,.5,[.01,-.02,.005,.003]*180,100,model="bootstrap")
     def test_short_history(self):
         with self.assertRaises(ValueError):terminal_prices(100,24,.5,[.01],100,model="bootstrap")
     def test_pnl(self):
@@ -108,7 +110,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):terminal_prices(100,24,.5,[],0)
     def test_eval(self):
         now=vol.expiry("081226")-24*3600
-        r=[.01,-.02,.005,.003]*180
+        r=[.01*math.sin(i*.71)+.004*math.cos(i*.13) for i in range(720)]
         c=dict(asset="BTC",strategy="long_straddle",expiry="081226",spot=100,fee_reserve=1,
                legs=[dict(kind=k,strike=100,qty=1,premium=5,multiplier=1) for k in ("C","P")])
         out=evaluate(c,r,vol.fit_garch(r),now,100)
