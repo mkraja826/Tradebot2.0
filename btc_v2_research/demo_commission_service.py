@@ -176,10 +176,17 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
                 if not snapshot["positions"] and not snapshot["orders"]:
                     flat=engine.reconcile(snapshot)
                     if flat.get("status")=="flat":
+                        if getattr(engine,"v32_revision",None) is not None and settlement.checkpoint._checkpoint() is None:
+                            from btc_v2_research.loss_runtime_composition import reviewed_bootstrap
+                            baseline=reviewed_bootstrap(engine,snapshot,now=engine.clock())
+                            report["v32_baseline_status"]=baseline.get("status")
+                            report["v32_baseline_reason"]=baseline.get("reason")
                         settled=settlement.refresh(snapshot)
                         report["v32_settlement_status"]=settled.get("status")
                         report["v32_settlement_ready"]=settled.get("ready") is True
                         report["v32_settlement_reason"]=settled.get("reason")
+                        for key in ("pending_funding","risk_multiplier","funding_backlog_empty"):
+                            if key in settled:report["v32_"+key]=settled[key]
                     else:
                         report["v32_settlement_status"]="withheld"
                         report["v32_settlement_ready"]=False
@@ -248,7 +255,11 @@ def main():
     parser.add_argument("--live-intelligence", action="store_true")
     parser.add_argument("--monitor-directory", type=Path)
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--risk-policy",choices=("v31","v32-provisional"),default="v31",
+                        help="Select runtime composition only; does not authorize orders")
     args = parser.parse_args()
+    if args.risk_policy=="v32-provisional" and not args.account_evidence:
+        parser.error("V3.2 requires independent BTC account evidence")
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
@@ -269,11 +280,15 @@ def main():
         from btc_v2_research.demo_activation import AuthorizationProvider,AuthorizedSender
         from btc_v2_research.demo_broker_journal import BrokerJournal
         revision=json.loads((Path(__file__).resolve().parent.parent/"revision.json").read_text())["commit"]
-        provider=AuthorizationProvider(revision=revision,account=evidence["btc_id"])
-        engine.activation_provider=provider
-        engine.authorize=provider
-        engine.sender=AuthorizedSender(provider)
-        engine.broker_history=BrokerJournal(journal,transport,evidence,identity_authorization=provider)
+        if args.risk_policy=="v32-provisional":
+            from btc_v2_research.loss_runtime_composition import configure
+            configure(engine,revision=revision,transport=transport,evidence=evidence)
+        else:
+            provider=AuthorizationProvider(revision=revision,account=evidence["btc_id"])
+            engine.activation_provider=provider
+            engine.authorize=provider
+            engine.sender=AuthorizedSender(provider)
+            engine.broker_history=BrokerJournal(journal,transport,evidence,identity_authorization=provider)
     # Absent/invalid grant disables both authorization and actual HTTP boundary.
     def writer(directory,report):
         publish(directory,report)
