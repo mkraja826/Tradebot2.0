@@ -1,6 +1,7 @@
 """Read-only demo exchange reconciliation. No order submission or position adoption."""
 import argparse, collections, datetime, json, os, pathlib, re, sqlite3, tempfile, time, unittest
 import demo_broker as broker
+from urllib.parse import urlencode
 
 MAX_ROWS=50
 SYMBOL=re.compile(r"[CP]-(BTC|ETH)-\d+(?:\.\d+)?-\d{6}")
@@ -50,14 +51,27 @@ def normalize_fills(rows,account):
 
 class Reader(broker.DemoReadOnly):
     def history(self,path):
-        # Fixed documented GET filters, no arbitrary caller-supplied endpoint.
+        # Fixed documented GET routes, bounded pagination; no writes.
         if path not in ("/v2/fills","/v2/orders/history"):raise broker.BrokerError("history endpoint not allowed")
-        # Extend the existing GET-only allowlist for this exact path/query.
-        q="?page_size=50"
-        if path in broker.ALLOWED:raise broker.BrokerError("unexpected existing history route")
-        broker.ALLOWED[path]=(q,)
-        try:return result_rows(self.get(path,q))
-        finally:del broker.ALLOWED[path]
+        rows=[];cursor=None;seen=set()
+        for _ in range(10):
+            params={"page_size":50}
+            if cursor:params["after"]=cursor
+            q="?"+urlencode(params)
+            if path in broker.ALLOWED:raise broker.BrokerError("unexpected existing history route")
+            broker.ALLOWED[path]=(q,)
+            try:obj=self.get(path,q)
+            finally:del broker.ALLOWED[path]
+            batch=obj.get("result")
+            if obj.get("success") is not True or not isinstance(batch,list) or len(batch)>50 or any(not isinstance(r,dict) for r in batch):
+                raise broker.BrokerError("invalid history page")
+            rows.extend(batch)
+            cursor=(obj.get("meta") or {}).get("after")
+            if not cursor:return rows
+            if not isinstance(cursor,str) or len(cursor)>2048 or cursor in seen:
+                raise broker.BrokerError("invalid or repeated history cursor")
+            seen.add(cursor)
+        raise broker.BrokerError("history exceeds 500-row bounded review")
     def capture(self):
         start=int(time.time())
         snap=self.snapshot()
@@ -87,7 +101,7 @@ def report(snapshot,expected=None,owned_order_ids=()):
         review_required=actual!=expected or bool(snapshot["open_count"]) or bool(unknown),
         account_read_verified=True,execution_enabled=False,automatic_adoption=False,
         synchronized_snapshot_verified=False,fill_ownership_verified=False,
-        history_scope="latest page only; fails on continuation cursor",observed_at=snapshot["ended"])
+        history_scope="up to 10 pages per endpoint; fails if incomplete",observed_at=snapshot["ended"])
 
 def persist(path,snapshot):
     """Isolated evidence journal; no actual execution state is reconstructed."""
@@ -129,6 +143,15 @@ class Tests(unittest.TestCase):
         with self.assertRaises(broker.BrokerError):normalize_positions([dict(user_id=2,product_id=1,size=1)],"1234574")
     def test_pagination(self):
         with self.assertRaises(broker.BrokerError):result_rows(dict(success=True,result=[],meta={"after":"next"}))
+    def test_history_pagination(self):
+        r=Reader(dict(environment="delta-india-demo",account_id="4574"))
+        pages=iter([dict(success=True,result=[self.fill()],meta={"after":"a+b"}),dict(success=True,result=[self.fill(id="f2")],meta={})])
+        r.get=lambda *a,**k:next(pages)
+        self.assertEqual(len(r.history("/v2/fills")),2)
+    def test_cursor_cycle(self):
+        r=Reader(dict(environment="delta-india-demo",account_id="4574"))
+        r.get=lambda *a,**k:dict(success=True,result=[],meta={"after":"same"})
+        with self.assertRaises(broker.BrokerError):r.history("/v2/fills")
     def test_settlement(self):self.assertEqual(normalize_fills([self.fill(fill_type="settlement",price="0")],"1234574")["f1"]["type"],"settlement")
     def test_restart(self):
         with tempfile.TemporaryDirectory() as d:
