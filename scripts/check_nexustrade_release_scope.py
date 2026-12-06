@@ -17,6 +17,9 @@ import sys
 # Changes to services, trading engines, release operators, secrets, deployment
 # scripts or other paths require a separate project and approval.
 ALLOWED_PATHS = frozenset({
+    "dashboard-next/src/BotOverview.tsx",
+    "dashboard-next/src/domain/botSummary.ts",
+    "tests/test_bot_summary.cjs",
     "dashboard-next/src/domain/marketStream.ts",
     "dashboard-next/src/useMarketStream.ts",
     "dashboard-next/src/LiveMarketStrip.tsx",

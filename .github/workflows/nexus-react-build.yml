@@ -26,7 +26,7 @@ jobs:
       - name: Typecheck and production build
         run: npm run build
       - name: Verify observed profit and outcome calculations
-        run: node --test ../tests/test_observed_results.cjs ../tests/test_market_stream.cjs
+        run: node --test ../tests/test_observed_results.cjs ../tests/test_market_stream.cjs ../tests/test_bot_summary.cjs
       - name: Upload compiled dashboard
         uses: actions/upload-artifact@v4
         with:
