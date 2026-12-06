@@ -6,6 +6,7 @@ The public wallet schema is documented; actual demo ledger semantics must
 still be commissioned before this adapter is allowed to feed recovery.
 """
 from decimal import Decimal, InvalidOperation
+from uuid import UUID
 from btc_v2_research.demo_broker_journal import stamp
 from btc_v2_research.demo_commission_service import check_evidence
 from btc_v2_research.demo_product_commission import verify_product
@@ -26,6 +27,18 @@ def money(value):
     if not v.is_finite():
         raise ValueError("invalid_money")
     return v
+
+
+def wallet_identity(row):
+    """Accept documented numeric IDs or observed demo UUIDs, never an empty ID."""
+    if row.get('uuid') is not None:
+        raw = row['uuid']
+        if not isinstance(raw, str):
+            raise ValueError('invalid_wallet_uuid')
+        return ('uuid', str(UUID(raw)))
+    if type(row.get('id')) is int and row['id'] > 0:
+        return ('id', row['id'])
+    raise ValueError('missing_wallet_identity')
 
 
 def fetch_wallet_window(transport, evidence, *, start_us, end_us, now, identity_authorization=None):
@@ -57,16 +70,16 @@ def fetch_wallet_window(transport, evidence, *, start_us, end_us, now, identity_
         if not isinstance(page, list):
             raise ValueError("invalid_wallet_page")
         for row in page:
-            if (type(row.get("id")) is not int or row["id"] <= 0 or
-                    row.get("asset_id") != asset_id or
+            identity = wallet_identity(row)
+            if (row.get("asset_id") != asset_id or
                     not start <= stamp(row["created_at"]) <= end or
                     ("user_id" in row and str(row["user_id"]) != str(evidence["btc_id"]))):
                 raise ValueError("wallet_row_scope_mismatch")
-            if row["id"] in seen:
-                if seen[row["id"]] != row:
+            if identity in seen:
+                if seen[identity] != row:
                     raise ValueError("conflicting_wallet_row")
                 continue
-            seen[row["id"]] = row
+            seen[identity] = row
             rows.append(row)
         start = end + 1
     # Recheck the account after pagination.
@@ -164,11 +177,12 @@ def settle_episode(*, account_id, episode, fills, orders, wallet_window,
             ts = stamp(row["created_at"])
             if not wallet_window["start_us"] <= ts <= wallet_window["end_us"]:
                 raise ValueError("ledger_row_outside_coverage")
-            if (type(row["id"]) is not int or row["id"] in ids or
+            identity = wallet_identity(row)
+            if (identity in ids or
                     row["asset_id"] != wallet_window["asset_id"] or
                     ("user_id" in row and str(row["user_id"]) != account_id)):
                 raise ValueError("duplicate_or_foreign_ledger_row")
-            ids.add(row["id"])
+            ids.add(identity)
             if not start <= ts <= end:
                 continue
             kind = row["transaction_type"]
