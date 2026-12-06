@@ -24,7 +24,7 @@ def fixture(asset):
     rows=[]
     for kind in ("C","P"):
         for strike in (90,94,97,100,103,106,110):
-            premium=5 if strike==100 else 3 if strike in (97,103) else 1
+            premium=3 if strike==100 else 1.5 if strike in (97,103) else .5
             rows.append(dict(valid_quote=True,relative_spread=0.,spot=100.,
                 contract_value=mult,underlying=asset,expiry_code=EXPIRY,strike=float(strike),
                 option_type="call_options" if kind=="C" else "put_options",ask=float(premium),bid=float(premium)))
