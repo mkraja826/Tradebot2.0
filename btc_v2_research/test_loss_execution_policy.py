@@ -1,5 +1,6 @@
 """V3.2 policy integration on a deterministic simulated venue only."""
 import json
+from decimal import Decimal
 import unittest
 from unittest.mock import patch
 from btc_v2_research import demo_activation as activation
@@ -97,7 +98,7 @@ class ExecutionPolicyTests(unittest.TestCase):
         self.assertEqual(p["action"],"amend")
         result=self.engine.execute(snapshot,event="v32:stop:1:amend",action=p["action"],**p["fields"])
         self.assertEqual(result["status"],"confirmed")
-        self.assertEqual(self.venue.orders[200]["stop_price"],"59500")
+        self.assertEqual(Decimal(self.venue.orders[200]["stop_price"]),Decimal("59500"))
         self.assertEqual(self.venue.orders[201]["stop_price"],"62000")
         with self.assertRaises(ValueError):
             self.engine.execute(self.snapshot(),event="v32:stop:2:amend",action="amend",
