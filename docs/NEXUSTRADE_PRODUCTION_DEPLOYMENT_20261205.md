@@ -1,5 +1,17 @@
 # NexusTrade production deployment — 2026-12-05
 
+## Profit accuracy and clearer outcomes — prepared December 6, NOT DEPLOYED
+
+This candidate is prepared locally; it has **not** replaced the live dashboard. Read-only VM inspection (`67bca37418e14cbc9c4b0e5a627446c0`, verified exit 0) found **492 MB free, 95% used**. The user's deployment brief requires stopping when storage becomes critically low. No VM source, service, authentication, strategy, position or order was changed during this profit-clarity work. The last deployed application remains `34bc1a3d34689e2451a91e1a80f6599056f042c2` from the storage-button update below. The exact remaining deployment blocker is disk headroom; no cleanup or disk expansion was performed.
+
+Source inspection confirmed the existing sanitized exporter supplies per-group gross P&L, fee cost and net-before-funding. Actual examples satisfied gross minus fees equals net. The new adapter passes these allowlisted fields, checks the cost equation with decimal arithmetic and a fixed sub-cent tolerance, withholds inconsistent/conflicting results, and excludes duplicate records. Fresh history and execution are no longer discarded solely because an independent wallet snapshot is unavailable. History is independently timestamp-gated; stale values remain unavailable.
+
+The candidate changes selected-period profit to use **closing time in IST**, while still excluding entries before December 1, 2026, 00:00 IST. It separates gross closed P&L, fee/rebate impact, net closed P&L before funding, and current open-position P&L. Fees are already included in reported net and are never subtracted twice. Missing source amounts are not zero; missing/contradictory position detail does not become zero open P&L. Arithmetic matching is explicitly distinguished from full broker/wallet reconciliation. Gold remains visibly partial.
+
+Visual changes include the gross/fee/net equation, explicit Win/Loss/Break-even/Unverified outcomes, signed gain/loss bars, daily closed results, a step curve of known cumulative closed results, recent outcome cards, outcome-filtered trade details, and a CSV containing gross/fees/net/source checks. Win rate explicitly uses wins divided by wins+losses+break-even; unknown results are excluded. Statistics cover the full date selection and list filters only affect the list/CSV. Trades now opens with profit and outcomes instead of repeated wallet cards. Profit figures update directly rather than animating through intermediate amounts; charts retain reduced-motion-aware transitions. Sub-cent values are not rounded into an apparent zero.
+
+Local validation passed: 10 observed-result JavaScript tests, 7 export-adapter tests, 6 source-scope tests, TypeScript checking and a production React build. A local-only sample-data server was used to inspect desktop/mobile, light/dark, closing-date filters and unverified outcomes. Its persistent banner explicitly says SAMPLE NUMBERS / NOT CONNECTED TO YOUR VM. Those preview values are test fixtures, not claims about actual account profit. No trading-engine files were modified. New calculation tests were added to React CI. Production acceptance and deployment must wait until storage is restored to a safe level.
+
 ## Reviewed storage-maintenance button — December 6, 2026
 
 Deployed application: `34bc1a3d34689e2451a91e1a80f6599056f042c2`, release `/opt/recover-dashboard/releases/nexus-34bc1a3d34689e2451a91e1a80f6599056f042c2`. React assets: `index-BCXvgTe6.js`, `index-Cr5GWBQY.css`. This supersedes the earlier release references below.

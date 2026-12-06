@@ -25,6 +25,8 @@ jobs:
           if [ -f package-lock.json ]; then npm ci; else npm install --no-package-lock; fi
       - name: Typecheck and production build
         run: npm run build
+      - name: Verify observed profit and outcome calculations
+        run: node --test ../tests/test_observed_results.cjs
       - name: Upload compiled dashboard
         uses: actions/upload-artifact@v4
         with:

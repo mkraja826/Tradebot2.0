@@ -3,6 +3,7 @@ import json
 import math
 import time
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
 START = 1796063400
@@ -53,6 +54,8 @@ def _observed_episodes(row, now):
     if not isinstance(episodes, list):
         return None
     output = []
+    identities = {}
+    duplicates = conflicts = 0
     for item in episodes:
         if not isinstance(item, dict) or item.get("carry_in") is not False:
             continue
@@ -62,15 +65,37 @@ def _observed_episodes(row, now):
         direction = str(item.get("direction", "")).upper()
         if direction not in ("LONG", "SHORT"):
             continue
-        output.append({"opened": opened, "closed": closed, "direction": direction,
+        gross, fees, net = (_number(item.get(k)) for k in ('gross_pnl', 'fees', 'net_before_funding'))
+        check = 'cost_details_unavailable'
+        if gross is not None and fees is not None and net is not None:
+            try:
+                with localcontext() as context:
+                    context.prec = 60
+                    difference = abs(Decimal(str(item['gross_pnl']))-Decimal(str(item['fees']))-Decimal(str(item['net_before_funding'])))
+                    check = 'gross_minus_fees_matches' if difference <= Decimal('0.00000001') else 'inconsistent'
+            except InvalidOperation:
+                check = 'inconsistent'
+        episode = {"opened": opened, "closed": closed, "direction": direction,
                        "quantity": _number(item.get("quantity")),
                        "entry_price": _number(item.get("entry_price")),
-                       "net_before_funding": _number(item.get("net_before_funding")),
-                       "fees": _number(item.get("fees"))})
+                       "gross_pnl": gross, "fees": fees,
+                       "net_before_funding": None if check == 'inconsistent' else net,
+                       "pnl_check": check}
+        key = (opened, closed, direction, episode['quantity'], episode['entry_price'])
+        if key in identities:
+            duplicates += 1
+            previous = output[identities[key]]
+            if previous != episode:
+                conflicts += 1
+                previous.update(net_before_funding=None, gross_pnl=None, fees=None, pnl_check='conflicting_duplicate')
+            continue
+        identities[key] = len(output)
+        output.append(episode)
     return {"basis": "observed_open_time_episodes_not_official_fire_cohorts",
             "history_complete_reported": row.get("history_complete") is True,
             "funding_reconciled": False, "wallet_reconciled": False,
-            "episodes": output}
+            "observed_at": history_at, "duplicates_excluded": duplicates,
+            "conflicting_records": conflicts, "episodes": output}
 
 def read_dashboard_exports(directory, *, now=None):
     """Return observed snapshots, not signed trade reconciliation."""
@@ -82,25 +107,28 @@ def read_dashboard_exports(directory, *, now=None):
     accounts = {}
     for account, symbol in SYMBOLS.items():
         result = {"symbol": symbol, "status": "unavailable", "wallet": None,
-                  "execution": None, "complete_strategy_pnl": None}
+                  "execution": None, "observed_history": None, "complete_strategy_pnl": None}
         accounts[account] = result
-        w = wallets.get(symbol) if isinstance(wallets, dict) else None
-        if not isinstance(w, dict) or w.get("account_identity_matches_engine") is not True or w.get("status") != "signed_wallet_and_postings_observed":
-            continue
-        result["wallet"] = {k: _number(w.get(k)) for k in (
-            "equity_usd", "wallet_balance_usd", "available_balance_usd",
-            "net_posted_trading_cashflow_usd")}
-        result["wallet"]["basis"] = "account_postings_not_strategy_pnl"
-        result["wallet"]["opening_equity_verified"] = w.get("opening_equity_verified") is True
-        result["wallet"]["observed_at"] = _number(w.get("observed_at"))
-        totals = w.get("posting_totals_usd") or {}
-        result["wallet"]["funding_postings_usd"] = _number(totals.get("funding"))
-        result["wallet"]["commission_postings_usd"] = _number(totals.get("commission"))
-        result["status"] = "wallet_observed"
         matches = [r for r in rows if isinstance(r, dict) and r.get("symbol") == symbol] if isinstance(rows, list) else []
-        if len(matches) != 1:
+        row = matches[0] if len(matches) == 1 else None
+        if row is not None:
+            result['observed_history'] = _observed_episodes(row, now)
+            if result['observed_history'] is not None:
+                result['status'] = 'history_observed'
+        w = wallets.get(symbol) if isinstance(wallets, dict) else None
+        if isinstance(w, dict) and w.get("account_identity_matches_engine") is True and w.get("status") == "signed_wallet_and_postings_observed":
+            result["wallet"] = {k: _number(w.get(k)) for k in (
+                "equity_usd", "wallet_balance_usd", "available_balance_usd",
+                "net_posted_trading_cashflow_usd")}
+            result["wallet"]["basis"] = "account_postings_not_strategy_pnl"
+            result["wallet"]["opening_equity_verified"] = w.get("opening_equity_verified") is True
+            result["wallet"]["observed_at"] = _number(w.get("observed_at"))
+            totals = w.get("posting_totals_usd") or {}
+            result["wallet"]["funding_postings_usd"] = _number(totals.get("funding"))
+            result["wallet"]["commission_postings_usd"] = _number(totals.get("commission"))
+            result["status"] = "wallet_observed"
+        if row is None:
             continue
-        row = matches[0]
         observed = _number(row.get("observed_at"))
         if row.get("available") is not True or observed is None or not -30 <= now - observed <= 110:
             continue
@@ -120,8 +148,7 @@ def read_dashboard_exports(directory, *, now=None):
                                    "type": p.get("type") if p.get("type") in ("stop_loss_order", "take_profit_order", "stop_loss", "take_profit") else None}
                                   for p in (row.get("legs") or []) if isinstance(p, dict)],
         }
-        result["observed_history"] = _observed_episodes(row, now)
-        result["status"] = "wallet_and_execution_observed"
+        result["status"] = "wallet_and_execution_observed" if result['wallet'] is not None else 'execution_observed'
     return {"mode": "read_only", "source": "existing_dashboard_exports",
             "is_mock": False, "start": START, "accounts": accounts,
             "checked_at": datetime.fromtimestamp(now, timezone.utc).isoformat(),

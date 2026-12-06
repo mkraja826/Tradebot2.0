@@ -41,4 +41,46 @@ class ExportReadOnlyTests(unittest.TestCase):
    stale=read_current_execution_exports(directory,now=now+100)
    self.assertTrue(stale['stale']);self.assertFalse(stale['markets'][0]['available'])
 
+ def test_history_and_execution_are_independent_of_wallet_freshness(self):
+  with tempfile.TemporaryDirectory() as directory:
+   now=START+1000;self.files(directory,now)
+   p=Path(directory,'wallet.json');wallet=json.loads(p.read_text());wallet['generated']=now-500;p.write_text(json.dumps(wallet))
+   r=read_dashboard_exports(directory,now=now);btc=r['accounts']['BTC']
+   self.assertTrue(r['stale']);self.assertIsNone(btc['wallet'])
+   self.assertEqual(len(btc['observed_history']['episodes']),1)
+   self.assertIsNotNone(btc['execution'])
+
+ def test_history_remains_available_when_live_observation_is_missing(self):
+  with tempfile.TemporaryDirectory() as directory:
+   now=START+1000;self.files(directory,now)
+   p=Path(directory,'current.json');current=json.loads(p.read_text());current['markets'][0]['available']=False;p.write_text(json.dumps(current))
+   btc=read_dashboard_exports(directory,now=now)['accounts']['BTC']
+   self.assertIsNone(btc['execution']);self.assertEqual(len(btc['observed_history']['episodes']),1)
+
+ def test_cost_checks_and_identical_duplicate_exclusion(self):
+  with tempfile.TemporaryDirectory() as directory:
+   now=START+1000;self.files(directory,now);p=Path(directory,'current.json');current=json.loads(p.read_text())
+   episode=current['markets'][0]['performance']['episodes'][0]
+   episode.update(gross_pnl=4,fees=.5,net_before_funding=3.5)
+   current['markets'][0]['performance']['episodes']=[episode,dict(episode)]
+   p.write_text(json.dumps(current));h=read_dashboard_exports(directory,now=now)['accounts']['BTC']['observed_history']
+   self.assertEqual(len(h['episodes']),1);self.assertEqual(h['duplicates_excluded'],1)
+   self.assertEqual(h['episodes'][0]['pnl_check'],'gross_minus_fees_matches')
+   episode['net_before_funding']=3
+   current['markets'][0]['performance']['episodes']=[episode]
+   p.write_text(json.dumps(current));t=read_dashboard_exports(directory,now=now)['accounts']['BTC']['observed_history']['episodes'][0]
+   self.assertIsNone(t['net_before_funding']);self.assertEqual(t['pnl_check'],'inconsistent')
+   episode.update(gross_pnl='100000000',fees='0.5',net_before_funding='99999999.51')
+   p.write_text(json.dumps(current));t=read_dashboard_exports(directory,now=now)['accounts']['BTC']['observed_history']['episodes'][0]
+   self.assertIsNone(t['net_before_funding'])
+
+ def test_conflicting_duplicate_result_is_withheld(self):
+  with tempfile.TemporaryDirectory() as directory:
+   now=START+1000;self.files(directory,now);p=Path(directory,'current.json');current=json.loads(p.read_text())
+   episode=current['markets'][0]['performance']['episodes'][0]
+   current['markets'][0]['performance']['episodes']=[episode,dict(episode,net_before_funding=99)]
+   p.write_text(json.dumps(current));h=read_dashboard_exports(directory,now=now)['accounts']['BTC']['observed_history']
+   self.assertEqual(len(h['episodes']),1);self.assertIsNone(h['episodes'][0]['net_before_funding'])
+   self.assertEqual(h['episodes'][0]['pnl_check'],'conflicting_duplicate')
+
 if __name__=='__main__':unittest.main()
