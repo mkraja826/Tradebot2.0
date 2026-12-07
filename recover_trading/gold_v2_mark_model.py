@@ -33,7 +33,87 @@ def corroborate(primary,other,fine,*,seconds,as_of):
         out["status"]="historical_volatility_corroborated"
     return out
 
-def evaluate_mark(primary,peer,fine,as_of,*,adaptive_entry=False):
+def corroborate_hourly(primary,peer,evidence,as_of):
+    strict=quality(primary,3600,as_of)
+    out={"strict_quality":strict,"status":strict,"corroborated":[],"unverified":[],"evidence":[]}
+    if primary and any(x["close_timestamp"]==primary[-1].ts for x in anomalies(primary)):
+        return dict(out,status="current_true_range_unverified")
+    if strict!="historical_extreme_range_unverified":return out
+    if quality(peer,3600,as_of) not in ("observed","historical_extreme_range_unverified"):
+        return out
+    peer_idx={b.ts:i for i,b in enumerate(peer)}
+    primary_idx={b.ts:i for i,b in enumerate(primary)}
+    for flag in anomalies(primary):
+        t=flag["close_timestamp"];i=primary_idx[t];j=peer_idx.get(t)
+        proof=evidence.get(t,())
+        ok=False
+        if i>0 and j is not None and j>0 and len(proof)==2:
+            b,p=primary[i],peer[j];a,q=primary[i-1],peer[j-1]
+            try:
+                def exact(rows,native):
+                    if len(rows)!=12 or rows[0].ts!=t-3300 or rows[-1].ts!=t:return False
+                    return aggregate(rows,3600)==[native]
+                r1=max(b.h-b.l,abs(b.h-a.c),abs(b.l-a.c))/a.c
+                r2=max(p.h-p.l,abs(p.h-q.c),abs(p.l-q.c))/q.c
+                ret1=b.c/a.c-1;ret2=p.c/q.c-1
+                drift=abs((b.c/p.c)/(a.c/q.c)-1)
+                ok=(exact(proof[0],b) and exact(proof[1],p) and r2>0
+                    and .8<=r1/r2<=1.25 and ret1*ret2>=0
+                    and abs(ret1-ret2)<=.001 and drift<=.001
+                    and abs(b.c/p.c-1)<=.02 and abs(a.c/q.c-1)<=.02)
+            except (ValueError,ZeroDivisionError,IndexError,TypeError):
+                ok=False
+        out["evidence"].append({"close_timestamp":t,"verified":ok,
+                               "true_range_ratio":flag["ratio"]})
+        out["corroborated" if ok else "unverified"].append(t)
+    if out["corroborated"] and not out["unverified"]:
+        out["status"]="historical_volatility_corroborated"
+    return out
+
+def corroborate_five_minute(primary,peer,evidence,as_of):
+    strict=quality(primary,300,as_of)
+    out={"strict_quality":strict,"status":strict,"corroborated":[],"unverified":[],"evidence":[]}
+    if primary and any(x["close_timestamp"]==primary[-1].ts for x in anomalies(primary)):
+        return dict(out,status="current_true_range_unverified")
+    if strict!="historical_extreme_range_unverified":return out
+    if quality(peer,300,as_of) not in ("observed","historical_extreme_range_unverified"):
+        return out
+    if not 0<len(anomalies(primary))<=4:return out
+    peer_idx={b.ts:i for i,b in enumerate(peer)}
+    primary_idx={b.ts:i for i,b in enumerate(primary)}
+    for flag in anomalies(primary):
+        t=flag["close_timestamp"];i=primary_idx[t];j=peer_idx.get(t)
+        proof=evidence.get(t,())
+        ok=False
+        # Each feed has its own volatility baseline. Require direct price
+        # corroboration rather than a second threshold crossing.
+        if i>0 and j is not None and j>0 and len(proof)==2:
+            b,p=primary[i],peer[j];a,q=primary[i-1],peer[j-1]
+            try:
+                def exact(rows,native):
+                    from math import isfinite
+                    if len(rows)!=5 or [v.ts for v in rows]!=list(range(t-240,t+1,60)):return False
+                    if any(not all(isfinite(x) for x in (v.o,v.h,v.l,v.c,v.volume))
+                           or not 0<v.l<=min(v.o,v.c)<=max(v.o,v.c)<=v.h or v.volume<0 for v in rows):return False
+                    return (rows[0].o,max(v.h for v in rows),min(v.l for v in rows),rows[-1].c)==(native.o,native.h,native.l,native.c)
+                r1=max(b.h-b.l,abs(b.h-a.c),abs(b.l-a.c))/a.c
+                r2=max(p.h-p.l,abs(p.h-q.c),abs(p.l-q.c))/q.c
+                ret1=b.c/a.c-1;ret2=p.c/q.c-1
+                drift=abs((b.c/p.c)/(a.c/q.c)-1)
+                ok=(exact(proof[0],b) and exact(proof[1],p) and r2>0
+                    and .8<=r1/r2<=1.25 and ret1*ret2>=0
+                    and abs(ret1-ret2)<=.001 and drift<=.001
+                    and abs(b.c/p.c-1)<=.02 and abs(a.c/q.c-1)<=.02)
+            except (ValueError,ZeroDivisionError,IndexError,TypeError):
+                ok=False
+        out["evidence"].append({"close_timestamp":t,"verified":ok,
+                               "true_range_ratio":flag["ratio"]})
+        out["corroborated" if ok else "unverified"].append(t)
+    if out["corroborated"] and not out["unverified"]:
+        out["status"]="historical_volatility_corroborated"
+    return out
+
+def evaluate_mark(primary,peer,fine,as_of,*,adaptive_entry=False,hourly_evidence=None,five_minute_evidence=None):
     """Separate mark-only candidate families; no volume, no order, no quality override."""
     out={"version":VERSION,"symbol":"XAUTUSD","signal_source":"corroborated_production_mark",
         "execution_eligible":False,"execution_effect":"none","as_of":as_of,"candidates":[]}
@@ -42,10 +122,10 @@ def evaluate_mark(primary,peer,fine,as_of,*,adaptive_entry=False):
         b=primary.get(sec,[])
         if sec==900:
             quality_map[str(sec)]=corroborate(b,peer.get(sec,[]),fine,seconds=sec,as_of=as_of)
+        elif sec==3600:
+            quality_map[str(sec)]=corroborate_hourly(b,peer.get(sec,[]),hourly_evidence or {},as_of)
         else:
-            strict=quality(b,sec,as_of)
-            current=bool(b and any(x["close_timestamp"]==b[-1].ts for x in anomalies(b)))
-            quality_map[str(sec)]={"strict_quality":strict,"status":"current_true_range_unverified" if current else strict}
+            quality_map[str(sec)]=corroborate_five_minute(b,peer.get(sec,[]),five_minute_evidence or {},as_of)
     out["data_quality"]=quality_map
     if any(x["status"] not in ("observed","historical_volatility_corroborated") for x in quality_map.values()):
         return dict(out,status="data_unusable")
