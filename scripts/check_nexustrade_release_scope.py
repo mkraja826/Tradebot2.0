@@ -17,6 +17,10 @@ import sys
 # Changes to services, trading engines, release operators, secrets, deployment
 # scripts or other paths require a separate project and approval.
 ALLOWED_PATHS = frozenset({
+    # Options commissioning evidence only: no broker client or order paths.
+    "dashboard-next/src/OptionsWorkspace.tsx",
+    "src/tradebot/dashboard_options_adapter.py",
+    "tests/test_dashboard_options_adapter.py",
     "dashboard-next/src/BotOverview.tsx",
     "dashboard-next/src/domain/botSummary.ts",
     "tests/test_bot_summary.cjs",

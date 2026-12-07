@@ -84,6 +84,35 @@ class StagingLauncherTests(unittest.TestCase):
                     urlopen(Request(host + "/api/system-health", data=b"", method="POST"), timeout=5)
                 self.assertEqual(error.exception.code, 405)
 
+    def test_options_route_is_export_only_and_cannot_mutate(self):
+        import time
+        with TemporaryDirectory() as directory:
+            with mock_http_server(build_state(export_dir=directory)) as host:
+                with urlopen(host + "/api/options-qa", timeout=5) as r:
+                    self.assertFalse(json.load(r)["available"])
+                now = time.time()
+                Path(directory, "options-qa.json").write_text(json.dumps({
+                    "mode": "sanitized_read_only_options_QA", "account_suffix": "4574",
+                    "observed_at": now, "monitor_observed_at": now,
+                    "monitor_fresh": True, "diagnostic_ready": True,
+                    "execution_enabled": False, "autonomous_ready": False,
+                    "trading_controls_available": False, "secret": "never-display"
+                }))
+                with urlopen(host + "/api/options-qa", timeout=5) as r:
+                    report = json.load(r)
+                    self.assertEqual(r.headers.get("Cache-Control"), "no-store")
+                self.assertTrue(report["available"])
+                self.assertFalse(report["execution_enabled"])
+                self.assertNotIn("never-display", json.dumps(report))
+                for path in ("/api/options-qa", "/api/options/order", "/api/options/close"):
+                    with self.subTest(path=path), self.assertRaises(HTTPError) as error:
+                        urlopen(Request(host + path, data=b"{}", method="POST"), timeout=5)
+                    self.assertEqual(error.exception.code, 405)
+        with mock_http_server() as host:
+            with self.assertRaises(HTTPError) as error:
+                urlopen(host + "/api/options-qa", timeout=5)
+            self.assertEqual(error.exception.code, 404)
+
     def test_production_port_requires_exports_and_compiled_frontend(self):
         args = parse_args(["--production", "--port", "18766", "--export-dir", "/safe/exports",
                            "--react-dir", "/safe/react", "--allowed-host", "tradingbot.micirql.com"])
