@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from recover_trading.broker import BrokerError
 from recover_trading.engine import Journal
 from recover_trading.gold_v2_episode import EpisodeJournal,client_id
-from recover_trading.gold_v2_recovery import protective_receipts,local_no_submission,verify_no_submission,persist_no_submission
+from recover_trading.gold_v2_recovery import numeric_receipt,protective_receipts,local_no_submission,verify_no_submission,persist_no_submission
 
 B=3600000
 NOW=B+600
@@ -25,6 +25,41 @@ KNOWN={"10":{"kind":"stop_loss_order","first_seen":B+100}}
 ERR=BrokerError(exchange_code="order_not_found")
 
 class RecoveryTests(unittest.TestCase):
+    def test_numeric_receipt_matches_acknowledged_order(self):
+        b=Mock()
+        local=dict(id=9,client_order_id="entry",product_id=42,side="buy",
+                   reduce_only=False,size=4,state="closed",unfilled_size=0,user_id="123")
+        b._request.return_value=dict(local,product_symbol="XAUTUSD")
+        self.assertEqual(numeric_receipt(b,local,client_id="entry",account="123",
+                         product_id=42,side="buy",size=4,reduce_only=False),b._request.return_value)
+        b._request.assert_called_once_with("GET","/v2/orders/9",auth=True)
+    def test_numeric_receipt_rejects_foreign_or_mismatched_order(self):
+        local=dict(id=9,client_order_id="entry",product_id=42,side="buy",
+                   reduce_only=False,size=4,state="closed",unfilled_size=0)
+        for field,value in (("user_id","456"),("id",10),("client_order_id","wrong"),
+                            ("product_id",43),("side","sell"),("size",3),
+                            ("reduce_only",True),("unfilled_size",1),("state","open")):
+            with self.subTest(field=field):
+                b=Mock()
+                b._request.return_value=dict(local,user_id="123")
+                b._request.return_value[field]=value
+                with self.assertRaises(ValueError):
+                    numeric_receipt(b,local,client_id="entry",account="123",
+                                    product_id=42,side="buy",size=4,reduce_only=False)
+    def test_numeric_reduction_receipt_without_local_side(self):
+        b=Mock()
+        local=dict(id=10,client_order_id="reduction",product_id=42,reduce_only=True,
+                   size=2,state="closed",unfilled_size=0)
+        b._request.return_value=dict(local,side="sell",user_id="123")
+        self.assertEqual(numeric_receipt(b,local,client_id="reduction",account="123",
+                         product_id=42,side="sell",size=2,reduce_only=True),b._request.return_value)
+    def test_numeric_receipt_requires_durable_id(self):
+        b=Mock()
+        with self.assertRaises(ValueError):
+            numeric_receipt(b,{"id":None},client_id="entry",account="123",
+                            product_id=42,side="buy",size=4,reduce_only=False)
+        b._request.assert_not_called()
+
     def test_known_protective_leg(self):
         b=Mock();b._request.return_value=receipt()
         self.assertEqual(protective_receipts(b,SEED,[fill()],{"id":9},[],KNOWN),[receipt()])

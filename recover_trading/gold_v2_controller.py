@@ -16,7 +16,7 @@ from .gold_v2_episode import client_id, timestamp, d
 from .gold_v2_management_adapter import evaluate_episode
 from .position_preview import observe
 from .lifecycle import pages,normalize_fill
-from .gold_v2_recovery import known_brackets,protective_receipts,local_no_submission,verify_no_submission,persist_no_submission,synchronize_terminal_entries,early_exit_diagnostic
+from .gold_v2_recovery import numeric_receipt,known_brackets,protective_receipts,local_no_submission,verify_no_submission,persist_no_submission,synchronize_terminal_entries,early_exit_diagnostic
 
 VERSION="gold-v2-controller.2"
 SYMBOL="XAUTUSD"
@@ -130,15 +130,22 @@ class Controller:
             receipt=self.broker.order(seed["client_id"])
         except BrokerError as exc:
             if exc.exchange_code!="order_not_found":raise
-            raw,complete=pages(self.broker.fills_page,pid)
-            fills=[normalize_fill(f)[1] for f in raw]
-            snapshot=self.manager.reader.observe(SYMBOL,pid)
-            now=int(self.clock())
-            recovered=verify_no_submission(seed,fills,snapshot,now=now,complete=complete,
-                local_reason=local_no_submission(self.orders,seed),error=exc)
-            if recovered is not None:
-                persist_no_submission(self.episodes,seed,recovered,now=now)
-            return product,None,[],[],snapshot,complete
+            row=self.orders.db.execute("SELECT symbol,status,detail FROM orders WHERE client_id=?",
+                                       (seed["client_id"],)).fetchone()
+            if row and row[0]==SYMBOL and row[1]=="acknowledged":
+                receipt=numeric_receipt(self.broker,json.loads(row[2]),
+                    client_id=seed["client_id"],account=account,product_id=pid,
+                    side=seed["side"],size=seed["size"],reduce_only=False)
+            else:
+                raw,complete=pages(self.broker.fills_page,pid)
+                fills=[normalize_fill(f)[1] for f in raw]
+                snapshot=self.manager.reader.observe(SYMBOL,pid)
+                now=int(self.clock())
+                recovered=verify_no_submission(seed,fills,snapshot,now=now,complete=complete,
+                    local_reason=local_no_submission(self.orders,seed),error=exc)
+                if recovered is not None:
+                    persist_no_submission(self.episodes,seed,recovered,now=now)
+                return product,None,[],[],snapshot,complete
         raw,complete=pages(self.broker.fills_page,pid)
         fills=[normalize_fill(f)[1] for f in raw]
         # Include only attributable management reductions and previously verified bracket legs.
@@ -148,7 +155,14 @@ class Controller:
             WHERE a.symbol=? AND a.action IN ('reduce','close') AND a.status='verified'
             AND s.model IN (?,?) AND a.created>=?""",(SYMBOL,"gold-v2-controller.1",VERSION,int(seed["flat_observed_at"]))):
             item=json.loads(detail)
-            r=self.broker.order(item["client_id"])
+            try:
+                r=self.broker.order(item["client_id"])
+            except BrokerError as exc:
+                if exc.exchange_code!="order_not_found":raise
+                local=item["receipt"]
+                r=numeric_receipt(self.broker,local,client_id=item["client_id"],
+                    account=account,product_id=pid,side="sell" if seed["side"]=="buy" else "buy",
+                    size=local["size"],reduce_only=True)
             if r.get("client_order_id")!=item["client_id"]:raise ValueError("reduction_identity_mismatch")
             reductions.append(r)
         reductions.extend(protective_receipts(self.broker,seed,fills,receipt,reductions,known_brackets(self.episodes,seed)))

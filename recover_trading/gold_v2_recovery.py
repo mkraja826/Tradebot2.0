@@ -8,6 +8,37 @@ from .position_preview import observe
 VERSION="gold-v2-recovery.1"
 SYMBOL="XAUTUSD"
 
+def numeric_receipt(broker,local,*,client_id,account,product_id,side,size,reduce_only):
+    """Recover an already acknowledged order, never an unknown submission.
+
+    The caller supplies the durable acknowledged/verified receipt and has
+    authenticated the account. A closed client-ID lookup can expire while
+    numeric order history remains available. Match both identities and all
+    immutable scope fields, then let the complete fill replay prove exposure.
+    """
+    if not isinstance(local,dict):raise ValueError("missing_durable_receipt")
+    oid=local.get("id")
+    if type(oid) is not int or oid<=0:
+        raise ValueError("invalid_durable_order_id")
+    if (local.get("client_order_id")!=client_id or
+        local.get("product_id")!=product_id or
+        local.get("reduce_only") is not reduce_only or
+        d(local["size"])!=d(size) or
+        ("side" in local and local["side"]!=side) or
+        ("user_id" in local and str(local["user_id"])!=str(account)) or
+        local.get("state") not in ("closed","cancelled","canceled")):
+        raise ValueError("durable_receipt_scope_mismatch")
+    r=broker._request("GET","/v2/orders/"+str(oid),auth=True)
+    if (r.get("id")!=oid or r.get("client_order_id")!=client_id or
+        str(r.get("user_id"))!=str(account) or r.get("product_id")!=product_id or
+        r.get("product_symbol",SYMBOL)!=SYMBOL or r.get("side")!=side or
+        r.get("reduce_only") is not reduce_only or d(r["size"])!=d(size) or
+        r.get("state") not in ("closed","cancelled","canceled") or
+        d(r["unfilled_size"])!=d(local["unfilled_size"])):
+        raise ValueError("numeric_receipt_scope_mismatch")
+    return r
+
+
 def known_brackets(episodes,seed):
     """Only bracket IDs from previously verified, owned episode snapshots."""
     rows=episodes.db.execute("""SELECT observed_at,result FROM gold_v2_episode_observations
