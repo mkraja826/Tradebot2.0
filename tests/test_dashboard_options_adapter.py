@@ -76,6 +76,18 @@ class OptionsExportTests(unittest.TestCase):
         self.assertIsNone(d["available_usd"])
         self.assertIsNone(d["positions"])
 
+    def test_invalid_balances_and_unknown_errors_are_not_displayed(self):
+        for value in ("", " 42.10 ", "1e3", "1_000", "NaN", "-1", "secret", 42):
+            with self.subTest(value=value):
+                self.doc["available_usd"] = value
+                self.assertIsNone(self.read()["available_usd"])
+        self.doc["available_usd"] = "0"
+        self.assertEqual(self.read()["available_usd"], "0")
+        self.doc["report_errors"] = {"monitor": "unavailable"}
+        self.assertEqual(self.read()["report_error_count"], 1)
+        self.doc["report_errors"]["unexpected"] = "private"
+        self.assertIsNone(self.read()["report_error_count"])
+
     def test_stale_research_never_zero(self):
         self.doc["analytics"]["forward"]["observed_at"] = self.now-86401
         d = self.read()
