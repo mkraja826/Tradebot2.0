@@ -18,6 +18,12 @@ def actual_synthetic_entry(sim):
     return legs,fees
 
 def decide(journal,products,quotes,now,exit_fee_reserve,policy=Policy(),synthetic_metadata_verified=False):
+    with connection(journal.path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        return decide_in_transaction(journal,products,quotes,now,exit_fee_reserve,db,policy,synthetic_metadata_verified)
+
+
+def decide_in_transaction(journal,products,quotes,now,exit_fee_reserve,db,policy=Policy(),synthetic_metadata_verified=False):
     """Atomically persist synthetic peak and close intent; preview only.
     The metadata flag certifies test inputs, never exchange data provenance.
     """
@@ -26,55 +32,54 @@ def decide(journal,products,quotes,now,exit_fee_reserve,policy=Policy(),syntheti
     base=dict(execution_enabled=False,synthetic=True,actual_fill_verified=False,calibrated=False)
     if synthetic_metadata_verified is not True:return dict(base,action="unavailable",reason="unverified_synthetic_metadata")
     # No real exchange metadata is promoted by this integration.
-    with connection(journal.path) as db:
-        db.execute("BEGIN IMMEDIATE")
-        sim=journal._replay(db)
-        db.execute("CREATE TABLE IF NOT EXISTS exit_state(id INTEGER PRIMARY KEY CHECK(id=1),peak REAL NOT NULL,last_eval INTEGER NOT NULL,decision TEXT)")
-        old=db.execute("SELECT peak,last_eval,decision FROM exit_state WHERE id=1").fetchone()
-        peak,last,decision=old if old else (0.,0,None)
-        if now<last:raise ValueError("out of order evaluation")
-        if sim.phase()=="closed":return dict(base,action="closed",phase="closed")
-        if sim.phase() not in ("active","closing_shorts","closing_longs"):
-            return dict(base,action="unavailable",reason="entry_incomplete",phase=sim.phase())
-        # Use exchange product schema, with fixture metadata in tests.
-        try:
-            bound=bindings(sim.plan,products,now)
-        except (BrokerError,ValueError,KeyError,TypeError):
-            return dict(base,action="unavailable",reason="product_or_settlement_review_required",phase=sim.phase())
-        expiry=datetime.datetime.fromisoformat(bound[0][1]["settlement_time"].replace("Z","+00:00")).timestamp()
-        if sim.phase()=="active":
-            legs,entry_fee=actual_synthetic_entry(sim)
-            qs=[]
-            for l,(symbol,_) in zip(legs,bound):
-                q=quotes.get(symbol)
-                if not isinstance(q,dict) or q.get("valid_quote") is not True:
-                    return dict(base,action="unavailable",reason="incomplete_bundle_quotes")
-                # Timestamp from explicit synthetic fixture, not receipt time.
-                if q.get("received_at") is None or q.get("quote_timestamp") is None or not 0<=now-q["received_at"]<=policy.quote_age_seconds:
-                    return dict(base,action="unavailable",reason="stale_or_invalid_bundle_quote")
-                qs.append(Quote(l.kind,l.strike,q["bid"],q["ask"],q["quote_timestamp"],*(q.get(k) for k in ("delta","gamma","theta","vega"))))
-            result=evaluate(legs,qs,now,expiry,entry_fee,exit_fee_reserve,peak,policy,units_verified=True,timestamps_verified=True)
-            if result["action"]=="unavailable":return dict(base,**{k:v for k,v in result.items() if k not in base})
-            peak=result["peak_pnl"]
-            if result["action"]=="review_bundle_exit":
-                decision=canonical(result)
-                event=dict(id="exit-"+hashlib.sha256((journal.digest+str(now)).encode()).hexdigest(),kind="request_close")
-                sim.apply(event)
-                journal._insert(db,event)
-            db.execute("INSERT INTO exit_state VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET peak=excluded.peak,last_eval=excluded.last_eval,decision=excluded.decision",(peak,now,decision))
-            if not sim.closing:return dict(base,action="monitor",diagnostic=result,phase=sim.phase())
-        # An already-latched exit must survive missing/stale quotes and retries.
-        # Never record a synthetic fill from an order preview.
-        try:
-            # Require current synthetic quote timestamps also during closing.
-            for symbol,_ in bound:
-                q=quotes.get(symbol,{})
-                t=q.get("quote_timestamp")
-                if not isinstance(t,(int,float)) or not math.isfinite(t) or not 0<=now-t<=policy.quote_age_seconds:raise BrokerError("stale closing quote")
-            proposal=next_preview(sim.plan,sim.snapshot(),products,quotes,now,journal.digest)
-            return dict(base,action="exit_preview",phase=sim.phase(),diagnostic=json.loads(decision) if decision else None,preview=proposal)
-        except (BrokerError,ValueError,KeyError,TypeError):
-            return dict(base,action="exit_latched_waiting_review",phase=sim.phase(),diagnostic=json.loads(decision) if decision else None,preview=None)
+    if not db.in_transaction:raise ValueError("caller transaction required")
+    sim=journal._replay(db)
+    db.execute("CREATE TABLE IF NOT EXISTS exit_state(id INTEGER PRIMARY KEY CHECK(id=1),peak REAL NOT NULL,last_eval INTEGER NOT NULL,decision TEXT)")
+    old=db.execute("SELECT peak,last_eval,decision FROM exit_state WHERE id=1").fetchone()
+    peak,last,decision=old if old else (0.,0,None)
+    if now<last:raise ValueError("out of order evaluation")
+    if sim.phase()=="closed":return dict(base,action="closed",phase="closed")
+    if sim.phase() not in ("active","closing_shorts","closing_longs"):
+        return dict(base,action="unavailable",reason="entry_incomplete",phase=sim.phase())
+    # Use exchange product schema, with fixture metadata in tests.
+    try:
+        bound=bindings(sim.plan,products,now)
+    except (BrokerError,ValueError,KeyError,TypeError):
+        return dict(base,action="unavailable",reason="product_or_settlement_review_required",phase=sim.phase())
+    expiry=datetime.datetime.fromisoformat(bound[0][1]["settlement_time"].replace("Z","+00:00")).timestamp()
+    if sim.phase()=="active":
+        legs,entry_fee=actual_synthetic_entry(sim)
+        qs=[]
+        for l,(symbol,_) in zip(legs,bound):
+            q=quotes.get(symbol)
+            if not isinstance(q,dict) or q.get("valid_quote") is not True:
+                return dict(base,action="unavailable",reason="incomplete_bundle_quotes")
+            # Timestamp from explicit synthetic fixture, not receipt time.
+            if q.get("received_at") is None or q.get("quote_timestamp") is None or not 0<=now-q["received_at"]<=policy.quote_age_seconds:
+                return dict(base,action="unavailable",reason="stale_or_invalid_bundle_quote")
+            qs.append(Quote(l.kind,l.strike,q["bid"],q["ask"],q["quote_timestamp"],*(q.get(k) for k in ("delta","gamma","theta","vega"))))
+        result=evaluate(legs,qs,now,expiry,entry_fee,exit_fee_reserve,peak,policy,units_verified=True,timestamps_verified=True)
+        if result["action"]=="unavailable":return dict(base,**{k:v for k,v in result.items() if k not in base})
+        peak=result["peak_pnl"]
+        if result["action"]=="review_bundle_exit":
+            decision=canonical(result)
+            event=dict(id="exit-"+hashlib.sha256((journal.digest+str(now)).encode()).hexdigest(),kind="request_close")
+            sim.apply(event)
+            journal._insert(db,event)
+        db.execute("INSERT INTO exit_state VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET peak=excluded.peak,last_eval=excluded.last_eval,decision=excluded.decision",(peak,now,decision))
+        if not sim.closing:return dict(base,action="monitor",diagnostic=result,phase=sim.phase())
+    # An already-latched exit must survive missing/stale quotes and retries.
+    # Never record a synthetic fill from an order preview.
+    try:
+        # Require current synthetic quote timestamps also during closing.
+        for symbol,_ in bound:
+            q=quotes.get(symbol,{})
+            t=q.get("quote_timestamp")
+            if not isinstance(t,(int,float)) or not math.isfinite(t) or not 0<=now-t<=policy.quote_age_seconds:raise BrokerError("stale closing quote")
+        proposal=next_preview(sim.plan,sim.snapshot(),products,quotes,now,journal.digest)
+        return dict(base,action="exit_preview",phase=sim.phase(),diagnostic=json.loads(decision) if decision else None,preview=proposal)
+    except (BrokerError,ValueError,KeyError,TypeError):
+        return dict(base,action="exit_latched_waiting_review",phase=sim.phase(),diagnostic=json.loads(decision) if decision else None,preview=None)
 
 class Tests(unittest.TestCase):
     now=1796550000

@@ -165,6 +165,7 @@ class Journal:
             return sim.snapshot()
     def recover(self):
         with connection(self.path) as db:
+            db.execute("BEGIN")
             return self._replay(db).snapshot()
 
 def fill(id,kind,leg,qty,price=2.,fee=.01):
