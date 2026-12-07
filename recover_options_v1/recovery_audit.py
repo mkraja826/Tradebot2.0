@@ -34,7 +34,7 @@ def reconcile(journal, account, product_ids, snapshot, now, expiry, unresolved=(
     if not isinstance(actual,dict) or any(not isinstance(k,str) or not k.isdigit() or type(v) is not int or not v for k,v in actual.items()):
         raise BrokerError('invalid independent positions')
     if actual!=expected:reasons.append('position_mismatch')
-    if not snapshot.get('fill_history_complete'):reasons.append('fill_history_incomplete')
+    if snapshot.get('fill_history_complete') is not True:reasons.append('fill_history_incomplete')
     return dict(base,status='review_required' if reasons else 'fixture_reconciled',
                 reasons=reasons,phase=state['phase'],expected_positions=expected,
                 closed=state['phase']=='closed' and not reasons and not actual)
@@ -48,7 +48,11 @@ def close_evidence(account, body, receipt, symbol, snapshot, now):
         return dict(base,status='stale_account_snapshot',review_required=True)
     if snapshot.get('fill_history_complete') is not True:
         return dict(base,status='incomplete_fill_history',review_required=True)
-    if not body.get('reduce_only'):raise BrokerError('reduce-only close required')
+    positions=snapshot.get('positions');orders=snapshot.get('open_count')
+    if (not isinstance(positions,dict) or any(not isinstance(k,str) or not k.isdigit() or type(v) is not int or not v for k,v in positions.items())
+        or type(orders) is not int or orders<0):
+        return dict(base,status='incomplete_position_observation',review_required=True)
+    if body.get('reduce_only') is not True:raise BrokerError('reduce-only close required')
     if not receipt or receipt.get('terminal') is not True:
         return dict(base,status='unknown_or_open_order',review_required=True)
     try:proof=fill_proof(receipt,body,symbol,snapshot['fills'],account)
