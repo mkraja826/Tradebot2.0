@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 import stat
 import time
 from pathlib import Path
@@ -50,7 +51,7 @@ def read_options_export(directory, *, now=None):
             (source == "authenticated_ws_flat_observation" and mode == "portfolio"
              and fresh(d.get("margin_ws_observed_at"), now, 86400)))
         balance = d.get("available_usd")
-        if not isinstance(balance, str) or len(balance) > 40:
+        if not isinstance(balance, str) or len(balance) > 40 or not re.fullmatch(r'-?[0-9]+(?:\.[0-9]+)?', balance):
             balance = None
         else:
             try:
@@ -73,7 +74,7 @@ def read_options_export(directory, *, now=None):
         if not verified:
             blockers["B1"] = "BLOCKED"
         errors = d.get("report_errors")
-        error_count = (len(set(errors) & set(ERROR_ALIASES)) if isinstance(errors, dict) else None)
+        error_count = (len(errors) if isinstance(errors, dict) and set(errors) <= set(ERROR_ALIASES) else None)
         return {**unavailable, "available": True, "observed_at": d["observed_at"],
                 "diagnostic_ready": healthy, "available_usd": balance if healthy else None,
                 "positions": count(d.get("positions")) if healthy else None,
