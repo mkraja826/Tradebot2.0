@@ -22,6 +22,7 @@ from http.server import ThreadingHTTPServer
 from tradebot.dashboard_export_adapter import read_dashboard_exports, read_current_execution_exports
 from tradebot.dashboard_chart_adapter import DashboardChartAdapter
 from tradebot.dashboard_health_adapter import read_health_export
+from tradebot.dashboard_options_adapter import read_options_export
 from tradebot.dashboard_storage import StorageMaintenance
 
 
@@ -120,6 +121,7 @@ def build_state(*, broker_readonly=False, data_root=None, key_dir=None, export_d
         chart_desk=DashboardChartAdapter() if export_dir is not None else None,
         current_execution=(lambda: read_current_execution_exports(export_dir)) if export_dir is not None else None,
         system_health=(lambda: read_health_export(export_dir)) if export_dir is not None else None,
+        options_qa=(lambda: read_options_export(export_dir)) if export_dir is not None else None,
         storage_maintenance=StorageMaintenance(maintenance_dir, os.environ.get('NEXUS_MAINTENANCE_OWNER_EMAIL', '')) if maintenance_dir and export_dir else None,
         snapshot=lambda: {"mode": "read_only",
                           "status": "staging_dashboard_only",
