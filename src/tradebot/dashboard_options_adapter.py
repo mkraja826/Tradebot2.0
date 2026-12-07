@@ -13,7 +13,9 @@ MAX_BYTES=2_000_000
 def num(v):
     return v if type(v) in (int,float) and math.isfinite(v) else None
 
-def read_status(path=EXPORT,now=None,monitor_path=MONITOR_EXPORT):
+def read_status(path=EXPORT,now=None,monitor_path=MONITOR_EXPORT,evidence_path=None):
+    from .dashboard_options_evidence import read_evidence, DEST
+    evidence=read_evidence(DEST if evidence_path is None else evidence_path,now)
     now=int(time.time()) if now is None else now
     try:
         with open(path,"rb") as f:raw=f.read(MAX_BYTES+1)
@@ -22,7 +24,7 @@ def read_status(path=EXPORT,now=None,monitor_path=MONITOR_EXPORT):
         if doc.get("schema")!=1 or doc.get("execution_enabled") is not False:raise ValueError("schema")
         stamp=num(doc.get("completed_at"))
         if stamp is None or stamp>now+30:raise ValueError("timestamp")
-        return dict(doc,available=True,stale=now-stamp>900,monitor=read_monitor(monitor_path,now))
+        return dict(doc,available=True,stale=now-stamp>900,monitor=read_monitor(monitor_path,now),evidence=evidence)
     except (OSError,ValueError,TypeError,AttributeError):
         return dict(schema=1,available=False,stale=True,execution_enabled=False,
                     account_verified=False,reason="options_snapshot_unavailable",monitor=read_monitor(monitor_path,now))
