@@ -1,0 +1,13 @@
+const {test}=require('node:test'); const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),ts=require('../dashboard-next/node_modules/typescript');
+const out={}; const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../dashboard-next/src/domain/adminHealth.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+new Function('exports',code)(out);
+const {adminHealth}=out;
+const now=1800000000000;
+const sample=()=>({source:'sanitized_vm_health',available:true,stale:false,generated:now/1000-2,storage:{used_percent:40.3},memory:{used_percent:61.9},services:[{unit:'recover-btc-v3-demo.service',status:'running'},{unit:'recover-gold-v2-mark-demo.service',status:'running'},{unit:'recover-options-monitor.service',status:'failed'}]});
+test('maps documented health response',()=>{const d=adminHealth(sample(),now);assert.equal(d.fresh,true);assert.equal(d.disk,40.3);assert.deepEqual(d.services.map(s=>s.state),['running','running','failed','unknown'])});
+for(const [name,patch] of [['stale',{stale:true}],['unavailable',{available:false}],['wrong source',{source:'mock'}],['old',{generated:now/1000-131}],['future',{generated:now/1000+11}],['missing services',{services:null}],['invalid time',{generated:NaN}]])test(name+' fails closed',()=>{const d=adminHealth({...sample(),...patch},now);assert.equal(d.fresh,false);assert.equal(d.disk,null);assert.ok(d.services.every(s=>s.state==='unknown'))});
+test('duplicate units withheld',()=>{const x=sample();x.services.push(x.services[0]);assert.equal(adminHealth(x,now).services[0].state,'unknown')});
+test('invalid capacity withheld',()=>{const d=adminHealth({...sample(),storage:{used_percent:101},memory:{used_percent:'20'}},now);assert.equal(d.disk,null);assert.equal(d.memory,null)});
+test('untrusted claims cannot elevate release evidence',()=>{const d=adminHealth({...sample(),releaseEvidence:'VERIFIED',backupEvidence:'VERIFIED',authorization:'APPROVED'},now);assert.equal(d.releaseEvidence,'NOT_VERIFIED');assert.equal(d.backupEvidence,'NOT_VERIFIED');assert.equal(d.authorization,'NOT_EVALUATED')});
+test('invalid service status withheld',()=>{const x=sample();x.services[0].status='approved';assert.equal(adminHealth(x,now).services[0].state,'unknown')});
