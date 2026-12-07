@@ -435,6 +435,7 @@ def create_handler(state, *, allowed_hosts=None, read_only=False, react_dir=None
                 {"/api/isolated/overview", "/api/isolated/performance"} |
                 ({"/api/current-execution"} if callable(getattr(state, "current_execution", None)) else set()) |
                 ({"/api/system-health"} if callable(getattr(state, "system_health", None)) else set()) |
+                ({"/api/options-qa"} if callable(getattr(state, "options_qa", None)) else set()) |
                 ({"/api/storage-cleanup"} if getattr(state, "storage_maintenance", None) is not None else set()) |
                 ({"/api/chart-desk"} if getattr(state, "chart_desk", None) is not None else set())
             ):
@@ -458,6 +459,9 @@ def create_handler(state, *, allowed_hosts=None, read_only=False, react_dir=None
                     self._headers(0, 'application/json', 400)
                     return
                 mime = 'application/json; charset=utf-8'
+            elif path == "/api/options-qa" and callable(getattr(state, "options_qa", None)):
+                data = json.dumps(state.options_qa(), separators=(",", ":"), allow_nan=False).encode()
+                mime = "application/json; charset=utf-8"
             elif path == "/api/system-health" and callable(getattr(state, "system_health", None)):
                 data = json.dumps(state.system_health(), separators=(",", ":"), allow_nan=False).encode()
                 mime = "application/json; charset=utf-8"
