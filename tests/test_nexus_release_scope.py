@@ -20,6 +20,18 @@ class NexusReleaseScopeTests(unittest.TestCase):
         self.assertFalse(result["deployment_approved"])
         self.assertFalse(result["trading_or_service_mutation_approved"])
 
+    def test_options_readonly_paths_do_not_authorize_execution(self):
+        paths = [("A", name) for name in (
+            "dashboard-next/src/OptionsWorkspace.tsx",
+            "src/tradebot/dashboard_options_adapter.py",
+            "tests/test_dashboard_options_adapter.py")]
+        result = check_changes(self.candidate() + paths)
+        self.assertFalse(result["deployment_approved"])
+        self.assertFalse(result["trading_or_service_mutation_approved"])
+        for path in ("recover_options_v1/execution.py", "ops/recover-options-qa.service", "src/tradebot/dashboard_options_trader.py"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Unapproved change paths"):
+                check_changes(self.candidate() + paths + [("A", path)])
+
     def test_any_engine_service_secret_or_deployment_change_blocks(self):
         for path in (
             "src/tradebot/btc_v3.py",
