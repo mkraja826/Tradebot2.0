@@ -64,6 +64,15 @@ class ManagementTests(unittest.TestCase):
     def test_missing_history(self):
         r,s,e,b=fixture()
         self.assertEqual(run(r,s,e,b[1:])["status"],"episode_history_unverified")
+    def test_first_post_fill_bar_is_explicit_wait_without_proposal(self):
+        r,s,e,b=fixture();e['first_full_bar_close']=BOUND+300
+        result=run(r,s,e,[])
+        self.assertEqual(result['status'],'awaiting_first_full_bar')
+        self.assertEqual(result['execution_effect'],'none')
+        self.assertNotIn('proposal',result)
+    def test_missing_history_after_first_close_still_blocks(self):
+        r,s,e,b=fixture();e['first_full_bar_close']=BOUND
+        self.assertEqual(run(r,s,e,[])['status'],'episode_history_unverified')
     def test_stale_signal(self):
         r,s,e,b=fixture();r["decision_as_of"]=BOUND-300
         self.assertEqual(run(r,s,e,b)["status"],"market_data_stale")

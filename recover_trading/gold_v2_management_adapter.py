@@ -103,8 +103,11 @@ def _evaluate(report,snapshot,product,entry,*,now,history,reconciled=None):
     boundary=int(at)//300*300
     # The caller must establish the episode's first complete post-fill bar.
     first=entry.get("first_full_bar_close")
-    if (type(first) is not int or first%300 or first<=entry["signal_boundary"]
-        or not history or history[0].ts!=first or history[-1].ts!=boundary
+    if type(first) is not int or first%300 or first<=entry["signal_boundary"]:
+        return out("episode_history_unverified")
+    if boundary<first:
+        return out("awaiting_first_full_bar",first_full_bar_close=first)
+    if (not history or history[0].ts!=first or history[-1].ts!=boundary
         or any(b.ts!=first+300*i or not all(isfinite(x) for x in (b.o,b.h,b.l,b.c))
                or not 0<b.l<=min(b.o,b.c)<=max(b.o,b.c)<=b.h for i,b in enumerate(history))):
         return out("episode_history_unverified")

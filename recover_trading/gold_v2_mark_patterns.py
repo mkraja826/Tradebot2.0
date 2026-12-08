@@ -1,7 +1,7 @@
 """Additional mark-only entry hypotheses. All inputs are completed candles."""
 from .gold_v2_technical import momentum
 
-def patterns(bars,technical,*,higher,mid,atr):
+def patterns(bars,technical,*,higher,mid,atr,soft_alignment=False):
     if len(bars)<22 or atr<=0:return []
     last,prior=bars[-1],bars[-2]
     hi=max(b.h for b in bars[-22:-2]);lo=min(b.l for b in bars[-22:-2])
@@ -9,7 +9,7 @@ def patterns(bars,technical,*,higher,mid,atr):
     previous_rsi=momentum(bars[:-1])
     found=[]
     for side in (1,-1):
-        aligned=higher==mid==side
+        aligned=soft_alignment or higher==mid==side
         level=hi if side==1 else lo
         extreme=last.l if side==1 else last.h
         # Prior close must break the earlier range, then retest and hold.

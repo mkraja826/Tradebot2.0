@@ -18,6 +18,9 @@ from recover_trading.broker import DeltaDemo
 class MarkLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.stack=ExitStack();self.addCleanup(self.stack.close)
+        # Synthetic 1970 lifecycle clock is independent of the 2026+ calendar.
+        # Session gating has its own runtime tests and remains enabled in production.
+        self.stack.enter_context(patch("recover_trading.gold_v2_mark_runtime.entry_pause_reason",return_value=None))
         self.root=Path(self.stack.enter_context(TemporaryDirectory()))
         self.exchange=Exchange();self.broker=DeltaDemo()
         self.exchange.attach(self.stack,self.broker)
