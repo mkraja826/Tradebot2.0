@@ -127,3 +127,9 @@ with actual snapshots, verify the deployed inventory and account isolation, and
 obtain separate installation/activation approval. Provision the sanitized Gold
 QA export separately if desired. This PR does not merge itself, install on the
 VM, restart Gold, change scheduling, adopt positions or enable any trading mode.
+
+## Macro-neutral amendment (entry policy .2)
+
+The proposed execution scorer no longer deducts five points for unavailable macro context. Unknown and observed-but-unscored macro both contribute zero; the 80-point technical maximum can now reach the existing 20% tier subject to the operator cap. The 40-point qualification, eight-point margin, technical conditions, bracket and sizing safeguards remain unchanged. The policy version is bumped so earlier reports are not silently reinterpreted by the planner.
+
+`shadow_score(report, refs)` is an offline comparison only. It reuses validated FRED/ALFRED publication-history snapshots available at the original decision cutoff. Both broad-dollar and real-yield series must be available; each supportive/adverse five-observation change contributes +5/-5 points per side, with opposing votes cancelling. Dollar threshold is 0.2% and real yield threshold is 5 basis points, inherited from existing research. Missing, future, stale or partial evidence is neutral. The existing official fallback is not yet commissioned for this shadow comparison. No live collection or directional entry scoring is enabled by this patch. Historical point-in-time shadow validation and exact combined-release inventory verification are required before deployment. Scores are hypotheses, not probabilities or evidence of profitable leverage.

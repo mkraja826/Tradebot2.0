@@ -1,7 +1,7 @@
 """Opt-in, fixed Gold entry hypotheses. No learned weights or broker writes."""
 from copy import deepcopy
 
-VERSION = "gold-v21-entry.1"
+VERSION = "gold-v21-entry.2"
 FAMILIES = frozenset(("mark_trend_pullback", "mark_structure_breakout",
     "mark_breakout_retest", "mark_range_rejection", "mark_rsi_reversal",
     "mark_swing_continuation"))
@@ -10,6 +10,11 @@ MIN_MARGIN = 8
 
 
 def score(report):
+    """Execution scoring: missing or unscored macro is neutral."""
+    return _score(report, macro_points=0)
+
+
+def _score(report, *, macro_points):
     """Count independent families once; timeframe evidence is a separate term."""
     empty = dict(version=VERSION, eligible=False, reason="invalid_scoring_evidence",
                  selected_direction=None, allocation_fraction="0", directions={})
@@ -44,7 +49,8 @@ def score(report):
                                        for x in (higher, mid)) if support else 0,
             strategy_conflict=-12 * len(opposing) if support else 0,
             additional_confirmation=min(10, 5 * max(0, len(support)-1)),
-            missing_macro=-5 if support and macro == "missing" else 0)
+            missing_macro=0,
+            macro_confirmation=side * macro_points if support else 0)
         value = max(0, min(100, sum(components.values())))
         directions[direction] = dict(score=value, support=support, opposing=opposing,
                                     components=components)
@@ -73,3 +79,33 @@ def selected_reference(reference):
         if result["eligible"] and c["direction"] == result["selected_direction"]]
     selected["mark_report"]["conflicting_directions"] = False
     return selected, result
+
+
+def shadow_score(report, refs):
+    """Compare directional daily macro evidence offline; never used by the planner.
+
+    The original publication snapshots must have been captured by the decision
+    cutoff. Missing or incomplete coverage contributes zero, never a penalty.
+    This is not an intraday forecast or a calibrated probability.
+    """
+    from math import isfinite
+    from tradebot.gold_macro_v3 import features
+    cutoff = report.get("as_of")
+    values = {}
+    if type(cutoff) in (int, float) and isfinite(cutoff) and isinstance(refs, dict):
+        try:
+            values = features(refs, observed_at=cutoff)
+        except (ValueError, TypeError, KeyError, OverflowError, OSError):
+            values = {}
+    def vote(value, threshold):
+        if type(value) not in (int, float) or not isfinite(value):
+            return None
+        return -1 if value > threshold else 1 if value < -threshold else 0
+    votes = {"broad_dollar": vote(values.get("broad_dollar_5obs_pct"), 0.2),
+             "real_yield": vote(values.get("real_yield_5obs_bp"), 5)}
+    observed = all(v is not None for v in votes.values())
+    points = 5 * sum(votes.values()) if observed else 0
+    return dict(execution_effect="none", shadow_only=True,
+                macro_status="observed" if observed else "missing",
+                macro_votes=votes, macro_points_long=points,
+                neutral_scoring=score(report), shadow_scoring=_score(report, macro_points=points))
