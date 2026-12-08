@@ -64,3 +64,65 @@ class ReadRecovery:
         if not all(x is True for x in (identity, positions, orders, history, protection)):
             return ReadRecovery(self.failures, now, "reconciling", self.last_status, now)
         return ReadRecovery(0, now, "observed_recovered", None, now)
+
+
+# Only the fixed endpoint categories emitted by the authenticated GET transport.
+_ENDPOINTS = frozenset(("/v2/profile", "/v2/wallet/balances", "/v2/positions",
+    "/v2/orders", "/v2/products", "/v2/positions/margined", "/v2/products/BTCUSD",
+    "/v2/products/84/orders/leverage", "/v2/tickers/BTCUSD", "/v2/fills",
+    "/v2/orders/history", "/v2/orders/detail"))
+
+
+def read_failure_fields(exc):
+    """Bounded metadata for tagged GET failures, never exception text or URL."""
+    from urllib.error import HTTPError, URLError
+    endpoint = getattr(exc, "recover_read_endpoint", None)
+    if type(endpoint) is not str or endpoint not in _ENDPOINTS:
+        return {}
+    if not isinstance(exc, (HTTPError, URLError, TimeoutError)):
+        return {}
+    status = exc.code if isinstance(exc, HTTPError) else None
+    if status is not None and (type(status) is not int or not 400 <= status <= 599):
+        status = None
+    return dict(broker_read_endpoint=endpoint, broker_read_http_status=status,
+                broker_read_network_error=not isinstance(exc, HTTPError))
+
+
+class ReadRecoveryObserver:
+    """Advisory-only runtime projection; never suppress reads or engine cycles.
+
+    State is process-local. This is not a persistent circuit breaker and cannot
+    authorize execution. Existing broker journal and engine gates remain primary.
+    """
+    def __init__(self, *, clock=None):
+        import time
+        self.clock = clock or time.monotonic
+        self.state = ReadRecovery()
+
+    def observe(self, report):
+        now = self.clock()
+        if report.get("broker_read_endpoint") in _ENDPOINTS:
+            self.state = self.state.failed(
+                now, status=report.get("broker_read_http_status"),
+                network_error=report.get("broker_read_network_error") is True)
+        elif (report.get("account_snapshot_status") == "observed"
+              and report.get("broker_journal_status") == "observed"
+              and report.get("engine_error_type") is None
+              and report.get("engine_status") is not None
+              and report.get("engine_status") != "blocked"):
+            self.state = self.state.probe_succeeded(now)
+            self.state = self.state.reconciled(now,
+                identity=all(report.get(k) is True for k in (
+                    "account_identity_verified", "parent_membership_verified",
+                    "gold_main_isolation_verified")),
+                positions=report.get("account_snapshot_status") == "observed",
+                orders=report.get("account_snapshot_status") == "observed",
+                history=report.get("broker_journal_current") is True,
+                protection=report.get("protection_structure_verified") is True)
+        # Retry timing is advice only: never used to gate engine work or retry writes.
+        report.update(broker_read_recovery_state=self.state.state,
+            broker_read_failure_count=self.state.failures,
+            broker_read_retry_due=self.state.read_due(now),
+            broker_read_retry_delay_seconds=max(0, int(__import__("math").ceil(self.state.retry_at-now))),
+            broker_read_recovery_advisory_only=True)
+        return report
