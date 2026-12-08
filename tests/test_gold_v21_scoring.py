@@ -1,6 +1,7 @@
 import copy
 import unittest
-from recover_trading.gold_v21_scoring import score,VERSION
+from recover_trading.gold_v21_scoring import score, shadow_score, VERSION
+from datetime import datetime, timezone, timedelta
 from recover_trading.gold_v2_mark_entry import plan_mark
 from test_gold_v2_mark_entry import envelope
 from test_gold_v2_hybrid import ticker,NOW
@@ -39,14 +40,16 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(score(r)["allocation_fraction"],"0.10")
         r["features"]={3600:{"direction":1},900:{"direction":1}}
         r["candidates"] += [dict(r["candidates"][0],family=f) for f in ("mark_breakout_retest","mark_swing_continuation")]
-        self.assertEqual(score(r)["allocation_fraction"],"0.15")
+        self.assertEqual(score(r)["allocation_fraction"],"0.20")
+        self.assertEqual(score(r)["directions"]["LONG"]["score"],80)
         r["macro_context"]="observed"
         self.assertEqual(score(r)["allocation_fraction"],"0.20")
 
-    def test_missing_macro_is_penalty_not_veto(self):
+    def test_missing_macro_is_neutral_not_veto(self):
         r=report();missing=score(r);r["macro_context"]="observed"
         self.assertTrue(missing["eligible"])
-        self.assertEqual(score(r)["directions"]["LONG"]["score"]-missing["directions"]["LONG"]["score"],5)
+        self.assertEqual(score(r)["directions"]["LONG"]["score"],missing["directions"]["LONG"]["score"])
+        self.assertEqual(missing["directions"]["LONG"]["components"]["missing_macro"],0)
 
     def test_unusable_unknown_and_invalid_evidence_fail_closed(self):
         r=report()
@@ -83,3 +86,49 @@ class ScoringTests(unittest.TestCase):
         result=plan_mark(r,ticker(1,100),ticker(42,110,NOW-31),PRODUCT,WALLET,
                         reference_pid=1,allocation_fraction=.2,now=NOW,adaptive_entry=True)
         self.assertEqual(result["status"],"quote_unavailable")
+
+
+class MacroShadowTests(unittest.TestCase):
+    def snapshots(self, dollar_change=-1, yield_change=-0.1):
+        today = datetime(2026, 12, 8, tzinfo=timezone.utc)
+        cutoff = today.timestamp()
+        def rows(start, change):
+            return [{"date": (today-timedelta(days=6-i)).date().isoformat(),
+                     "value": start+change*i/5} for i in range(6)]
+        def item(series):
+            return {"status":"ready","observed_at":cutoff-60,
+                    "macro_history":{"source":"fred_daily_as_observed","series":series}}
+        refs = {"broad_dollar":item({"DTWEXBGS":rows(100,dollar_change)}),
+                "yields":item({"DGS10":rows(4,0),"DFII10":rows(2,yield_change)})}
+        return cutoff, refs
+
+    def test_directional_votes_are_shadow_only(self):
+        for dollar, yield_change, points in ((-1,-.1,10),(-1,0,5),(0,0,0),
+                (-1,.1,0),(1,0,-5),(1,.1,-10)):
+            with self.subTest(points=points):
+                cutoff,refs=self.snapshots(dollar,yield_change)
+                r=report();r["as_of"]=cutoff
+                before=copy.deepcopy(r)
+                result=shadow_score(r,refs)
+                self.assertEqual(result["execution_effect"],"none")
+                self.assertEqual(result["macro_points_long"],points)
+                self.assertEqual(result["shadow_scoring"]["directions"]["LONG"]["score"],60+points)
+                self.assertEqual(score(r)["directions"]["LONG"]["score"],60)
+                r["candidates"][0]["direction"]="SHORT"
+                self.assertEqual(shadow_score(r,refs)["shadow_scoring"]["directions"]["SHORT"]["score"],60-points)
+                self.assertEqual(before["as_of"],r["as_of"])
+
+    def test_stale_future_partial_and_unknown_source_are_neutral(self):
+        cutoff,refs=self.snapshots();r=report();r["as_of"]=cutoff
+        cases=[{}, {"broad_dollar":refs["broad_dollar"]}]
+        for stamp in (cutoff+1,cutoff-22201):
+            bad=copy.deepcopy(refs);bad["yields"]["observed_at"]=stamp;cases.append(bad)
+        bad=copy.deepcopy(refs);bad["yields"]["macro_history"]["source"]="unknown";cases.append(bad)
+        for case in cases:
+            result=shadow_score(r,case)
+            self.assertEqual(result["macro_status"],"missing")
+            self.assertEqual(result["shadow_scoring"],result["neutral_scoring"])
+
+    def test_macro_cannot_create_candidate(self):
+        cutoff,refs=self.snapshots();r=report();r["as_of"]=cutoff;r["candidates"]=[]
+        self.assertFalse(shadow_score(r,refs)["shadow_scoring"]["eligible"])
