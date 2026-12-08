@@ -1,6 +1,7 @@
 """Read-only authenticated transport for isolated demo commissioning."""
 import hashlib,hmac,json,time,re
 from urllib.parse import urlencode
+from urllib.error import HTTPError, URLError
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from btc_v2_research.demo_execution_contract import DEMO_HOST
 
@@ -34,8 +35,13 @@ class DemoTransport:
         stamp=str(int(self._clock()))
         signature=hmac.new(self._secret,("GET"+stamp+path+query).encode(),hashlib.sha256).hexdigest()
         request=Request(DEMO_HOST+path+query,headers={"api-key":self._key,"timestamp":stamp,"signature":signature,"Accept":"application/json","User-Agent":"recover-btc-demo","Cache-Control":"no-cache, no-store"},method="GET")
-        with self._opener.open(request,timeout=10) as response:
-            raw=response.read(2*1024*1024+1)
+        try:
+            with self._opener.open(request,timeout=10) as response:
+                raw=response.read(2*1024*1024+1)
+        except (HTTPError, URLError, TimeoutError) as exc:
+            # Only fixed allowlisted labels; never a URL, query, ID, header or body.
+            exc.recover_read_endpoint = path if path in self.PATHS else "/v2/orders/detail"
+            raise
         if len(raw)>2*1024*1024:
             raise ValueError("response exceeds limit")
         data=json.loads(raw)
