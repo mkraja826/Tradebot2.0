@@ -15,6 +15,7 @@ from decimal import Decimal
 from datetime import datetime, timezone
 
 from btc_v2_research.demo_transport import DemoTransport
+from btc_v2_research.broker_read_recovery import ReadRecoveryObserver, read_failure_fields
 from btc_v2_research.demo_product_commission import verify_product
 from btc_v2_research.demo_live_candles import collect
 from btc_v2_research.demo_market_context import market_context
@@ -140,6 +141,7 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
                 report["identity_evidence_error_type"] = type(exc).__name__
     except Exception as exc:
         report.update(account_snapshot_status="failed", account_error_type=type(exc).__name__)
+        report.update(read_failure_fields(exc))
     else:
         report["account_snapshot_status"] = "observed"
     report["blockers"] = ["production_execution_acceptance_incomplete"]
@@ -183,6 +185,7 @@ def cycle(transport, *, candle_collector=collect, evidence=None, intelligence=No
                 report["blockers"].append("legacy_position_preserve_until_flat")
         except Exception as exc:
             report["engine_error_type"]=type(exc).__name__
+            report.update(read_failure_fields(exc))
             report["engine_status"]="blocked"
             if report.get('broker_journal_status')=='reading':
                 report['broker_journal_status']='failed'
@@ -266,10 +269,11 @@ def main():
             with temporary.open("w") as stream:
                 json.dump(doc,stream,allow_nan=False);stream.flush();os.fsync(stream.fileno())
             os.chmod(temporary,0o640);os.replace(temporary,path)
+    recovery_observer=ReadRecoveryObserver()
     try:
         run(transport,args.directory,interval=args.interval,stop=stop,
             max_cycles=1 if args.once else None,
-            runner=lambda transport:cycle(transport,evidence=evidence,intelligence=intelligence,engine=engine),writer=writer)
+            runner=lambda transport:recovery_observer.observe(cycle(transport,evidence=evidence,intelligence=intelligence,engine=engine)),writer=writer)
     finally:
         stop.set()
         if journal:journal.close()
