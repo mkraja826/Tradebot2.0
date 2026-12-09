@@ -20,11 +20,13 @@ class ConsolidatedPackageTests(unittest.TestCase):
         self.rev = "a" * 40
         self.seq = 7
         self.files = {name: b"fixture\n" for name in package.REQUIRED_BOOTSTRAP}
+        for name in package.CONNECTOR_MEMBERS:
+            self.files.setdefault("vm_connector.py" if name == "__main__.py" else name, b"fixture\n")
         self.files["BUILD-REVISION.json"] = json.dumps(
             {"commit": self.rev, "source": "committed_git_objects"}).encode()
         with zipfile.ZipFile(self.root / "connector.pyz", "w") as archive:
-            archive.writestr("__main__.py", self.files["vm_connector.py"])
-            archive.writestr("tb2_admin.py", self.files["tb2_admin.py"])
+            for name in sorted(package.CONNECTOR_MEMBERS):
+                archive.writestr(name, self.files["vm_connector.py" if name == "__main__.py" else name])
         (self.root / "manifest.json").write_bytes(package._canonical({
             "commit": self.rev, "sequence": self.seq,
             "sha256": package._sha((self.root / "connector.pyz").read_bytes())}))
