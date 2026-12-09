@@ -408,12 +408,35 @@ def install(rid,fp,expected_plan,rollback_path):
             raise
 
 
+def recover_claim_state(db, rid, reviewed, journal, operator):
+    """Reconcile the durable ledger with the filesystem journal, never replay."""
+    row=db.execute("SELECT fingerprint,operator,commit_sha FROM execution_claims WHERE request_id=?",
+                   (rid,)).fetchone()
+    if row!=(journal["fingerprint"],operator,reviewed["target"]):
+        raise PermissionError("matching durable migration claim required")
+    outcomes=db.execute("SELECT event FROM execution_audit WHERE request_id=? AND event!='claimed'",
+                        (rid,)).fetchall()
+    if outcomes and outcomes!=[("unknown",)]:
+        raise PermissionError("terminal migration outcome requires explicit review")
+    return True
+
+
 def recover(rid,expected_plan,rollback_path=None):
     p,reviewed,journal=transaction_for(rid)
-    if journal["plan_sha256"]!=expected_plan or journal["phase"] in ("requested","committed","recovered"):
+    if journal["plan_sha256"]!=expected_plan or journal["phase"] in ("committed","recovered"):
         raise PermissionError("unresolved claimed migration required")
     with existing_activation_lock():
+        # A crash between SQLite claim commit and journal fsync leaves the
+        # journal at requested. The durable matching claim, not a guessed
+        # phase, establishes whether recovery is permitted.
+        cfg,_=config()
+        with approval_ledger(cfg) as db:
+            recover_claim_state(db,rid,reviewed,journal,cfg["operator"])
         selected=release.active()
+        if journal["phase"]=="requested":
+            if selected!=reviewed["source"] or (p/"prior-bootstrap").exists():
+                raise PermissionError("unexpected effects before claimed journal phase")
+            journal=phase(p,journal,"claimed")
         if selected not in (reviewed["source"],reviewed["target"]):
             raise PermissionError("unexpected active revision")
         backup=RECOVERY/(reviewed["source"]+"-"+reviewed["recovery_sha256"][:16])
