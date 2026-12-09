@@ -321,24 +321,17 @@ def select(commit):
         if temp.exists():temp.unlink()
 
 
-def rollback_token(path,reviewed):
+def rollback_token(path,reviewed,*,minimum_seconds=0):
+    from rollback_migration_binding import verify_response
     value=state_document(path)
-    if set(value)!={"authorization","signature"}:
+    if type(value) is not dict or type(value.get("authorization")) is not dict:
         raise ValueError("independent rollback authorization required")
-    auth=value["authorization"]
     key=release.trusted(release.KEYS/"rollback.pub").read_bytes()
-    if key==release.trusted(release.KEYS/"release.pub").read_bytes():
-        raise PermissionError("independent rollback signer required")
-    if set(auth)!={"root","from","to","nonce","expires"} or (
-            auth["root"],auth["from"],auth["to"])!=(str(release.ROOT),reviewed["target"],reviewed["source"]):
-        raise PermissionError("rollback authorization scope mismatch")
-    require_digest(auth["nonce"])
-    if type(auth["expires"]) is not int or not int(time.time())<auth["expires"]<=int(time.time())+300:
-        raise PermissionError("fresh rollback authorization required")
-    signature=bytes.fromhex(value["signature"])
-    from approval_rollback_authorization import DOMAIN
-    Ed25519PublicKey.from_public_bytes(key).verify(signature,DOMAIN+rollback_canonical(auth))
-    return auth,signature,key
+    release_key=release.trusted(release.KEYS/"release.pub").read_bytes()
+    # The signed nonce identifies the signer request. Its exact external
+    # request binding must also be checked by the commissioning handoff.
+    return verify_response(value,reviewed,value["authorization"].get("nonce"),
+                           key,release_key,minimum_seconds=minimum_seconds)
 
 
 def confirm_source(p,reviewed):
@@ -359,10 +352,7 @@ def install(rid,fp,expected_plan,rollback_path):
                     reviewed["manifest_sha256"],reviewed["recovery_sha256"])
     if digest(replan())!=expected_plan:
         raise PermissionError("reviewed host baseline changed")
-    auth,sig,key=rollback_token(rollback_path,reviewed)
-    # Reserve at least two minutes of independent recovery authorization.
-    if auth["expires"]-int(time.time())<120:
-        raise PermissionError("rollback authorization lifetime insufficient")
+    auth,sig,key=rollback_token(rollback_path,reviewed,minimum_seconds=120)
     prepare_bootstrap(p,reviewed)
     cfg,policy=config()
     with existing_activation_lock():
