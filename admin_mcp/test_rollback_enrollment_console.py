@@ -51,4 +51,37 @@ class EnrollmentBoundaryTests(unittest.TestCase):
             self.assertEqual(call(path,"POST")[0]["status"],"404 Not Found")
         self.assertNotIn(b"fetch(",JS)
 
+class IndependentRollbackAuthorizationTests(unittest.TestCase):
+    def test_ipc_does_not_import_connector_grant(self):
+        import approval_rollback_ipc as ipc
+        from connector_authorization import FIELD
+        request={"op":"issue","operator":"owner","request_id":"a"*64,"fingerprint":"b"*64}
+        policy=dict(POLICY,**{FIELD:{"mode":"authenticated_connector"}})
+        intent={"action":"rollback_version"}
+        with patch.object(ipc,"authenticate"), patch.object(ipc,"read",return_value=request), \
+             patch("approval_intent.load",return_value=(intent,"b"*64)), \
+             patch("connector_authorization.load",side_effect=AssertionError("connector grant must not load")), \
+             patch.object(ipc,"issue",return_value=({},b"signature")) as issue:
+            ipc.handle(None,None,policy,b"key",123,protected=True,defer=True)
+        self.assertNotIn(FIELD,issue.call_args.args[1])
+
+    def test_direct_issue_rejects_missing_independent_passkey(self):
+        import approval_rollback_issue as issuer
+        from connector_authorization import FIELD
+        import time
+        now=int(time.time())
+        rid="a"*64
+        fp="b"*64
+        intent={"request_id":rid,"operator":"owner","action":"rollback_version",
+                "created":now-1,"expires":now+60}
+        policy=dict(POLICY,**{FIELD:{"mode":"authenticated_connector"}})
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE credentials(id BLOB,operator TEXT)")
+            db.execute("CREATE TABLE recorded_approvals(request_id TEXT,operator TEXT,fingerprint TEXT,credential_id BLOB,approved_at INTEGER)")
+            db.commit()
+            with patch("approval_intent.load",return_value=(intent,fp)):
+                with self.assertRaisesRegex(PermissionError,"passkey approval unavailable"):
+                    issuer.issue(db,policy,"owner",rid,fp,b"x"*32)
+            self.assertFalse(db.in_transaction)
+
 if __name__=="__main__":unittest.main()
