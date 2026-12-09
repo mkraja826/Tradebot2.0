@@ -52,8 +52,11 @@ def handle(sock,db,policy,key,client_uid,*,protected=False,defer=False):
         from approval_webauthn import options,complete
         import approval_intent
         if type(obj) is not dict: raise ValueError('invalid request')
-        from connector_authorization import configured_policy
-        policy=configured_policy(policy,obj.get('operator'))
+        # A separate rollback signer must never import the main connector's
+        # noninteractive grant. Only a recorded approval against this signer's
+        # own credential registry may authorize issue().
+        from connector_authorization import FIELD
+        policy={name:value for name,value in policy.items() if name!=FIELD}
         op=obj.get('op')
         if op=='request':
             if set(obj)!={'op','operator','root','source','target'}: raise ValueError('invalid request')
