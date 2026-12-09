@@ -21,6 +21,11 @@ ARTIFACTS = ("connector.pyz", "manifest.json", "bootstrap.tar.gz")
 ENVELOPE = "consolidated-manifest.json"
 SIGNATURE = "consolidated-manifest.sig"
 MAX_ARTIFACT = 64 * 1024 * 1024
+CONNECTOR_MEMBERS = frozenset({
+    "__main__.py", "tb2_admin.py", "legacy_stdio.py", "admin_operation_spec.py",
+    "shell_spec.py", "shell_tools.py", "service_inventory.py", "btc_v3_monitor.py",
+    "build_vm_connector.py", "host_operation_spec.py",
+})
 REQUIRED_BOOTSTRAP = frozenset({
     "vm_control.py", "vm_release.py", "vm_connector.py", "tb2_admin.py",
     "admin_operation_worker.py", "admin_operation_approval.py",
@@ -115,7 +120,7 @@ def verify_contents(directory, expected_commit, expected_sequence):
         members = archive.infolist()
         member_names = [m.filename for m in members]
         if (len(members) > 100 or len(set(member_names)) != len(member_names)
-                or "__main__.py" not in member_names or "tb2_admin.py" not in member_names
+                or set(member_names) != CONNECTOR_MEMBERS
                 or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.py", m.filename)
                        or m.file_size > 2 * 1024 * 1024 for m in members)):
             raise ValueError("unexpected connector members")
