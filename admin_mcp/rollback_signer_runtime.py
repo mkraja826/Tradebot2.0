@@ -30,9 +30,18 @@ def runtime_path(commit):
         raise ValueError("exact signer revision required")
     return ROOT/commit
 
-def service_name(commit):
+def render_unit(template,commit):
+    """Render exactly one fixed service, never install an open-ended template."""
     runtime_path(commit)
-    return "recover-rollback@"+commit+".service"
+    if type(template) is not bytes or len(template)>16384:
+        raise ValueError("bounded signed unit template required")
+    text=template.decode("ascii")
+    if text.count("%i")!=3 or "\nConflicts=recover-rollback.service\n" not in text:
+        raise ValueError("unexpected signer unit template")
+    text=text.replace("\nConflicts=recover-rollback.service\n","\n").replace("%i",commit)
+    if "%" in text:
+        raise ValueError("unexpected unit specifier")
+    return text
 
 def prepare(commit,sequence,source,manifest_sha):
     """Materialize signed code in a distinct root; report commissioning inputs."""
@@ -55,8 +64,10 @@ def prepare(commit,sequence,source,manifest_sha):
     staging._verify_tree(dest,commit,sequence,key)
     if release.active()!=source:
         raise PermissionError("active source changed; signer remains inactive")
-    return dict(result,signer_directory=str(dest),unit=service_name(commit),
-                installed=False,started=False,rollback_authorized=False)
+    template=package._read(dest/"bootstrap"/"systemd"/"recover-rollback@.service",16384)
+    unit=render_unit(template,commit)
+    return dict(result,signer_directory=str(dest),unit="recover-rollback.service",
+                proposed_unit=unit,installed=False,started=False,rollback_authorized=False)
 
 def main():
     signer=pwd.getpwnam("recover-rollback")
