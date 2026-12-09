@@ -831,7 +831,84 @@ def gold_recovery_status():
             "execution_effect": "none",
             "limitation": "Current diagnostic summary and packet inventory are not independent recovery receipts."}
 
-TOOLS=(gold_broker_evidence,gold_journal_consistency,gold_recovery_preview,gold_recovery_status,gold_control_status,gold_resume_preflight,gold_restart_preflight,release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+
+# Compare the on-disk execution scoring inputs with the reviewed candidate.
+# Never import the live module, read provider credentials or infer a loaded policy
+# from a filename, a source blob match or a currently running systemd unit.
+_GOLD_MACRO_REVIEW_COMMIT = "3a18c8cac95ea9cedb696831dc000ca0b469882f"
+_GOLD_MACRO_SOURCE_FILES = ("gold_v21_scoring.py", "gold_v2_score.py", "macro_feed.py")
+
+
+def _gold_source_blob(root, filename):
+    import hashlib
+    import stat
+    if filename not in _GOLD_MACRO_SOURCE_FILES:
+        raise ValueError("unsupported source")
+    directory = root / "recover_trading"
+    if directory.resolve() != directory:
+        return None
+    dfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        ds = os.fstat(dfd)
+        if ds.st_uid != 0 or ds.st_mode & 0o022:
+            return None
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        with os.fdopen(fd, "rb") as stream:
+            fs = os.fstat(stream.fileno())
+            if not stat.S_ISREG(fs.st_mode) or fs.st_uid != 0 or fs.st_mode & 0o022:
+                return None
+            raw = stream.read(262145)
+        if len(raw) > 262144:
+            return None
+        return hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
+    finally:
+        os.close(dfd)
+
+
+def gold_macro_status(candidate_commit: str = _GOLD_MACRO_REVIEW_COMMIT):
+    """Compare bounded macro source identities and distinguish on-disk code from live provider evidence."""
+    candidate_commit = ref(candidate_commit)
+    report = {"symbol": "XAUTUSD", "candidate_commit": candidate_commit,
+              "observed_at": int(time.time()), "status": "source_comparison_unavailable",
+              "release_directory": None, "files": [], "active_macro_policy_verified": False,
+              "provider_health": "unverified", "provider_data_freshness": "unverified",
+              "runtime_macro_observation": "unverified", "execution_effect": "none",
+              "limitation": "On-disk Git blob comparison only; provider/runtime export and loaded-policy verification remain separate."}
+    try:
+        inventory = active_release_inventory()
+        row = next((r for r in inventory["services"] if r["unit"] == _GOLD_RELEASE_UNITS[0]), {})
+        raw = row.get("release_directory")
+        if not isinstance(raw, str) or not re.fullmatch(r"/opt/recover-gold/releases/[A-Za-z0-9_.-]{1,128}", raw):
+            return report
+        root = Path(raw)
+        if root.name in (".", "..") or root.resolve() != root:
+            return report
+        report["release_directory"] = raw
+        paths = ["recover_trading/" + name for name in _GOLD_MACRO_SOURCE_FILES]
+        result = command([GIT, "ls-tree", "-r", candidate_commit, "--", *paths], SOURCE)
+        expected = {}
+        if result["exit_code"] == 0:
+            for line in result["stdout"].splitlines():
+                m = re.fullmatch(r"100(?:644|755) blob ([0-9a-f]{40})\t([^\t]+)", line)
+                if m and m.group(2) in paths:
+                    expected[m.group(2)] = m.group(1)
+        for name in _GOLD_MACRO_SOURCE_FILES:
+            try:
+                observed = _gold_source_blob(root, name)
+            except (OSError, RuntimeError, ValueError):
+                observed = None
+            candidate = expected.get("recover_trading/" + name)
+            report["files"].append({"file": name, "on_disk_git_blob": observed,
+                                    "candidate_git_blob": candidate,
+                                    "comparison": ("match" if observed == candidate else "different")
+                                    if observed and candidate else "unavailable"})
+        report["status"] = "source_comparison_observed" if all(
+            r["comparison"] != "unavailable" for r in report["files"]) else "source_comparison_partial"
+        return report
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return report
+
+TOOLS=(gold_macro_status,gold_broker_evidence,gold_journal_consistency,gold_recovery_preview,gold_recovery_status,gold_control_status,gold_resume_preflight,gold_restart_preflight,release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
