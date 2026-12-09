@@ -29,7 +29,7 @@ Baseline: 354be2cbbd36ffc2e8ce1c8e61c0a89f2df9308b (PR #150). Existing MCP sessi
 
 1. Project inventory: service_inventory, list_files.
 2. Project health: server_health, service_diagnostics.
-3. Detailed release test reporting: run_tests, run_test_profile.
+3. Detailed release test reporting: run_tests, run_test_profile — initial worker receipt upgrade committed; runtime validation pending.
 4. Gold release validation: release_status, run_test_profile.
 5. Deployment verification: release_status, source_revision.
 6. Strategy diff: git_diff, engine_configuration.
@@ -74,3 +74,7 @@ Existing `host_operation_spec.py` supports generic service, configuration, datab
 ## Offline request binding foundation
 
 `gold_ops_contract.py` validates exact release/state/evidence digests, fixed XAUTUSD demo scope, freshness and distinct prerequisites for entry pause, resume, restart and reconciliation. It is deliberately not exposed as an MCP mutation endpoint. Even successful synthetic preconditions return `operation_authorized: false` and `execution_effect: none`. Trusted state production, atomic recheck against real state, authenticated request routing, durable execution receipts, and runtime-specific executors remain mandatory. Do not pass caller assertions as trusted observations or route these intents through a generic service operation. Twelve synthetic regression definitions cover stale or changed observations, missing protection, unresolved reconciliation, wrong environment and unknown operations; execution of the consolidated test suite remains pending.
+
+## Existing test worker receipt upgrade
+
+The existing authenticated OperationManager already persists bounded result payloads, returns them from operation_status, and records unknown effects after interruption; reuse that mechanism instead of introducing another receipt ledger. The isolated worker now returns the test profile, observed checkout commit, exit code, aggregate unittest counts and explicit reason, without returning raw stdout or stderr. Missing required Admin test modules, empty/all-skipped suites, timeout, invalid reports and changed source cannot be marked successful. The child summary is structurally validated, not an independent signed test attestation. Seven additional regression definitions cover this change; consolidated testing and actual source checkout synchronization remain pending. Trusted Gold runtime observation production and operational executor integration remain unimplemented; administrative test receipts cannot establish Gold recovery or control success.
