@@ -62,7 +62,7 @@ def _verify_tree(dest, commit, sequence, public_key):
         raise ValueError("unexpected staged tree")
     bundle = dest / "bundle"
     report = package.verify_signature(bundle, commit, sequence, public_key)
-    payload = package.verified_bootstrap_payload(package._read(bundle / "bootstrap.tar.gz"), commit)
+    payload = package.verified_bootstrap_payload(package._read(bundle / "bootstrap.tar.gz"), commit, include_inventory=True)
     bootstrap = dest / "bootstrap"
     if bootstrap.is_symlink() or not bootstrap.is_dir():
         raise ValueError("invalid staged bootstrap")
@@ -109,7 +109,7 @@ def _stage(source, root, commit, sequence, public_key, expected_digest):
             report = package.verify_signature(bundle, commit, sequence, public_key)
             if report["manifest_sha256"] != expected_digest:
                 raise PermissionError("signed manifest does not match reviewed digest")
-            files = package.verified_bootstrap_payload(package._read(bundle / "bootstrap.tar.gz"), commit)
+            files = package.verified_bootstrap_payload(package._read(bundle / "bootstrap.tar.gz"), commit, include_inventory=True)
             for name, raw in sorted(files.items()):
                 target = bootstrap / name
                 target.parent.mkdir(mode=0o700, exist_ok=True)
