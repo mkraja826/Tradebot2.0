@@ -41,7 +41,55 @@ def installed():
     return active()
 
 
+RUNTIME_CANDIDATES = Path("/opt/recover-admin-v2/consolidated-runtime-candidates")
+BOOTSTRAP = Path("/opt/recover-admin-v2/bootstrap")
+
+
+def release_kind(commit):
+    """A protected V3 publication is a distinct format, never a V2 fallback."""
+    path = RUNTIME_CANDIDATES / revision(commit)
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return "v2"
+    return "v3"
+
+
+def verify_consolidated_runtime(commit):
+    """Verify the V3 envelope under the existing independently pinned release key."""
+    from consolidated_package import ARTIFACTS, ENVELOPE, SIGNATURE, _json, _read, verify_signature
+    directory = RUNTIME_CANDIDATES / revision(commit) / "bundle"
+    for name in (*ARTIFACTS, ENVELOPE, SIGNATURE):
+        trusted(directory / name)
+    key = trusted(KEYS / "release.pub").read_bytes()
+    manifest = _json(_read(directory / ENVELOPE, 16384))
+    sequence = manifest["sequence"]
+    report = verify_signature(directory, commit, sequence, key)
+    return directory / "connector.pyz", report
+
+
+def verify_selected_backend(commit):
+    """Do not launch a V3 connector with a mismatched installed backend.
+
+    The signature binds the original bootstrap archive. Validate installed
+    executable inputs against those bytes, not an unsigned revision label.
+    """
+    if release_kind(commit) != "v3":
+        return
+    from consolidated_package import verified_bootstrap_payload, _read
+    archive, _ = verify_consolidated_runtime(commit)
+    payload = verified_bootstrap_payload(_read(archive.parent / "bootstrap.tar.gz"),
+                                         commit, include_inventory=True)
+    for name, expected in payload.items():
+        path = trusted(BOOTSTRAP / name)
+        if _read(path, 4 * 1024 * 1024) != expected:
+            raise PermissionError("installed V3 bootstrap differs from signed envelope")
+
+
 def verify(commit):
+    if release_kind(commit) == "v3":
+        payload, report = verify_consolidated_runtime(commit)
+        return payload, report["sequence"]
     directory = RELEASES / revision(commit)
     raw = trusted(directory / "manifest.json").read_bytes()
     key = trusted(KEYS / "release.pub").read_bytes()
@@ -106,6 +154,7 @@ def launch():
     import sys
     commit = active()
     archive, _ = verify(commit)
+    verify_selected_backend(commit)
     env = {k:v for k,v in os.environ.items() if k.startswith("TB2_ADMIN_")}
     env.update(PATH="/usr/bin:/bin", LANG="C.UTF-8", RECOVER_ADMIN_COMMIT=commit)
     os.execve(sys.executable, [sys.executable, "-I", str(archive)], env)
