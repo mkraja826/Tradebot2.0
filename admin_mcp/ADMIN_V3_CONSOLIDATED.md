@@ -14,10 +14,10 @@ Baseline: 354be2cbbd36ffc2e8ce1c8e61c0a89f2df9308b (PR #150). Existing MCP sessi
 | project_blocker_report | initial implementation; partial observation and explicit unknown states |
 | release_preflight | initial committed-input check; signature, tests and runtime compatibility remain separate |
 | release_candidate_build | initial disposable unsigned connector preview; complete retained bundle and backend integration pending |
-| gold_control_status | pending |
+| gold_control_status | initial diagnostic-backed read-only status; manual control and protection state still unverified |
 | gold_control_request | pending; requires authenticated backend, exact operation scope, durable receipts, independent prerequisites |
-| gold_resume_preflight | pending |
-| gold_restart_preflight | pending |
+| gold_resume_preflight | initial fail-closed prerequisite report; authoritative checks and backend pending |
+| gold_restart_preflight | initial fail-closed prerequisite report; continuity and rollback verification pending |
 | gold_broker_evidence | pending; requires authoritative, account-scoped read-only evidence source |
 | gold_journal_consistency | pending |
 | gold_recovery_preview | pending |
@@ -56,3 +56,7 @@ Deploy through the supported authenticated signed-release workflow, with Gold ex
 Do not sign or deploy until the complete batch is ready. Keep prior known-good release and documented rollback path.
 
 This document is a development checklist, not a declaration that the endpoints or infrastructure are complete.
+
+## Gold runtime control discovery
+
+The observed `gold-v21-management-window-05` source contains `gold_v2_mark_runtime.py` and `gold_v2_mark_controller.py`. Runtime management/reconciliation of existing episodes precedes the entry-hours pause branch. The controller-wide `enabled` flag also gates management; it is not an entry-only pause mechanism. No supported authenticated manual pause/resume interface was established by the source inspection. A future control backend must preserve that separation, verify current state independently, bind requests to exact target and state, maintain durable receipts, and be validated against the exact runtime revision before enabling any operation. The preliminary preflight tools report these unverified prerequisites and never authorize execution.
