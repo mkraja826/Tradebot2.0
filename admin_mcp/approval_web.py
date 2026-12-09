@@ -31,6 +31,12 @@ def application(connect,policy,access,jwks,*,rollback_peer=None):
         if not isinstance(operator,str) or operator not in policy["operators"] or env.get("wsgi.url_scheme")!="https" or env.get("HTTP_HOST") not in (HOST,HOST+":443"):
             return send("403 Forbidden",{})
         method=env.get("REQUEST_METHOD")
+        # Static browser assistance only: no signer or enrollment write API.
+        if method=="GET" and path in (BASE+"/rollback-enroll",BASE+"/rollback-enroll.js"):
+            from rollback_enrollment_page import HTML,JS
+            if path.endswith(".js"):
+                return send("200 OK",JS,"text/javascript; charset=utf-8")
+            return send("200 OK",HTML,"text/html; charset=utf-8")
         if method=="GET" and path in ASSETS:
             name,mime=ASSETS[path]
             return send("200 OK",Path(__file__).with_name(name).read_bytes(),mime)
