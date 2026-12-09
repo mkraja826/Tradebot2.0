@@ -31,6 +31,7 @@ import consolidated_package as package
 import consolidated_recovery
 import consolidated_service_inventory as inventory
 import consolidated_staging as staging
+import consolidated_migration_fence as fence
 import vm_release as release
 
 BASE=Path("/opt/recover-admin-v2")
@@ -165,6 +166,9 @@ def plan(commit,sequence,source,manifest_sha,recovery_sha):
     differences=[r["unit"] for r in units["units"] if r["scope"]=="packaged" and not r["candidate_matches"]]
     if differences:
         raise RuntimeError("packaged unit differences require explicit provisioning: "+",".join(differences))
+    fence.require_commissioned(systemctl)
+    if fence.inspect_marker() is not None:
+        raise PermissionError("unresolved migration fence requires recovery")
     machine=release.trusted(Path("/etc/machine-id")).read_text().strip()
     return {"version":1,"source":source,"source_sequence":old_sequence,"target":commit,
             "sequence":sequence,"manifest_sha256":manifest_sha,"recovery_sha256":recovery_sha,
@@ -364,6 +368,7 @@ def install(rid,fp,expected_plan,rollback_path):
                                      activation_root=str(release.ROOT),source=reviewed["source"])
         journal=phase(p,journal,"claimed")
         try:
+            fence.arm(rid,expected_plan)
             stop_admission()
             journal=phase(p,journal,"admission_stopped")
             confirm_current=release.active()
@@ -375,6 +380,11 @@ def install(rid,fp,expected_plan,rollback_path):
             select(reviewed["target"])
             journal=phase(p,journal,"target_selected")
             release.verify_selected_backend(reviewed["target"])
+            def coherent_target():
+                if release.active()!=reviewed["target"]:return False
+                release.verify_selected_backend(reviewed["target"])
+                return True
+            fence.clear(rid,expected_plan,coherent_target)
             # Only now may fresh sessions enter the signed candidate.
             start_admission()
             from vm_control import serving_revision
@@ -389,7 +399,9 @@ def install(rid,fp,expected_plan,rollback_path):
             # Never replay a claimed intent. Retain the journal and old code;
             # explicit recovery must inspect effects and use independent rollback
             # authorization whenever the target pointer has been selected.
-            try:stop_admission()
+            try:
+                fence.arm(rid,expected_plan)
+                stop_admission()
             except Exception:pass
             try:
                 with approval_ledger(cfg) as db:
@@ -443,6 +455,8 @@ def recover(rid,expected_plan,rollback_path=None):
         if selected==reviewed["target"]:
             if rollback_path is None:raise PermissionError("independent rollback authorization required")
             rollback=rollback_token(rollback_path,reviewed)
+        fence.require_commissioned(systemctl)
+        fence.arm(rid,expected_plan)
         stop_admission()
         if release.active()!=selected:raise PermissionError("selection changed during recovery")
         if rollback is not None:
@@ -458,6 +472,12 @@ def recover(rid,expected_plan,rollback_path=None):
         current_code_matches(snap)
         if selected!=reviewed["source"]:select(reviewed["source"])
         release.verify(reviewed["source"])
+        def coherent_source():
+            if release.active()!=reviewed["source"]:return False
+            current_code_matches(snap)
+            release.verify(reviewed["source"])
+            return True
+        fence.clear(rid,expected_plan,coherent_source)
         start_admission()
         from vm_control import serving_revision
         if serving_revision()!=reviewed["source"]:raise RuntimeError("source health not restored")
