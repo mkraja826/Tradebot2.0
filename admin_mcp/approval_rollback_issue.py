@@ -13,8 +13,11 @@ def issue(db,policy,operator,request_id,fingerprint,private_key):
         intent,actual=approval_intent.load(db,request_id,operator)
         if operator not in policy["operators"] or "rollback_version" not in policy["allowed_actions"] or intent["action"]!="rollback_version" or not secrets.compare_digest(actual,fingerprint):
             raise PermissionError("rollback denied")
-        from connector_authorization import require_authorization
-        require_authorization(db,policy,operator,intent,fingerprint)
+        from connector_authorization import FIELD, require_authorization
+        # The independent signer requires its own recorded WebAuthn approval,
+        # including when called directly rather than via its protected socket.
+        passkey_policy={name:value for name,value in policy.items() if name!=FIELD}
+        require_authorization(db,passkey_policy,operator,intent,fingerprint)
         now=int(time.time())
         if db.execute("SELECT 1 FROM execution_claims WHERE request_id=?",(request_id,)).fetchone(): raise PermissionError("already claimed")
         p=intent["parameters"]
