@@ -98,12 +98,24 @@ def state_document(path):
     return package._json(package._read(release.trusted(path),256*1024))
 
 
-def current_code_matches(snapshot):
+def current_code_matches(snapshot, root=BOOTSTRAP):
+    staging._protected_directory(root)
     for name,d in snapshot["files"].items():
         if name.startswith("bootstrap/"):
-            p=release.trusted(BOOTSTRAP/Path(name).relative_to("bootstrap"))
+            p=release.trusted(root/Path(name).relative_to("bootstrap"))
             if sha(package._read(p,4*1024*1024))!=d:
                 raise PermissionError("installed bootstrap differs from retained code")
+
+
+def existing_activation_lock():
+    # Preserve the existing service identity's controller lock.
+    import pwd
+    lock=release.ROOT/".activation.lock"
+    st=lock.lstat()
+    if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_mode&0o077
+            or st.st_uid!=pwd.getpwnam("recover-approval").pw_uid):
+        raise PermissionError("existing controller lock unavailable")
+    return activation_lock(release.ROOT)
 
 
 def effective_units():
@@ -246,6 +258,8 @@ def prepare_bootstrap(p,reviewed):
     source=release.CONSOLIDATED_CANDIDATES/reviewed["target"]
     key=release.trusted(release.KEYS/"release.pub").read_bytes()
     root=staging._protected_directory(staging.RUNTIME_ROOT)
+    if stat.S_IMODE(root.stat().st_mode)!=0o755:
+        raise PermissionError("readable protected runtime root required")
     result=staging._stage(source,root,reviewed["target"],reviewed["sequence"],key,
                           reviewed["manifest_sha256"],runtime_readable=True)
     runtime=root/reviewed["target"]
@@ -324,7 +338,7 @@ def install(rid,fp,expected_plan,rollback_path):
         raise PermissionError("rollback authorization lifetime insufficient")
     prepare_bootstrap(p,reviewed)
     cfg,policy=config()
-    with activation_lock(release.ROOT), closing(connection(cfg)) as db:
+    with existing_activation_lock(), closing(connection(cfg)) as db:
         if digest(replan())!=expected_plan:
             raise PermissionError("baseline changed before claim")
         confirm_source(p,reviewed)
@@ -367,8 +381,7 @@ def recover(rid,expected_plan,rollback_path=None):
     p,reviewed,journal=transaction_for(rid)
     if journal["plan_sha256"]!=expected_plan or journal["phase"] in ("requested","committed","recovered"):
         raise PermissionError("unresolved claimed migration required")
-    with activation_lock(release.ROOT):
-        stop_admission()
+    with existing_activation_lock():
         selected=release.active()
         if selected not in (reviewed["source"],reviewed["target"]):
             raise PermissionError("unexpected active revision")
@@ -377,21 +390,21 @@ def recover(rid,expected_plan,rollback_path=None):
         key=release.trusted(release.KEYS/"release.pub").read_bytes()
         consolidated_recovery.verify_snapshot(backup,reviewed["source"],reviewed["recovery_sha256"],key)
         prior=p/"prior-bootstrap"
-        # Verify retained old code before any restoration. Never overwrite state.
+        # Validate retained code and authorization before any service outage.
         if prior.exists():
-            staging._protected_directory(prior)
-            for name,d in snap["files"].items():
-                if name.startswith("bootstrap/"):
-                    raw=package._read(release.trusted(prior/Path(name).relative_to("bootstrap")),4*1024*1024)
-                    if sha(raw)!=d:raise PermissionError("retained code differs from backup")
-        elif selected!=reviewed["source"]:
-            raise RuntimeError("prior bootstrap unavailable")
+            current_code_matches(snap,prior)
+        else:
+            current_code_matches(snap)
+        rollback=None
         if selected==reviewed["target"]:
             if rollback_path is None:raise PermissionError("independent rollback authorization required")
-            auth,sig,rollback_key=rollback_token(rollback_path,reviewed)
+            rollback=rollback_token(rollback_path,reviewed)
+        stop_admission()
+        if release.active()!=selected:raise PermissionError("selection changed during recovery")
+        if rollback is not None:
+            auth,sig,rollback_key=rollback
             consume(release.ROOT,selected,reviewed["source"],auth,sig,rollback_key)
-            # Keep a durable receipt of consumed authorization; do not replay it.
-            phase(p,journal,"rollback_claimed")
+            journal=phase(p,journal,"rollback_claimed")
         if prior.exists():
             if BOOTSTRAP.exists():
                 failed=p/"failed-bootstrap"
