@@ -441,7 +441,127 @@ def gold_reconciliation_evidence():
     return _gold_diagnostic_export("gold_reconciliation_evidence")
 
 
-TOOLS=(gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+
+# Admin V3: fixed-target, read-only operational discovery. No broker or control mutations.
+_GOLD_RELEASE_UNITS = (
+    "recover-gold-v2-mark-demo.service",
+    "recover-gold-v2-mark-hybrid.service",
+    "recover-gold-six-shadow.service",
+)
+
+def active_release_inventory():
+    """Observe configured Gold service release directories and process state; never infer a loaded commit."""
+    import hashlib
+    import stat
+    rows = []
+    for unit in _GOLD_RELEASE_UNITS:
+        row = {"unit": unit, "status": "unavailable", "runtime_commit_verified": False}
+        try:
+            result = command(["/usr/bin/systemctl", "show", unit,
+                "--property=LoadState,ActiveState,SubState,MainPID,NRestarts,WorkingDirectory"])
+            if result["exit_code"] != 0:
+                rows.append(row)
+                continue
+            props = dict(line.split("=", 1) for line in result["stdout"].splitlines() if "=" in line)
+            for key in ("LoadState", "ActiveState", "SubState"):
+                value = props.get(key, "")
+                row[key] = value if re.fullmatch(r"[a-z-]{1,32}", value) else None
+            for key in ("MainPID", "NRestarts"):
+                value = props.get(key, "")
+                row[key] = int(value) if re.fullmatch(r"[0-9]{1,12}", value) else None
+            raw = props.get("WorkingDirectory", "")
+            row["status"] = "observed"
+            row["release_directory"] = None
+            row["manifest_sha256"] = None
+            # Only known release trees; do not follow user-supplied paths or expose arbitrary properties.
+            if re.fullmatch(r"/opt/recover-gold/(?:components/(?:hybrid|shadow)/)?releases/[A-Za-z0-9_.-]{1,128}", raw):
+                root = Path(raw)
+                if root.name not in (".", "..") and root.resolve() == root:
+                    row["release_directory"] = raw
+                    row["release_label"] = root.name
+                    try:
+                        fd = os.open(root / "manifest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                        with os.fdopen(fd, "rb") as stream:
+                            if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                                data = stream.read(1048577)
+                                if len(data) <= 1048576:
+                                    row["manifest_sha256"] = hashlib.sha256(data).hexdigest()
+                    except OSError:
+                        pass
+        except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+            row["status"] = "unavailable"
+        rows.append(row)
+    try:
+        source = source_revision()
+    except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+        source = {"status": "source_verification_failed"}
+    return {"symbol": "XAUTUSD", "observed_at": int(time.time()),
+            "source_checkout": source, "services": rows, "execution_effect": "none",
+            "limitation": "Configured working directory and on-disk manifest digest are observations, not signed runtime identity or loaded-code verification."}
+
+
+def _project_blocker_report(operation_manager=None, release_manager=None):
+    """Collect explicit operational prerequisites; unknown observations never authorize a release."""
+    blockers = []
+    def add(code, state, detail):
+        blockers.append({"code": code, "state": state, "detail": detail})
+    try:
+        source = source_revision()
+        if source.get("status") != "verified":
+            add("source_checkout", "unknown", "Standalone source revision not verified.")
+        else:
+            paths = ("admin_mcp/test_admin.py", "admin_mcp/test_admin_operation_worker.py",
+                     "admin_mcp/test_admin_operations.py", "admin_mcp/test_admin_v2.py")
+            result = command([GIT, "ls-tree", "-r", "--name-only", "HEAD", "--", *paths], SOURCE)
+            if result["exit_code"] != 0:
+                add("admin_test_source", "unknown", "Cannot inspect Admin regression paths.")
+            elif not set(paths).issubset(set(result["stdout"].splitlines())):
+                add("admin_test_source", "missing", "Standalone source lacks required Admin regression modules.")
+    except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+        add("source_checkout", "unknown", "Source inspection unavailable.")
+    resources = None
+    if operation_manager is not None:
+        try:
+            candidate = operation_manager.inspect("capabilities", {})
+            if isinstance(candidate, dict):
+                resources = candidate
+        except Exception:
+            pass  # No raw error strings, secrets or permission assumptions.
+    if resources is None:
+        add("host_resources", "unknown", "Dedicated host resource inventory unavailable.")
+    else:
+        for key, code in (("databases", "database_resources"), ("configurations", "configuration_resources"),
+                          ("cleanup_profiles", "cleanup_resources")):
+            value = resources.get(key)
+            if not isinstance(value, (list, dict)):
+                add(code, "unknown", "Resource provisioning could not be established.")
+            elif not value:
+                add(code, "missing", "No resources registered for this capability.")
+        if resources.get("public_verifier_ready") is not True:
+            add("independent_release_verifier", "missing" if resources.get("public_verifier_ready") is False else "unknown",
+                "Independent release verification not confirmed ready.")
+    if release_manager is None:
+        add("release_manager", "missing", "Signed release manager not connected.")
+    try:
+        health = gold_execution_health()
+        evidence = gold_reconciliation_evidence()
+        if health.get("runtime_fresh") is not True:
+            add("gold_runtime_evidence", "unknown", "Gold runtime observations stale or unavailable.")
+        if evidence.get("historical_ownership_verified") is not True or evidence.get("recovery_verified") is not True:
+            add("gold_reconciliation", "unverified", "Diagnostic summary cannot establish historical ownership or recovery.")
+    except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+        add("gold_runtime_evidence", "unknown", "Gold diagnostic observation unavailable.")
+    return {"status": "blockers_observed" if blockers else "no_blockers_observed",
+            "symbol": "XAUTUSD", "observed_at": int(time.time()), "blockers": blockers,
+            "execution_effect": "none",
+            "limitation": "Partial read-only readiness inventory; absence of observed blockers is not deployment or trading authorization."}
+
+
+def project_blocker_report():
+    """Report observed project blockers and missing provisioning without modifying state."""
+    return _project_blocker_report()
+
+TOOLS=(active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
@@ -516,6 +636,12 @@ def register(server, release_manager=None, operation_manager=None):
                 if type(minutes) is not int or not 1<=minutes<=1440:raise ValueError('invalid diagnostic window')
                 return operation_manager.inspect('diagnostics',dict(service=name,minutes=minutes))
             diagnostics.__name__='service_diagnostics';registered=diagnostics
+        if tool.__name__ == 'project_blocker_report':
+            def blocker_report():
+                return _project_blocker_report(operation_manager, release_manager)
+            blocker_report.__name__ = 'project_blocker_report'
+            blocker_report.__doc__ = project_blocker_report.__doc__
+            registered = blocker_report
         server.tool()(registered)
     if operation_manager is not None:
         from shell_tools import register as register_shell
