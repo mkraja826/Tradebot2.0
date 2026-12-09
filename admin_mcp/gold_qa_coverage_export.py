@@ -101,3 +101,15 @@ def publish():
     if DESTINATION.parent.stat().st_mode&0o077:
         raise PermissionError("private QA export directory required")
     return _publish(SOURCE,DESTINATION,time.time())
+
+
+if __name__=="__main__":
+    import json
+    # The unit uses a fixed interpreter and module; no caller-selected paths.
+    try:
+        print(json.dumps(publish(),sort_keys=True))
+    except Exception as exc:
+        # Never publish raw source records or exception payloads to the journal.
+        print(json.dumps(dict(status="publication_failed",error_type=type(exc).__name__,
+                              trading_execution_effect="none"),sort_keys=True))
+        raise SystemExit(1)
