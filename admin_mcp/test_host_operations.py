@@ -80,6 +80,22 @@ class HostTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:db.execute('DELETE FROM recorded_approvals');db.commit()
         with self.assertRaises(PermissionError):self.host.execute(**request)
 
+    def test_diagnostics_ignore_empty_structured_error_fields(self):
+        lines=['{"error_type":null,"status":"ok","timeout_error_type":""}',
+               '{"account_snapshot_error_type":"TimeoutException","status":"failed"}',
+               'unstructured disk full error']
+        with patch.object(h,'run',return_value=Mock(stdout="\n".join(lines))):
+            report=self.host.diagnostics(self.cfg['units'][0])
+        self.assertEqual(report['structured_lines'],2)
+        self.assertEqual(report['counts'],{'error':2,'exception':1,'timeout':1,'failed':1,'disk full':1})
+        self.assertEqual(report['execution_effect'],'none')
+
+    def test_diagnostics_scope_unchanged(self):
+        with patch.object(h,'run') as run:
+            with self.assertRaises(ValueError):
+                self.host.diagnostics('ssh.service')
+            run.assert_not_called()
+
     def test_failed_restart_postcondition_is_not_success(self):
         request=self.request('host_service',dict(service='recover-btc-v3-demo.service',action='restart'))
         with patch.object(h,'run'):
