@@ -16,6 +16,7 @@ import consolidated_package as package
 import vm_release
 
 STAGED_ROOT = Path("/opt/recover-admin-v2/consolidated-staged")
+RUNTIME_ROOT = Path("/opt/recover-admin-v2/consolidated-runtime-candidates")
 
 
 def _sync_dir(path):
@@ -85,7 +86,35 @@ def _verify_tree(dest, commit, sequence, public_key):
     return report
 
 
-def _stage(source, root, commit, sequence, public_key, expected_digest):
+def _runtime_permissions(tree, *, prepare=False):
+    """The signed public-code tree is readable, never writable, by service users.
+
+    Private staging remains private. Only a verified candidate in the separate
+    runtime-candidate directory may acquire the installed-code permissions.
+    """
+    paths=[tree,*tree.rglob("*")]
+    for path in paths:
+        info=path.lstat()
+        if info.st_uid!=os.geteuid() or info.st_mode&0o022:
+            raise PermissionError("protected runtime candidate ownership required")
+        if stat.S_ISDIR(info.st_mode):
+            mode=0o755
+        elif stat.S_ISREG(info.st_mode) and info.st_nlink==1:
+            mode=0o644
+        else:
+            raise PermissionError("unexpected runtime candidate member")
+        if prepare:
+            os.chmod(path,mode)
+        elif stat.S_IMODE(info.st_mode)!=mode:
+            raise PermissionError("runtime candidate permissions differ")
+    if prepare:
+        for path in reversed(paths):
+            fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+
+
+def _stage(source, root, commit, sequence, public_key, expected_digest, *, runtime_readable=False):
     """Materialize into a dedicated staging root; also usable in disposable fixtures.
 
     This helper never accepts an active directory as a destination from an MCP
@@ -124,14 +153,19 @@ def _stage(source, root, commit, sequence, public_key, expected_digest):
                 existing = _verify_tree(destination, commit, sequence, public_key)
                 if existing["manifest_sha256"] != expected_digest:
                     raise PermissionError("immutable staged revision collision")
+                if runtime_readable:
+                    _runtime_permissions(destination)
                 status = "already_staged_verified"
             else:
+                if runtime_readable:
+                    _runtime_permissions(temp,prepare=True)
+                    _runtime_permissions(temp)
                 os.rename(temp, destination)
                 _sync_dir(root)
                 status = "staged_verified"
             return dict(report, status=status, materialized_files=len(files),
                         deployment_authorized=False, execution_effect="none",
-                        activation_supported=False)
+                        activation_supported=False, runtime_readable=runtime_readable)
         finally:
             if temp.exists():
                 shutil.rmtree(temp)
@@ -162,3 +196,36 @@ def stage_verified_release(commit, sequence, from_commit, expected_manifest_sha2
     if vm_release.active() != from_commit:
         raise PermissionError("active release changed; staged files are not activated")
     return result
+
+
+def publish_runtime_candidate(commit, sequence, from_commit, expected_manifest_sha256):
+    """Materialize a verified readable candidate, without selecting or installing it.
+
+    Fixed root only; the current bootstrap, current pointer, service units and
+    authorization ledgers are not touched. This is not a V2-compatible release.
+    """
+    import re
+    if os.geteuid()!=0:
+        raise PermissionError("root publication identity required")
+    if type(expected_manifest_sha256) is not str or not re.fullmatch("[0-9a-f]{64}",expected_manifest_sha256):
+        raise ValueError("reviewed manifest digest required")
+    report=vm_release.review_consolidated_candidate(commit,sequence,from_commit)
+    if report["manifest_sha256"]!=expected_manifest_sha256:
+        raise PermissionError("reviewed candidate binding mismatch")
+    staging=_protected_directory(STAGED_ROOT)
+    root=_protected_directory(RUNTIME_ROOT)
+    if staging.stat().st_mode&0o077 or stat.S_IMODE(root.stat().st_mode)!=0o755:
+        raise PermissionError("separate private staging and readable runtime roots required")
+    key=vm_release.trusted(vm_release.KEYS/"release.pub").read_bytes()
+    staged=staging/package._revision(commit)
+    for name in (*package.ARTIFACTS,package.ENVELOPE,package.SIGNATURE):
+        vm_release.trusted(staged/"bundle"/name)
+    verified=_verify_tree(staged,commit,sequence,key)
+    if verified["manifest_sha256"]!=expected_manifest_sha256:
+        raise PermissionError("staged candidate differs from review")
+    result=_stage(staged/"bundle",root,commit,sequence,key,
+                  expected_manifest_sha256,runtime_readable=True)
+    if vm_release.active()!=from_commit:
+        raise PermissionError("active source changed; candidate remains inactive")
+    return dict(result,status="runtime_candidate_prepared",deployment_authorized=False,
+                activation_supported=False)
