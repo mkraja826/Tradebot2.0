@@ -40,7 +40,7 @@ class AdminV3DiscoveryTests(unittest.TestCase):
     def test_missing_resources_and_regression_paths_are_explicit(self):
         manager = Mock()
         manager.inspect.return_value = {"databases": [], "configurations": {},
-            "cleanup_profiles": [], "public_verifier_ready": False}
+            "cleanup_profiles": [], "public_verifier_ready": False, "approval": "authenticated_connector"}
         with patch.object(admin, "source_revision", return_value={"status": "verified"}), \
              patch.object(admin, "command", return_value={"exit_code": 0, "stdout": "", "stderr": ""}), \
              patch.object(admin, "gold_execution_health", return_value={"runtime_fresh": False}), \
@@ -53,6 +53,20 @@ class AdminV3DiscoveryTests(unittest.TestCase):
         manager.inspect.assert_called_once_with("capabilities", {})
         manager.request.assert_not_called()
         manager.execute.assert_not_called()
+
+    def test_passkey_mode_has_distinct_verifier_requirements(self):
+        manager = Mock()
+        manager.inspect.return_value = {"databases": ["snapshot"], "configurations": {"sample": []},
+            "cleanup_profiles": ["cache"], "approval": "exact_transaction_passkey",
+            "public_verifier_ready": False}
+        with patch.object(admin, "source_revision", return_value={"status": "verified"}), \
+             patch.object(admin, "command", return_value={"exit_code": 0, "stdout": ""}), \
+             patch.object(admin, "gold_execution_health", return_value={"runtime_fresh": True}), \
+             patch.object(admin, "gold_reconciliation_evidence", return_value={}):
+            report = admin._project_blocker_report(manager, Mock())
+        states = {row["code"]: row["state"] for row in report["blockers"]}
+        self.assertEqual(states["host_passkey_verifier"], "missing")
+        self.assertEqual(states["independent_release_verifier"], "unknown")
 
     def test_resource_failure_is_unknown_without_raw_error(self):
         manager = Mock()
