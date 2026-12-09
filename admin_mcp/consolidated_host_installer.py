@@ -423,67 +423,98 @@ def recover_claim_state(db, rid, reviewed, journal, operator):
     return True
 
 
+def classify_tree(path,source_snapshot,target_snapshot):
+    # lstat distinguishes an absent directory from a broken symlink.
+    try:path.lstat()
+    except FileNotFoundError:return "absent"
+    staging._protected_directory(path)
+    for label,snapshot in (("source",source_snapshot),("target",target_snapshot)):
+        try:current_code_matches(snapshot,path)
+        except (OSError,ValueError):continue
+        return label
+    raise PermissionError("unrecognized recovery tree: "+str(path))
+
+
 def recover(rid,expected_plan,rollback_path=None):
+    from consolidated_recovery_layout import recovery_action
     p,reviewed,journal=transaction_for(rid)
     if journal["plan_sha256"]!=expected_plan or journal["phase"] in ("committed","recovered"):
         raise PermissionError("unresolved claimed migration required")
     with existing_activation_lock():
-        # A crash between SQLite claim commit and journal fsync leaves the
-        # journal at requested. The durable matching claim, not a guessed
-        # phase, establishes whether recovery is permitted.
         cfg,_=config()
         with approval_ledger(cfg) as db:
             recover_claim_state(db,rid,reviewed,journal,cfg["operator"])
         selected=release.active()
-        if journal["phase"]=="requested":
-            if selected!=reviewed["source"] or (p/"prior-bootstrap").exists():
-                raise PermissionError("unexpected effects before claimed journal phase")
-            journal=phase(p,journal,"claimed")
-        if selected not in (reviewed["source"],reviewed["target"]):
-            raise PermissionError("unexpected active revision")
         backup=RECOVERY/(reviewed["source"]+"-"+reviewed["recovery_sha256"][:16])
         snap=state_document(backup/"RECOVERY-INVENTORY.json")
         key=release.trusted(release.KEYS/"release.pub").read_bytes()
         consolidated_recovery.verify_snapshot(backup,reviewed["source"],reviewed["recovery_sha256"],key)
+        bundle=release.CONSOLIDATED_CANDIDATES/reviewed["target"]
+        staging._protected_directory(bundle)
+        report=package.verify_signature(bundle,reviewed["target"],reviewed["sequence"],key)
+        if report["manifest_sha256"]!=reviewed["manifest_sha256"]:
+            raise PermissionError("reviewed recovery target mismatch")
+        payload=package.verified_bootstrap_payload(package._read(bundle/"bootstrap.tar.gz"),
+                                                  reviewed["target"],include_inventory=True)
+        target_snapshot={"files":{"bootstrap/"+name:sha(raw) for name,raw in payload.items()}}
         prior=p/"prior-bootstrap"
-        # Validate retained code and authorization before any service outage.
-        if prior.exists():
-            current_code_matches(snap,prior)
-        else:
-            current_code_matches(snap)
+        failed=p/"failed-bootstrap"
+        def layout():
+            return tuple(classify_tree(path,snap,target_snapshot) for path in (BOOTSTRAP,prior,failed))
+        observed=layout()
+        action=recovery_action(selected,reviewed["source"],reviewed["target"],*observed)
+        if journal["phase"]=="requested":
+            if selected!=reviewed["source"] or observed!=("source","absent","absent"):
+                raise PermissionError("unexpected effects before claimed journal phase")
+            journal=phase(p,journal,"claimed")
         rollback=None
         if selected==reviewed["target"]:
-            if rollback_path is None:raise PermissionError("independent rollback authorization required")
+            # Never reuse a consumed or expired rollback authorization.
+            # A new genuine signer approval is required when recovery was interrupted.
+            if rollback_path is None:raise PermissionError("fresh independent rollback authorization required")
             rollback=rollback_token(rollback_path,reviewed)
+            nonce=rollback[0]["nonce"]
+            try:(release.ROOT/(".used-"+nonce)).lstat()
+            except FileNotFoundError:pass
+            else:raise PermissionError("rollback approval already consumed; obtain a new independent approval")
         fence.require_commissioned(systemctl)
         fence.arm(rid,expected_plan)
         stop_admission()
-        if release.active()!=selected:raise PermissionError("selection changed during recovery")
-        if rollback is not None:
-            auth,sig,rollback_key=rollback
-            consume(release.ROOT,selected,reviewed["source"],auth,sig,rollback_key)
-            journal=phase(p,journal,"rollback_claimed")
-        if prior.exists():
-            if BOOTSTRAP.exists():
-                failed=p/"failed-bootstrap"
-                if failed.exists():raise RuntimeError("failed bootstrap already retained")
+        if release.active()!=selected or layout()!=observed:
+            raise PermissionError("selection or verified recovery layout changed")
+        try:
+            if rollback is not None:
+                auth,sig,rollback_key=rollback
+                consume(release.ROOT,selected,reviewed["source"],auth,sig,rollback_key)
+                journal=phase(p,journal,"rollback_claimed")
+            if action=="retain_target_then_restore":
                 os.rename(BOOTSTRAP,failed);sync_directory(p);sync_directory(BASE)
-            os.rename(prior,BOOTSTRAP);sync_directory(p);sync_directory(BASE)
-        current_code_matches(snap)
-        if selected!=reviewed["source"]:select(reviewed["source"])
-        release.verify(reviewed["source"])
-        def coherent_source():
-            if release.active()!=reviewed["source"]:return False
+                journal=phase(p,journal,"failed_target_retained")
+            if action in ("retain_target_then_restore","restore_prior"):
+                os.rename(prior,BOOTSTRAP);sync_directory(p);sync_directory(BASE)
+                journal=phase(p,journal,"source_backend_restored")
             current_code_matches(snap)
+            if selected!=reviewed["source"]:select(reviewed["source"])
+            journal=phase(p,journal,"source_selected")
             release.verify(reviewed["source"])
-            return True
-        fence.clear(rid,expected_plan,coherent_source)
-        start_admission()
-        from vm_control import serving_revision
-        if serving_revision()!=reviewed["source"]:raise RuntimeError("source health not restored")
-        require_active_admission()
-        phase(p,journal,"recovered")
-        return {"status":"source_restored","commit":reviewed["source"]}
+            def coherent_source():
+                if release.active()!=reviewed["source"]:return False
+                current_code_matches(snap)
+                release.verify(reviewed["source"])
+                return True
+            fence.clear(rid,expected_plan,coherent_source)
+            start_admission()
+            from vm_control import serving_revision
+            if serving_revision()!=reviewed["source"]:raise RuntimeError("source health not restored")
+            require_active_admission()
+            phase(p,journal,"recovered")
+            return {"status":"source_restored","commit":reviewed["source"]}
+        except BaseException:
+            try:
+                fence.arm(rid,expected_plan)
+                stop_admission()
+            except Exception:pass
+            raise
 
 
 def main():
