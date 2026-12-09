@@ -39,7 +39,7 @@ class HostTransitionTests(unittest.TestCase):
         self.root.mkdir()
         (self.root/"current").write_text(self.source+"\n")
         self.state=self.base/"state"
-        self.state.mkdir()
+        self.state.mkdir(mode=0o700)
         self.backups=self.base/"backups"
         self.backups.mkdir()
         self.candidates=self.base/"candidates"
@@ -72,7 +72,7 @@ class HostTransitionTests(unittest.TestCase):
         self.db.execute("INSERT INTO recorded_approvals VALUES (?,?,?,?,?)",(self.rid,"fixture",self.fp,b"fixture",int(time.time())))
         self.db.commit()
         self.tx=self.state/self.rid
-        self.tx.mkdir()
+        self.tx.mkdir(mode=0o700)
         h.atomic_json(self.tx/"plan.json",self.review)
         h.atomic_json(self.tx/"journal.json",{"phase":"requested","request_id":self.rid,"fingerprint":self.fp,"plan_sha256":self.plan})
         self.marker=self.base/"fence"
@@ -122,7 +122,7 @@ class HostTransitionTests(unittest.TestCase):
             {"root":str(self.root),"from_commit":self.source,"commit_sha":self.target})
         self.db.execute("INSERT INTO recorded_approvals VALUES (?,?,?,?,?)",(self.rid,"fixture",self.fp,b"fixture",int(time.time())))
         self.db.commit()
-        self.tx=self.state/self.rid;self.tx.mkdir()
+        self.tx=self.state/self.rid;self.tx.mkdir(mode=0o700)
         h.atomic_json(self.tx/"plan.json",self.review)
         h.atomic_json(self.tx/"journal.json",{"phase":"requested","request_id":self.rid,"fingerprint":self.fp,"plan_sha256":self.plan})
 
