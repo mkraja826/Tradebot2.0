@@ -59,6 +59,36 @@ class StagingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.stage()
 
+    def test_runtime_candidate_readability_and_private_stage_separation(self):
+        self.stage()
+        private=self.root/self.commit
+        self.assertEqual(private.stat().st_mode&0o777,0o700)
+        self.assertEqual((private/"bootstrap"/"vm_control.py").stat().st_mode&0o777,0o600)
+        runtime=self.root.parent/"runtime"
+        runtime.mkdir(mode=0o755)
+        result=staging._stage(private/"bundle",runtime,self.commit,self.seq,
+                              self.public,self.digest,runtime_readable=True)
+        self.assertTrue(result["runtime_readable"])
+        self.assertFalse(result["activation_supported"])
+        self.assertFalse(result["deployment_authorized"])
+        target=runtime/self.commit
+        for p in [target,*target.rglob("*")]:
+            self.assertEqual(p.stat().st_mode&0o777,0o755 if p.is_dir() else 0o644)
+        self.assertEqual(private.stat().st_mode&0o777,0o700)
+        repeat=staging._stage(private/"bundle",runtime,self.commit,self.seq,
+                              self.public,self.digest,runtime_readable=True)
+        self.assertEqual(repeat["status"],"already_staged_verified")
+
+    def test_runtime_candidate_rejects_permission_drift(self):
+        runtime=self.root.parent/"runtime"
+        runtime.mkdir(mode=0o755)
+        staging._stage(self.source,runtime,self.commit,self.seq,
+                       self.public,self.digest,runtime_readable=True)
+        (runtime/self.commit/"bootstrap"/"vm_control.py").chmod(0o666)
+        with self.assertRaises(PermissionError):
+            staging._stage(self.source,runtime,self.commit,self.seq,
+                           self.public,self.digest,runtime_readable=True)
+
     def test_repeat_is_idempotent(self):
         self.stage()
         self.assertEqual(self.stage()["status"], "already_staged_verified")
