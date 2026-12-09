@@ -711,7 +711,127 @@ def gold_restart_preflight():
     """Report outstanding prerequisites for a supported Gold restart operation."""
     return _gold_control_preflight("restart")
 
-TOOLS=(gold_control_status,gold_resume_preflight,gold_restart_preflight,release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+
+# Matches the offline review packet contract from PR #148. The exporter must be
+# independently provisioned; packet presence or digests never establish ownership.
+_GOLD_REVIEW_ROLES = (
+    "entry_receipt", "position_observations", "closing_receipts",
+    "complete_fill_history", "terminal_account_snapshot",
+    "submission_journal_snapshot", "operator_statement",
+)
+_GOLD_REVIEW_DIR = Path("/var/lib/tb2-admin")
+_GOLD_REVIEW_NAME = "gold-recovery-review.json"
+
+
+def _gold_review_inventory():
+    """Read only a bounded, protected digest inventory, never raw broker records."""
+    import stat
+    result = {"status": "packet_unavailable", "present_roles": [],
+              "missing_roles": list(_GOLD_REVIEW_ROLES), "duplicate_artifacts": None,
+              "provenance_verified": False, "attribution_verified": False}
+    try:
+        if _GOLD_REVIEW_DIR.resolve() != _GOLD_REVIEW_DIR:
+            return dict(result, status="packet_invalid")
+        dfd = os.open(_GOLD_REVIEW_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            ds = os.fstat(dfd)
+            if ds.st_uid != 0 or ds.st_mode & 0o022:
+                return dict(result, status="packet_invalid")
+            fd = os.open(_GOLD_REVIEW_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+            with os.fdopen(fd, "rb") as stream:
+                fs = os.fstat(stream.fileno())
+                if not stat.S_ISREG(fs.st_mode) or fs.st_uid != 0 or fs.st_mode & 0o022 or fs.st_nlink != 1:
+                    return dict(result, status="packet_invalid")
+                raw = stream.read(16385)
+        finally:
+            os.close(dfd)
+        if len(raw) > 16384:
+            return dict(result, status="packet_invalid")
+        def unique(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError("duplicate JSON key")
+                value[key] = item
+            return value
+        packet = json.loads(raw, object_pairs_hook=unique)
+        fields = {"schema_version", "review_status", "missing_roles", "duplicate_artifacts",
+                  "artifact_sha256", "attribution_verified", "execution_effect"}
+        if (not isinstance(packet, dict) or set(packet) != fields
+                or type(packet["schema_version"]) is not int or packet["schema_version"] != 1
+                or packet["attribution_verified"] is not False or packet["execution_effect"] != "none"):
+            return dict(result, status="packet_invalid")
+        digests = packet["artifact_sha256"]
+        if (not isinstance(digests, dict) or not set(digests).issubset(_GOLD_REVIEW_ROLES)
+                or not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in digests.values())):
+            return dict(result, status="packet_invalid")
+        missing = [role for role in _GOLD_REVIEW_ROLES if role not in digests]
+        duplicates = len(set(digests.values())) != len(digests)
+        if (packet["missing_roles"] != missing or packet["duplicate_artifacts"] is not duplicates
+                or packet["review_status"] != ("incomplete" if missing or duplicates else "unverified")):
+            return dict(result, status="packet_invalid")
+        return dict(result, status="packet_incomplete" if missing or duplicates else "packet_present_unverified",
+                    present_roles=[role for role in _GOLD_REVIEW_ROLES if role in digests],
+                    missing_roles=missing, duplicate_artifacts=duplicates)
+    except FileNotFoundError:
+        return result
+    except (OSError, ValueError, TypeError, RuntimeError):
+        return dict(result, status="packet_invalid_or_unreadable")
+
+
+def gold_broker_evidence():
+    """Inventory broker evidence roles from the offline review packet, without raw account data."""
+    packet = _gold_review_inventory()
+    return {"symbol": "XAUTUSD", "observed_at": int(time.time()), **packet,
+            "authoritative_broker_evidence_verified": False, "execution_effect": "none",
+            "limitation": "Offline inventory only. Direct authenticated broker evidence collection and independent verification are not implemented here."}
+
+
+def gold_journal_consistency():
+    """Report whether the inputs for an independent journal comparison are available."""
+    packet = _gold_review_inventory()
+    needed = ("entry_receipt", "closing_receipts", "complete_fill_history",
+              "position_observations", "terminal_account_snapshot", "submission_journal_snapshot")
+    missing = [role for role in needed if role not in packet["present_roles"]]
+    return {"symbol": "XAUTUSD", "packet_status": packet["status"],
+            "missing_comparison_roles": missing, "duplicate_artifacts": packet["duplicate_artifacts"],
+            "journal_consistency": "unverified", "broker_consistency": "unverified",
+            "comparison_performed": False, "execution_effect": "none",
+            "limitation": "Artifact inventory is not a comparison of authenticated journal and broker records."}
+
+
+def gold_recovery_preview():
+    """Report missing recovery evidence and review prerequisites without changing any state."""
+    packet = _gold_review_inventory()
+    summary = gold_reconciliation_evidence()
+    return {"symbol": "XAUTUSD", "status": "review_prerequisites_unverified",
+            "packet_status": packet["status"], "missing_roles": packet["missing_roles"],
+            "duplicate_artifacts": packet["duplicate_artifacts"],
+            "reported_blocker": summary.get("reported_blocker") if summary.get("runtime_fresh") is True else None,
+            "required_checks": ["authenticate_demo_account_and_complete_exchange_records",
+                                "verify_entry_and_closing_order_linkage",
+                                "resolve_attribution_discrepancy",
+                                "verify_terminal_state_and_journal_snapshot",
+                                "independently_review_supported_recovery_contract"],
+            "recovery_authorized": False, "execution_effect": "none",
+            "limitation": "No mutation plan is generated from unverified inputs."}
+
+
+def gold_recovery_status():
+    """Read current reconciliation observations without assuming that recovery succeeded."""
+    summary = gold_reconciliation_evidence()
+    fresh = summary.get("runtime_fresh") is True
+    packet = _gold_review_inventory()
+    return {"symbol": "XAUTUSD", "observed_at": int(time.time()),
+            "runtime_fresh": fresh, "packet_status": packet["status"],
+            "reported_controller_status": summary.get("reported_controller_status") if fresh else None,
+            "reported_blocker": summary.get("reported_blocker") if fresh else None,
+            "historical_ownership_verified": False, "recovery_verified": False,
+            "recovery_receipt_verified": False, "status": "recovery_unverified",
+            "execution_effect": "none",
+            "limitation": "Current diagnostic summary and packet inventory are not independent recovery receipts."}
+
+TOOLS=(gold_broker_evidence,gold_journal_consistency,gold_recovery_preview,gold_recovery_status,gold_control_status,gold_resume_preflight,gold_restart_preflight,release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
