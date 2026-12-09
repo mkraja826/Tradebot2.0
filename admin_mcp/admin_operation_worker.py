@@ -83,11 +83,11 @@ except Exception:
 """
 
 
-def test_execution_receipt(profile, source_commit, result):
+def summarize_test_execution(profile, source_commit, result):
     """Validate bounded counters and process status; never return test stdout."""
     report = {"status": "failed", "execution_effect": "tests_executed",
               "profile": profile, "source_commit": source_commit,
-              "exit_code": result.returncode, "test_counts_verified": False,
+              "exit_code": result.returncode, "test_report_validated": False,
               "reason": "test_report_unavailable"}
     try:
         lines = [line[len(_TEST_REPORT_MARKER):] for line in result.stdout.splitlines()
@@ -102,7 +102,7 @@ def test_execution_receipt(profile, source_commit, result):
             return report
         passed = (counts["tests_run"] > counts["skipped"] + counts["expected_failures"]
                   and not any(counts[key] for key in ("failures", "errors", "unexpected_successes")))
-        report.update(counts=counts, test_counts_verified=True,
+        report.update(counts=counts, test_report_validated=True,
                       reason="test_suite_passed" if passed and result.returncode == 0 else "test_suite_failed_or_empty")
         if passed and result.returncode == 0:
             report["status"] = "succeeded"
@@ -267,17 +267,17 @@ class Worker:
                     return {"status": "failed", "execution_effect": "none",
                             "profile": profile, "source_commit": revision,
                             "reason": "required_admin_test_sources_missing",
-                            "test_counts_verified": False}
+                            "test_report_validated": False}
                 try:
                     result = run([str(self.root / "venv/bin/python"), "-I", "-c", _TEST_RUNNER,
                                   _TEST_PROFILES[profile]], cwd=self.source, timeout=180)
                 except subprocess.TimeoutExpired:
                     return {"status": "failed", "execution_effect": "tests_execution_unconfirmed",
                             "profile": profile, "source_commit": revision,
-                            "reason": "test_timeout", "test_counts_verified": False}
-                receipt = test_execution_receipt(profile, revision, result)
+                            "reason": "test_timeout", "test_report_validated": False}
+                receipt = summarize_test_execution(profile, revision, result)
                 if self.tree() != source:
-                    receipt.update(status="failed", reason="test_source_changed", test_counts_verified=False)
+                    receipt.update(status="failed", reason="test_source_changed", test_report_validated=False)
                 return receipt
             elif operation == "restart_service":
                 result = run(["/usr/bin/systemctl", "restart", "--", arguments["service"]], timeout=30)
