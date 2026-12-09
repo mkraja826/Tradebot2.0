@@ -40,21 +40,28 @@ class AdminV3ReleaseTests(unittest.TestCase):
         self.assertEqual(report["status"], "candidate_inputs_unavailable")
 
     def test_disposable_preview_hashes_and_cleanup(self):
+        import tempfile
+        from pathlib import Path
+        from test_consolidated_rehearsal import RehearsalTests
+        import consolidated_package as package
+        import shutil
         seen = []
-        def fixture_build(repo, revision, sequence, dest):
-            seen.append(dest)
-            dest.mkdir()
-            archive = dest/"connector.pyz"
-            with zipfile.ZipFile(archive, "x") as z:
-                for filename in admin._CONNECTOR_PACKAGE_FILES:
-                    z.writestr("__main__.py" if filename == "vm_connector.py" else filename, "pass\n")
-            (dest/"manifest.json").write_text(json.dumps({
-                "commit": revision, "sequence": sequence,
-                "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}))
-        with patch.object(admin, "release_preflight", return_value={"status": "candidate_inputs_observed"}), \
-             patch("build_vm_connector.build", side_effect=fixture_build):
-            report = admin.release_candidate_build(self.revision, 3)
-        self.assertEqual(report["status"], "unsigned_connector_preview_verified")
+        with tempfile.TemporaryDirectory() as d:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            from types import SimpleNamespace
+            fixture = RehearsalTests.bundle(SimpleNamespace(tmp=SimpleNamespace(name=d),
+                key=Ed25519PrivateKey.generate()), self.revision, 3)
+            (fixture / package.SIGNATURE).unlink()
+            def fixture_build(repo, revision, sequence, dest):
+                seen.append(dest)
+                shutil.copytree(fixture,dest)
+            with patch.object(admin, "release_preflight", return_value={"status": "candidate_inputs_observed"}), \
+                 patch("consolidated_package.build", side_effect=fixture_build), \
+                 patch("consolidated_package.verified_bootstrap_payload", wraps=package.verified_bootstrap_payload):
+                # Fixture code is valid Python syntax (expression "fixture").
+                report = admin.release_candidate_build(self.revision, 3)
+        self.assertEqual(report["status"], "unsigned_consolidated_preview_verified")
+        self.assertEqual(report["artifact_count"],3)
         self.assertTrue(report["syntax_checked"])
         self.assertFalse(report["signed"])
         self.assertFalse(report["artifact_retained"])
