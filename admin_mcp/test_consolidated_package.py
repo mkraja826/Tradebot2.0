@@ -97,6 +97,12 @@ class ConsolidatedPackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check()
 
+    def test_systemd_template_unit_is_valid(self):
+        self.files["systemd/recover-admin-host@.service"] = b"[Service]\n"
+        self.bootstrap()
+        self.envelope()
+        self.assertTrue(self.check()["integrity_verified"])
+
     def test_unexpected_artifact_rejected(self):
         (self.root / "unexpected").touch()
         with self.assertRaises(ValueError):
