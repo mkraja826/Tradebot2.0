@@ -172,6 +172,9 @@ class Host:
         return dict(resource=resource,values=values,allowed_values=item['values'],sha256=digest(data),execution_effect='none')
 
     def inspect_database(self,resource):
+        from gold_qa_resource import RESOURCE,inspect_registered
+        if resource==RESOURCE:
+            return inspect_registered(self.cfg,self.clock())
         path=trusted(Path(self.cfg['databases'][resource]))
         with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
             db.execute('PRAGMA query_only=ON')
