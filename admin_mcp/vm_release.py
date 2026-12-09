@@ -74,9 +74,20 @@ def verify_selected_backend(commit):
     The signature binds the original bootstrap archive. Validate installed
     executable inputs against those bytes, not an unsigned revision label.
     """
+    from consolidated_package import verified_bootstrap_payload, _read, _json
+    # A crash between replacing the bootstrap and changing the pointer must
+    # not permit a V2 connector to start against the already-installed V3 code.
+    marker = _json(_read(trusted(BOOTSTRAP / "BUILD-REVISION.json"), 4096))
+    if (type(marker) is not dict or set(marker) != {"commit", "source"}
+            or marker["source"] != "committed_git_objects"):
+        raise ValueError("invalid installed bootstrap revision marker")
+    backend_commit = revision(marker["commit"])
     if release_kind(commit) != "v3":
+        if release_kind(backend_commit) == "v3":
+            raise PermissionError("V3 backend and V2 connector selection differ")
         return
-    from consolidated_package import verified_bootstrap_payload, _read
+    if backend_commit != commit:
+        raise PermissionError("V3 backend and connector selection differ")
     archive, _ = verify_consolidated_runtime(commit)
     payload = verified_bootstrap_payload(_read(archive.parent / "bootstrap.tar.gz"),
                                          commit, include_inventory=True)
