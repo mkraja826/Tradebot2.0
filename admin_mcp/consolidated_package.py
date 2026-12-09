@@ -88,7 +88,7 @@ def _directory(path):
     return path
 
 
-def verified_bootstrap_payload(raw, expected_commit):
+def verified_bootstrap_payload(raw, expected_commit, *, include_inventory=False):
     """Parse a bounded archive, check its complete internal inventory, and return file bytes."""
     import io
     if type(raw) is not bytes or len(raw) > MAX_ARTIFACT:
@@ -111,13 +111,16 @@ def verified_bootstrap_payload(raw, expected_commit):
             files[name] = archive.extractfile(member).read()
     if "PACKAGE-SHA256.json" not in files:
         raise ValueError("missing bootstrap inventory")
-    manifest = _json(files.pop("PACKAGE-SHA256.json"))
+    inventory_bytes = files.pop("PACKAGE-SHA256.json")
+    manifest = _json(inventory_bytes)
     if manifest != {name: _sha(data) for name, data in files.items()}:
         raise ValueError("bootstrap inventory mismatch")
     if not REQUIRED_BOOTSTRAP.issubset(files):
         raise ValueError("required bootstrap artifact missing")
     if _json(files["BUILD-REVISION.json"]) != {"commit": _revision(expected_commit), "source": "committed_git_objects"}:
         raise ValueError("bootstrap revision mismatch")
+    if include_inventory:
+        files["PACKAGE-SHA256.json"] = inventory_bytes
     return files
 
 
