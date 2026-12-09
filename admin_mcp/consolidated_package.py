@@ -33,6 +33,7 @@ REQUIRED_BOOTSTRAP = frozenset({
     "host_operations.py", "gold_ops_contract.py", "approval-requirements.lock",
     "operations.example.json", "host-operations.example.json",
     "BUILD-REVISION.json", "build_vm_connector.py",
+    "gold_qa_coverage_export.py", "systemd/recover-admin-gold-qa-coverage.service",
 })
 
 
