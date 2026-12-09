@@ -136,7 +136,7 @@ def verify_contents(directory, expected_commit, expected_sequence):
                     or not 0 <= member.size <= 4 * 1024 * 1024):
                 raise ValueError("unsafe bootstrap member")
             name = member.name[len(prefix):]
-            if (not re.fullmatch(r"(?:systemd/)?[A-Za-z0-9_.-]+", name)
+            if (not re.fullmatch(r"(?:[A-Za-z0-9_.-]+|systemd/[A-Za-z0-9_.-]+@?\.(?:service|socket))", name)
                     or any(p in (".", "..") for p in name.split("/")) or name in files):
                 raise ValueError("unsafe or duplicate bootstrap path")
             total += member.size
