@@ -30,7 +30,7 @@ class StagingTests(unittest.TestCase):
         result = self.stage()
         dest = self.root / self.commit
         expected = package.verified_bootstrap_payload(
-            (self.source/"bootstrap.tar.gz").read_bytes(), self.commit)
+            (self.source/"bootstrap.tar.gz").read_bytes(), self.commit, include_inventory=True)
         actual = {p.relative_to(dest/"bootstrap").as_posix():p.read_bytes()
                   for p in (dest/"bootstrap").rglob("*") if p.is_file()}
         self.assertEqual(expected, actual)
@@ -38,6 +38,26 @@ class StagingTests(unittest.TestCase):
         self.assertFalse(result["activation_supported"])
         self.assertFalse(result["deployment_authorized"])
         self.assertEqual(result["status"], "staged_verified")
+
+    def test_signed_inventory_preserved_and_tampering_rejected(self):
+        self.stage()
+        dest = self.root/self.commit/"bootstrap"
+        manifest = dest/"PACKAGE-SHA256.json"
+        raw = manifest.read_bytes()
+        inventory = package._json(raw)
+        self.assertEqual(set(inventory), {p.relative_to(dest).as_posix()
+                         for p in dest.rglob("*") if p.is_file()}-{"PACKAGE-SHA256.json"})
+        for name,digest in inventory.items():
+            self.assertEqual(package._sha((dest/name).read_bytes()),digest)
+        manifest.write_bytes(raw+b" ")
+        with self.assertRaises(ValueError):
+            self.stage()
+
+    def test_missing_staged_inventory_is_not_a_valid_existing_release(self):
+        self.stage()
+        (self.root/self.commit/"bootstrap"/"PACKAGE-SHA256.json").unlink()
+        with self.assertRaises(ValueError):
+            self.stage()
 
     def test_repeat_is_idempotent(self):
         self.stage()
