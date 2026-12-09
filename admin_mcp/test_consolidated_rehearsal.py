@@ -115,6 +115,18 @@ class RehearsalTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.env.select(self.bundle(self.new, 1), self.new, 1, expected_source=self.old)
 
+    def test_rollback_does_not_reset_upgrade_sequence_high_water(self):
+        self.initial()
+        self.upgrade()
+        self.env.rollback(self.old, expected_source=self.new)
+        for candidate, commit in ((self.two, self.new), (self.bundle("c"*40, 2), "c"*40)):
+            with self.assertRaises(PermissionError):
+                self.env.select(candidate, commit, 2, expected_source=self.old)
+        self.assertEqual(self.env.selected()["commit"], self.old)
+        self.assertEqual(len(self.env.history()), 3)
+        self.env.select(self.bundle("d"*40, 3), "d"*40, 3, expected_source=self.old)
+        self.assertEqual(self.env.selected()["sequence"], 3)
+
     def test_unsigned_package_rejected(self):
         (self.one/package.SIGNATURE).unlink()
         with self.assertRaises(ValueError):
