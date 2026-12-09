@@ -576,7 +576,7 @@ def project_blocker_report():
 _CONNECTOR_PACKAGE_FILES = (
     "vm_connector.py", "tb2_admin.py", "legacy_stdio.py", "admin_operation_spec.py",
     "shell_spec.py", "shell_tools.py", "service_inventory.py", "btc_v3_monitor.py",
-    "host_operation_spec.py", "build_vm_connector.py",
+    "host_operation_spec.py", "build_vm_connector.py", "build_release_package.py", "consolidated_package.py",
 )
 
 def release_preflight(commit_sha: str):
@@ -612,13 +612,13 @@ def release_preflight(commit_sha: str):
 
 
 def release_candidate_build(commit_sha: str, sequence: int):
-    """Build and hash an unsigned connector preview in a disposable directory; no installation."""
-    import hashlib
+    """Build and verify an unsigned consolidated preview; never install or sign."""
     import tempfile
     import zipfile
-    from build_vm_connector import build
+    import tarfile
+    from consolidated_package import build, verify_contents, verified_bootstrap_payload, _read
     commit_sha = ref(commit_sha)
-    if type(sequence) is not int or not 1 <= sequence <= 2147483647:
+    if type(sequence) is not int or not 1 <= sequence < 2**63:
         raise ValueError("invalid release sequence")
     preflight = release_preflight(commit_sha)
     result = {"commit_sha": commit_sha, "sequence": sequence,
@@ -631,27 +631,18 @@ def release_candidate_build(commit_sha: str, sequence: int):
         with tempfile.TemporaryDirectory(prefix="tb2-admin-candidate-") as directory:
             dest = Path(directory) / "unsigned"
             build(SOURCE, commit_sha, sequence, dest)
-            archive = dest / "connector.pyz"
-            manifest = json.loads((dest / "manifest.json").read_text())
-            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            if manifest != {"commit": commit_sha, "sequence": sequence, "sha256": digest}:
-                return dict(result, status="candidate_integrity_failed")
-            with zipfile.ZipFile(archive) as package:
-                if package.testzip() is not None:
-                    return dict(result, status="candidate_integrity_failed")
-                members = package.namelist()
-                if len(members) != len(set(members)) or set(members) != {
-                        "__main__.py" if x == "vm_connector.py" else x for x in _CONNECTOR_PACKAGE_FILES}:
-                    return dict(result, status="candidate_integrity_failed")
-                for member in members:
-                    compile(package.read(member), member, "exec")
-            result.update(status="unsigned_connector_preview_verified",
-                          connector_sha256=digest,
-                          manifest_sha256=hashlib.sha256((dest / "manifest.json").read_bytes()).hexdigest(),
-                          member_count=len(members), syntax_checked=True)
+            report = verify_contents(dest, commit_sha, sequence)
+            payload = verified_bootstrap_payload(_read(dest / "bootstrap.tar.gz"), commit_sha)
+            for name, raw in payload.items():
+                if name.endswith(".py"):
+                    compile(raw, name, "exec")
+            result.update(report, status="unsigned_consolidated_preview_verified",
+                          syntax_checked=True)
         return result
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile, SyntaxError):
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,
+            zipfile.BadZipFile, tarfile.TarError, SyntaxError):
         return dict(result, status="candidate_build_failed")
+
 
 
 def gold_control_status():
