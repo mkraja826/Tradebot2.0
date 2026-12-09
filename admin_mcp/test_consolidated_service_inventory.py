@@ -10,7 +10,7 @@ class ServiceInventoryTests(unittest.TestCase):
     def observed(self):
         raw=b"fixture unit"
         with patch.object(inv,"_file_digest",return_value=hashlib.sha256(raw).hexdigest()), \
-             patch.object(inv,"_dropins",return_value={}):
+             patch.object(inv,"_dropins",side_effect=lambda _:{}):
             return inv.inspect({("systemd/"+name):raw for name in inv.PACKAGED})
 
     def test_fixed_inventory_and_preserve_external(self):
