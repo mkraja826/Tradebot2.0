@@ -64,6 +64,11 @@ _TEST_PROFILES = {"unittest": "tests", "btc_v3": "btc_v2_research", "admin": "ad
 _ADMIN_REQUIRED_TESTS = (
     "admin_mcp/test_admin.py", "admin_mcp/test_admin_operation_worker.py",
     "admin_mcp/test_admin_operations.py", "admin_mcp/test_admin_v2.py",
+    "admin_mcp/test_host_operations.py", "admin_mcp/test_approval_install_preflight.py",
+    "admin_mcp/test_approval_e2e.py", "admin_mcp/test_admin_v3_test_receipts.py",
+    "admin_mcp/test_consolidated_package.py", "admin_mcp/test_consolidated_review.py",
+    "admin_mcp/test_consolidated_rehearsal.py", "admin_mcp/test_consolidated_staging.py",
+    "admin_mcp/test_consolidated_service_inventory.py", "admin_mcp/test_shell_cwd_mount.py",
 )
 _TEST_RUNNER = """
 import io, json, sys, unittest
@@ -262,6 +267,12 @@ class Worker:
                 profile = arguments.get("profile", "unittest")
                 source = self.tree()
                 revision = source["commit"]
+                # A commit-bound receipt must not describe a modified checkout.
+                if source["status"]:
+                    return {"status": "failed", "execution_effect": "none",
+                            "profile": profile, "source_commit": revision,
+                            "reason": "test_source_not_clean",
+                            "test_report_validated": False}
                 # A missing regression suite must not silently turn into an empty pass.
                 if profile == "admin" and any(not source["files"].get(p) for p in _ADMIN_REQUIRED_TESTS):
                     return {"status": "failed", "execution_effect": "none",
@@ -269,7 +280,7 @@ class Worker:
                             "reason": "required_admin_test_sources_missing",
                             "test_report_validated": False}
                 try:
-                    result = run([str(self.root / "venv/bin/python"), "-I", "-c", _TEST_RUNNER,
+                    result = run([str(self.root / "venv/bin/python"), "-I", "-B", "-c", _TEST_RUNNER,
                                   _TEST_PROFILES[profile]], cwd=self.source, timeout=180)
                 except subprocess.TimeoutExpired:
                     return {"status": "failed", "execution_effect": "tests_execution_unconfirmed",
