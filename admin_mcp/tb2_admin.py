@@ -537,11 +537,20 @@ def _project_blocker_report(operation_manager=None, release_manager=None):
                 add(code, "unknown", "Resource provisioning could not be established.")
             elif not value:
                 add(code, "missing", "No resources registered for this capability.")
-        if resources.get("public_verifier_ready") is not True:
-            add("independent_release_verifier", "missing" if resources.get("public_verifier_ready") is False else "unknown",
-                "Independent release verification not confirmed ready.")
+        mode = resources.get("approval")
+        if mode == "exact_transaction_passkey":
+            if resources.get("public_verifier_ready") is not True:
+                add("host_passkey_verifier", "missing" if resources.get("public_verifier_ready") is False else "unknown",
+                    "Host passkey verification not confirmed ready.")
+        elif mode != "authenticated_connector":
+            add("host_authorization_mode", "unknown", "Configured host authorization mode not established.")
     if release_manager is None:
         add("release_manager", "missing", "Signed release manager not connected.")
+    else:
+        # Host passkey readiness is not a release-signature or artifact check.
+        # This report has no exact candidate or independent release attestation.
+        add("independent_release_verifier", "unknown",
+            "Independent verification of an exact candidate and its complete package is not established by host capabilities.")
     try:
         health = gold_execution_health()
         evidence = gold_reconciliation_evidence()
