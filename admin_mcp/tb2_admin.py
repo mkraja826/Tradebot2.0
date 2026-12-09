@@ -393,7 +393,55 @@ def gold_v2_entry_journal(limit: int=10):
     except (sqlite3.Error,ValueError,TypeError,AttributeError):
         return {"status":"snapshot_invalid_or_unreadable"}
 
-TOOLS=(source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+def _gold_diagnostic_export(tool):
+    """Invoke a fixed read-only utility as the existing unprivileged connector user."""
+    if tool not in ("gold_execution_health", "gold_reconciliation_evidence"):
+        raise ValueError("unsupported diagnostic")
+    unavailable = {"tool": tool, "symbol": "XAUTUSD", "status": "diagnostics_unavailable",
+                   "execution_effect": "none"}
+    try:
+        result = subprocess.run(
+            ["/usr/bin/python3", "-I", "-B",
+             "/opt/tb2-gold-diagnostics-v1/gold_diagnostics.py", tool],
+            cwd="/", env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+            capture_output=True, timeout=8, check=True)
+        if len(result.stdout) > 8192:
+            return unavailable
+        data = json.loads(result.stdout)
+        if (not isinstance(data, dict) or data.get("tool") != tool
+                or data.get("symbol") != "XAUTUSD" or data.get("execution_effect") != "none"):
+            return unavailable
+        if tool == "gold_execution_health":
+            keys = ("tool", "symbol", "observed_at", "service_running", "service_restarts",
+                    "runtime_fresh", "runtime_age_seconds", "controller_status", "execution_readiness",
+                    "qa_fresh", "qa_age_seconds", "qa_scan_count", "execution_effect", "limitation")
+            if data.get("execution_readiness") not in ("blocked", "disabled", "unconfirmed"):
+                return unavailable
+        else:
+            keys = ("tool", "symbol", "observed_at", "runtime_fresh", "reported_controller_status",
+                    "reported_blocker", "authoritative_closure_evidence", "historical_ownership_verified",
+                    "recovery_verified", "execution_effect", "limitation")
+            if (data.get("historical_ownership_verified") is not False
+                    or data.get("recovery_verified") is not False):
+                return unavailable
+        if not all(k in data and type(data[k]) in (str, int, float, bool, type(None)) for k in keys):
+            return unavailable
+        return {k: data[k] for k in keys}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return unavailable
+
+
+def gold_execution_health():
+    """Read Gold service and sanitized runtime diagnostics; never authorizes execution."""
+    return _gold_diagnostic_export("gold_execution_health")
+
+
+def gold_reconciliation_evidence():
+    """Read a limited reconciliation summary, not authoritative closure evidence."""
+    return _gold_diagnostic_export("gold_reconciliation_evidence")
+
+
+TOOLS=(gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
