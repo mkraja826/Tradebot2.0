@@ -126,8 +126,12 @@ class Rehearsal:
                     raise PermissionError("fixture source binding mismatch")
                 if current:
                     self._verified(current)
-                    if commit == current[0] or sequence <= current[1]:
-                        raise PermissionError("fixture sequence must advance")
+                # Rollback changes the selected release, not the highest sequence
+                # ever committed. A formerly active signed package is not a new
+                # upgrade merely because the selected release is older.
+                high_water = db.execute("SELECT MAX(sequence) FROM installed").fetchone()[0]
+                if high_water is not None and sequence <= high_water:
+                    raise PermissionError("fixture sequence must advance beyond committed history")
                 digest = self._stage(directory, commit, sequence)
                 target = (commit, sequence, digest)
                 existing = db.execute("SELECT commit_id,sequence,manifest FROM installed WHERE commit_id=?", (commit,)).fetchone()
