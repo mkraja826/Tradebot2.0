@@ -18,7 +18,8 @@ def build(repo, revision, sequence, dest):
                              ("shell_spec.py", "shell_spec.py"),
                              ("shell_tools.py", "shell_tools.py"),
                              ("service_inventory.py", "service_inventory.py"),
-                             ("btc_v3_monitor.py", "btc_v3_monitor.py")):
+                             ("btc_v3_monitor.py", "btc_v3_monitor.py"),
+                             ("build_vm_connector.py", "build_vm_connector.py")):
         sources[member] = subprocess.check_output(
             ["git", "-C", str(repo), "show", f"{revision}:admin_mcp/{filename}"])
     sources['host_operation_spec.py']=subprocess.check_output(
