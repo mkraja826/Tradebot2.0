@@ -41,11 +41,23 @@ def serving_revision():
             return json.loads(result["content"][0]["text"])["commit"]
 
 
+def require_connector_only_transition(source, target):
+    """The legacy controller cannot coordinate a V3 bootstrap transition.
+
+    Preserve the independent rollback path for V2 releases, but never allow
+    a connector-only change to or from a consolidated release.
+    """
+    if any(commit is not None and release.release_kind(commit) == "v3"
+           for commit in (source, target)):
+        raise PermissionError("coordinated host migration required")
+
+
 class Controller:
     def __init__(self, policy, operator, connect, peer):
         self.policy, self.operator, self.connect, self.peer = policy, operator, connect, peer
 
     def request(self, action, target, source=None):
+        require_connector_only_transition(source, target)
         release.verify(target)
         initial = action == "initialize_admin"
         if not initial:
@@ -75,6 +87,8 @@ class Controller:
         release.verify(commit)
         active = release.installed() == commit
         try:
+            if active:
+                release.verify_selected_backend(commit)
             healthy = active and serving_revision() == commit
         except (OSError, ValueError, KeyError, RuntimeError):
             healthy = False
@@ -101,6 +115,7 @@ class Controller:
             if (params["root"] != str(release.ROOT) or source != current or actual != fp
                     or (initial and current is not None)):
                 raise PermissionError("release binding mismatch")
+            require_connector_only_transition(source, target)
             old = None if initial else release.verify(source)[1]
             _, new = release.verify(target)
             if not initial and ((rollback and new >= old) or (not rollback and new <= old)):
