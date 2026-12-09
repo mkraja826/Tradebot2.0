@@ -103,7 +103,7 @@ def publish():
     return _publish(SOURCE,DESTINATION,time.time())
 
 
-if __name__=="__main__":
+def main():
     import json
     # The unit uses a fixed interpreter and module; no caller-selected paths.
     try:
@@ -113,3 +113,7 @@ if __name__=="__main__":
         print(json.dumps(dict(status="publication_failed",error_type=type(exc).__name__,
                               trading_execution_effect="none"),sort_keys=True))
         raise SystemExit(1)
+
+
+if __name__=="__main__":
+    main()
