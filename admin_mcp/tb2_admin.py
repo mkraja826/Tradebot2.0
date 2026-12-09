@@ -561,7 +561,90 @@ def project_blocker_report():
     """Report observed project blockers and missing provisioning without modifying state."""
     return _project_blocker_report()
 
-TOOLS=(active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+
+# The preflight and unsigned preview use only committed source in the standalone
+# checkout. They cannot sign, activate a release or change a trading service.
+_CONNECTOR_PACKAGE_FILES = (
+    "vm_connector.py", "tb2_admin.py", "legacy_stdio.py", "admin_operation_spec.py",
+    "shell_spec.py", "shell_tools.py", "service_inventory.py", "btc_v3_monitor.py",
+    "host_operation_spec.py", "build_vm_connector.py",
+)
+
+def release_preflight(commit_sha: str):
+    """Check local immutable candidate inputs. This is not a deployment authorization."""
+    commit_sha = ref(commit_sha)
+    report = {"commit_sha": commit_sha, "execution_effect": "none",
+              "deployment_authorized": False, "signature_verified": False,
+              "batch_tests_verified": False, "runtime_compatibility_verified": False,
+              "missing_files": [], "status": "source_unavailable"}
+    try:
+        source = source_revision()
+        if source.get("status") != "verified":
+            return report
+        check = command([GIT, "rev-parse", "--verify", commit_sha + "^{commit}"], SOURCE)
+        if check["exit_code"] or check["stdout"].strip() != commit_sha:
+            report["status"] = "candidate_commit_unavailable"
+            return report
+        expected = {"admin_mcp/" + name for name in _CONNECTOR_PACKAGE_FILES}
+        listed = command([GIT, "ls-tree", "-r", commit_sha, "--", *sorted(expected)], SOURCE)
+        if listed["exit_code"]:
+            return report
+        regular = set()
+        for line in listed["stdout"].splitlines():
+            match = re.fullmatch(r"100(?:644|755) blob [0-9a-f]{40}\t([^\t]+)", line)
+            if match:
+                regular.add(match.group(1))
+        report["missing_files"] = sorted(expected - regular)
+        report["source_commit"] = source.get("commit")
+        report["status"] = "candidate_inputs_observed" if not report["missing_files"] else "candidate_inputs_incomplete"
+        return report
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return report
+
+
+def release_candidate_build(commit_sha: str, sequence: int):
+    """Build and hash an unsigned connector preview in a disposable directory; no installation."""
+    import hashlib
+    import tempfile
+    import zipfile
+    from build_vm_connector import build
+    commit_sha = ref(commit_sha)
+    if type(sequence) is not int or not 1 <= sequence <= 2147483647:
+        raise ValueError("invalid release sequence")
+    preflight = release_preflight(commit_sha)
+    result = {"commit_sha": commit_sha, "sequence": sequence,
+              "status": "candidate_inputs_unavailable", "execution_effect": "none",
+              "signed": False, "deployable": False, "artifact_retained": False,
+              "preflight_status": preflight["status"]}
+    if preflight["status"] != "candidate_inputs_observed":
+        return result
+    try:
+        with tempfile.TemporaryDirectory(prefix="tb2-admin-candidate-") as directory:
+            dest = Path(directory) / "unsigned"
+            build(SOURCE, commit_sha, sequence, dest)
+            archive = dest / "connector.pyz"
+            manifest = json.loads((dest / "manifest.json").read_text())
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            if manifest != {"commit": commit_sha, "sequence": sequence, "sha256": digest}:
+                return dict(result, status="candidate_integrity_failed")
+            with zipfile.ZipFile(archive) as package:
+                if package.testzip() is not None:
+                    return dict(result, status="candidate_integrity_failed")
+                members = package.namelist()
+                if len(members) != len(set(members)) or set(members) != {
+                        "__main__.py" if x == "vm_connector.py" else x for x in _CONNECTOR_PACKAGE_FILES}:
+                    return dict(result, status="candidate_integrity_failed")
+                for member in members:
+                    compile(package.read(member), member, "exec")
+            result.update(status="unsigned_connector_preview_verified",
+                          connector_sha256=digest,
+                          manifest_sha256=hashlib.sha256((dest / "manifest.json").read_bytes()).hexdigest(),
+                          member_count=len(members), syntax_checked=True)
+        return result
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile, SyntaxError):
+        return dict(result, status="candidate_build_failed")
+
+TOOLS=(release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
