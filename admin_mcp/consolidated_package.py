@@ -25,6 +25,7 @@ CONNECTOR_MEMBERS = frozenset({
     "__main__.py", "tb2_admin.py", "legacy_stdio.py", "admin_operation_spec.py",
     "shell_spec.py", "shell_tools.py", "service_inventory.py", "btc_v3_monitor.py",
     "build_vm_connector.py", "host_operation_spec.py",
+    "build_release_package.py", "consolidated_package.py",
 })
 REQUIRED_BOOTSTRAP = frozenset({
     "vm_control.py", "vm_release.py", "vm_connector.py", "tb2_admin.py",
