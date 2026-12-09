@@ -15,13 +15,13 @@ Baseline: 354be2cbbd36ffc2e8ce1c8e61c0a89f2df9308b (PR #150). Existing MCP sessi
 | release_preflight | initial committed-input check; signature, tests and runtime compatibility remain separate |
 | release_candidate_build | initial disposable unsigned connector preview; complete retained bundle and backend integration pending |
 | gold_control_status | initial diagnostic-backed read-only status; manual control and protection state still unverified |
-| gold_control_request | pending; requires authenticated backend, exact operation scope, durable receipts, independent prerequisites |
+| gold_control_request | offline exact-state intent validation committed; authenticated executor and registration still pending |
 | gold_resume_preflight | initial fail-closed prerequisite report; authoritative checks and backend pending |
 | gold_restart_preflight | initial fail-closed prerequisite report; continuity and rollback verification pending |
 | gold_broker_evidence | preliminary protected offline artifact inventory; authoritative collection and verification pending |
 | gold_journal_consistency | preliminary comparison-input inventory; actual independent comparison pending |
 | gold_recovery_preview | preliminary missing-evidence and review checklist; supported recovery contract pending |
-| gold_recovery_request | pending; requires supported independently validated recovery contract |
+| gold_recovery_request | offline evidence-bound intent validation committed; authoritative evidence, supported executor and registration still pending |
 | gold_recovery_status | preliminary read-only status; authoritative postconditions and receipt verification pending |
 | gold_macro_status | initial exact-commit on-disk macro/scoring blob comparison; provider freshness and loaded policy verification pending |
 
@@ -70,3 +70,7 @@ The read-only inventory uses the PR #148 digest packet schema. It accepts only t
 The active release contains `gold_v21_scoring.py`, `gold_v2_score.py` and `macro_feed.py`; the observed runtime status had no macro policy or provider-freshness fields. The macro diagnostic compares bounded protected on-disk source files against the exact reviewed PR #143 candidate. It does not import the runtime, enable macro scoring, or infer loaded policy. A sanitized provider/loaded-policy export is still required.
 
 Existing `host_operation_spec.py` supports generic service, configuration, database backup, cleanup and shell operations, but no typed Gold entry control or evidence-bound recovery operation. Do not simulate successful requests, clear reconciliation history, or substitute generic service stop/restart for entry pause. The two request endpoints remain pending until supported backend and state-bound preconditions exist.
+
+## Offline request binding foundation
+
+`gold_ops_contract.py` validates exact release/state/evidence digests, fixed XAUTUSD demo scope, freshness and distinct prerequisites for entry pause, resume, restart and reconciliation. It is deliberately not exposed as an MCP mutation endpoint. Even successful synthetic preconditions return `operation_authorized: false` and `execution_effect: none`. Trusted state production, atomic recheck against real state, authenticated request routing, durable execution receipts, and runtime-specific executors remain mandatory. Do not pass caller assertions as trusted observations or route these intents through a generic service operation. Twelve synthetic regression definitions cover stale or changed observations, missing protection, unresolved reconciliation, wrong environment and unknown operations; execution of the consolidated test suite remains pending.
