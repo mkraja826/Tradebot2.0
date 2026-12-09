@@ -1,0 +1,58 @@
+# Recover Trading Admin V3 — consolidated release plan
+
+Scope: Gold XAUTUSD demo only. Do not alter trading strategy, leverage, allocation, order logic, SL/TP or existing position protection as part of administrative infrastructure work. BTC and options remain retired.
+
+Baseline: 354be2cbbd36ffc2e8ce1c8e61c0a89f2df9308b (PR #150). Existing MCP session may still expose 51e9894dca9282e8ba81e1cfe1bbaa6e2948fd9b. Independently verify both deployment and connector discovery.
+
+## Endpoint inventory (target: 70 Admin endpoints including transport revision)
+
+| Endpoint | Candidate state |
+|---|---|
+| gold_execution_health | inherited from PR #150; verify packaging and data freshness |
+| gold_reconciliation_evidence | inherited from PR #150; limited diagnostic summary |
+| active_release_inventory | initial implementation; configured directory and manifest digest only, not proof of loaded revision |
+| project_blocker_report | initial implementation; partial observation and explicit unknown states |
+| release_preflight | pending |
+| release_candidate_build | pending |
+| gold_control_status | pending |
+| gold_control_request | pending; requires authenticated backend, exact operation scope, durable receipts, independent prerequisites |
+| gold_resume_preflight | pending |
+| gold_restart_preflight | pending |
+| gold_broker_evidence | pending; requires authoritative, account-scoped read-only evidence source |
+| gold_journal_consistency | pending |
+| gold_recovery_preview | pending |
+| gold_recovery_request | pending; requires supported independently validated recovery contract |
+| gold_recovery_status | pending |
+| gold_macro_status | pending |
+
+## Existing capability upgrades
+
+1. Project inventory: service_inventory, list_files.
+2. Project health: server_health, service_diagnostics.
+3. Detailed release test reporting: run_tests, run_test_profile.
+4. Gold release validation: release_status, run_test_profile.
+5. Deployment verification: release_status, source_revision.
+6. Strategy diff: git_diff, engine_configuration.
+7. Strategy validation: run_tests, historical replay/backtest evidence.
+8. Operation receipts: audit_history, operation_status.
+9. Resource readiness: host_resources, admin_capabilities.
+
+## Infrastructure closure requirements
+
+- Correct isolated test worker revision and preserve credential-free isolation.
+- Provision explicit database, configuration and cache resources with bounded access.
+- Configure independent release verifier and check rollback readiness.
+- Synchronize deployed connector revision and MCP discovery.
+- Build authenticated Gold operational backend; use exact scope and idempotent receipts. Entry pause must preserve protective management.
+- For Issue #146, preserve the unresolved historical episode and attribution discrepancy. Require authoritative exchange evidence and independently reviewed supported recovery; flat state alone is insufficient. No automatic clearing or forced trade.
+- Include VM-local diagnostic utility/publisher provenance, schema and freshness checks in the consolidated package; do not treat PR #150 alone as a complete deployment artifact.
+
+## Single release acceptance
+
+No individual tool activation or signing. Accumulate changes on this branch.
+Before signing: review exact candidate, run complete isolated regression suite and applicable disposable-host integration tests; record failures and skipped cases. Check compatibility against exact active release inventory, and verify package source and resource provisioning. Include connector, supported backend artifacts, dependency locks, migrations if needed, manifest hashes, and rollback metadata in one immutable release.
+Sign the immutable manifest once with the existing authorized signing process; any content change invalidates that signature.
+Deploy through the supported authenticated signed-release workflow, with Gold execution and position protection unaffected. Verify actual active revision and health independently, refresh connector registration, enumerate expected endpoints, and run bounded non-mutating end-to-end checks. Test mutation endpoints using isolated demo fixtures first. Do not equate discovery with readiness or dispatch with successful effect.
+Do not sign or deploy until the complete batch is ready. Keep prior known-good release and documented rollback path.
+
+This document is a development checklist, not a declaration that the endpoints or infrastructure are complete.
