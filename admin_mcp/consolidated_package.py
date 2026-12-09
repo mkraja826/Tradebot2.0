@@ -88,6 +88,39 @@ def _directory(path):
     return path
 
 
+def verified_bootstrap_payload(raw, expected_commit):
+    """Parse a bounded archive, check its complete internal inventory, and return file bytes."""
+    import io
+    if type(raw) is not bytes or len(raw) > MAX_ARTIFACT:
+        raise ValueError("bounded bootstrap archive required")
+    prefix = "recover-release-admin/"
+    files = {}
+    total = 0
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+        for member in archive:
+            if (len(files) >= 1000 or not member.isfile() or not member.name.startswith(prefix)
+                    or not 0 <= member.size <= 4 * 1024 * 1024):
+                raise ValueError("unsafe bootstrap member")
+            name = member.name[len(prefix):]
+            if (not re.fullmatch(r"(?:[A-Za-z0-9_.-]+|systemd/[A-Za-z0-9_.-]+@?\.(?:service|socket))", name)
+                    or any(p in (".", "..") for p in name.split("/")) or name in files):
+                raise ValueError("unsafe or duplicate bootstrap path")
+            total += member.size
+            if total > MAX_ARTIFACT:
+                raise ValueError("bootstrap expansion exceeds limit")
+            files[name] = archive.extractfile(member).read()
+    if "PACKAGE-SHA256.json" not in files:
+        raise ValueError("missing bootstrap inventory")
+    manifest = _json(files.pop("PACKAGE-SHA256.json"))
+    if manifest != {name: _sha(data) for name, data in files.items()}:
+        raise ValueError("bootstrap inventory mismatch")
+    if not REQUIRED_BOOTSTRAP.issubset(files):
+        raise ValueError("required bootstrap artifact missing")
+    if _json(files["BUILD-REVISION.json"]) != {"commit": _revision(expected_commit), "source": "committed_git_objects"}:
+        raise ValueError("bootstrap revision mismatch")
+    return files
+
+
 def verify_contents(directory, expected_commit, expected_sequence):
     """Verify both artifact inventories without extracting or importing code."""
     import io
@@ -127,31 +160,7 @@ def verify_contents(directory, expected_commit, expected_sequence):
         if archive.testzip() is not None:
             raise ValueError("connector CRC failure")
         connector_sources = {m.filename: archive.read(m) for m in members}
-    prefix = "recover-release-admin/"
-    files = {}
-    total = 0
-    with tarfile.open(fileobj=io.BytesIO(blobs["bootstrap.tar.gz"]), mode="r:gz") as archive:
-        for member in archive:
-            if (len(files) >= 1000 or not member.isfile() or not member.name.startswith(prefix)
-                    or not 0 <= member.size <= 4 * 1024 * 1024):
-                raise ValueError("unsafe bootstrap member")
-            name = member.name[len(prefix):]
-            if (not re.fullmatch(r"(?:[A-Za-z0-9_.-]+|systemd/[A-Za-z0-9_.-]+@?\.(?:service|socket))", name)
-                    or any(p in (".", "..") for p in name.split("/")) or name in files):
-                raise ValueError("unsafe or duplicate bootstrap path")
-            total += member.size
-            if total > MAX_ARTIFACT:
-                raise ValueError("bootstrap expansion exceeds limit")
-            files[name] = archive.extractfile(member).read()
-    if "PACKAGE-SHA256.json" not in files:
-        raise ValueError("missing bootstrap inventory")
-    manifest = _json(files.pop("PACKAGE-SHA256.json"))
-    if manifest != {name: _sha(data) for name, data in files.items()}:
-        raise ValueError("bootstrap inventory mismatch")
-    if not REQUIRED_BOOTSTRAP.issubset(files):
-        raise ValueError("required bootstrap artifact missing")
-    if _json(files["BUILD-REVISION.json"]) != {"commit": expected_commit, "source": "committed_git_objects"}:
-        raise ValueError("bootstrap revision mismatch")
+    files = verified_bootstrap_payload(blobs["bootstrap.tar.gz"], expected_commit)
     for name, data in connector_sources.items():
         source_name = "vm_connector.py" if name == "__main__.py" else name
         if files.get(source_name) != data:
