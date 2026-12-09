@@ -1,0 +1,92 @@
+"""Persistent fail-closed admission fence for an interrupted Admin migration.
+
+This module is candidate code. The fixed drop-ins must be independently
+commissioned before migration; it never installs units or changes policies.
+Only the approved installer, under its existing activation lock, arms or
+clears the fence. A reboot does not remove the marker.
+"""
+import os
+import re
+import stat
+import json
+from pathlib import Path
+from approval_activation_guard import sync_directory
+
+MARKER=Path("/opt/recover-admin-v2/consolidated-migration-fence")
+SYSTEMD=Path("/etc/systemd/system")
+DROPIN="99-recover-consolidated-fence.conf"
+UNITS=("recover-admin-v2.socket","recover-admin-v2-control.socket",
+       "recover-admin-operations.socket","recover-admin-host.socket",
+       "recover-admin-v2-approval.service","tb2-admin-tunnel.service",
+       "recover-admin-v2@.service","recover-admin-v2-control@.service",
+       "recover-admin-operations@.service","recover-admin-host@.service")
+
+def dropin():
+    return ("[Unit]\nConditionPathExists=!"+str(MARKER)+"\n").encode("ascii")
+
+def proposals():
+    return {str(SYSTEMD/(name+".d")/DROPIN):dropin().decode("ascii") for name in UNITS}
+
+def binding(rid,plan_sha):
+    for value in (rid,plan_sha):
+        if type(value) is not str or not re.fullmatch("[0-9a-f]{64}",value):
+            raise ValueError("exact transaction binding required")
+    return {"version":1,"request_id":rid,"plan_sha256":plan_sha}
+
+def inspect_marker(path=MARKER):
+    try:
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd,"rb") as stream:
+        st=os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid() or stat.S_IMODE(st.st_mode)!=0o600 or st.st_nlink!=1:
+            raise PermissionError("unsafe migration fence")
+        raw=stream.read(4097)
+    if len(raw)>4096:raise ValueError("oversized migration fence")
+    value=json.loads(raw)
+    if type(value) is not dict or set(value)!={"version","request_id","plan_sha256"} or value!=binding(value["request_id"],value["plan_sha256"]):
+        raise ValueError("invalid migration fence")
+    return value
+
+def arm(rid,plan_sha,path=MARKER):
+    """Caller must hold the existing activation lock and an approved claim."""
+    value=binding(rid,plan_sha)
+    if inspect_marker(path)==value:return
+    # Exclusive creation means an unrelated or corrupt fence never gets
+    # overwritten. Even a torn marker remains present and blocks admission.
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,"wb") as stream:
+        stream.write(json.dumps(value,sort_keys=True,separators=(",",":")).encode("ascii"))
+        stream.flush()
+        os.fsync(stream.fileno())
+    sync_directory(path.parent)
+
+def clear(rid,plan_sha,verify_coherent,path=MARKER):
+    """Only the caller's verified coherent selection may reopen admission."""
+    if inspect_marker(path)!=binding(rid,plan_sha):
+        raise PermissionError("matching persistent migration fence required")
+    if verify_coherent() is not True:
+        raise PermissionError("coherent selection not verified")
+    path.unlink()
+    sync_directory(path.parent)
+
+def require_commissioned(systemctl):
+    """Fail closed until exact protected drop-ins are actually effective."""
+    from vm_release import trusted
+    for name in UNITS:
+        path=SYSTEMD/(name+".d")/DROPIN
+        if trusted(path).read_bytes()!=dropin():
+            raise PermissionError("migration fence drop-in differs: "+name)
+        result=systemctl("show",name,"--property=LoadState,NeedDaemonReload,DropInPaths,Conditions")
+        fields=dict(line.split("=",1) for line in result.splitlines() if "=" in line)
+        if fields.get("LoadState")!="loaded" or fields.get("NeedDaemonReload")!="no":
+            raise RuntimeError("migration fence unit not loaded: "+name)
+        if str(path) not in fields.get("DropInPaths","").split():
+            raise PermissionError("migration fence drop-in not effective: "+name)
+        # ConditionPathExists must appear with negation in the effective
+        # systemd condition record, not merely in a file on disk.
+        conditions=fields.get("Conditions","")
+        if not re.search(r"ConditionPathExists[^;\n]*!"+re.escape(str(MARKER))+r"(?:[\s;}]|$)",conditions):
+            raise PermissionError("effective negated migration fence not confirmed: "+name)
+    return True
