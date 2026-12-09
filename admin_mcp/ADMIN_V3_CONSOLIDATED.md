@@ -23,7 +23,7 @@ Baseline: 354be2cbbd36ffc2e8ce1c8e61c0a89f2df9308b (PR #150). Existing MCP sessi
 | gold_recovery_preview | preliminary missing-evidence and review checklist; supported recovery contract pending |
 | gold_recovery_request | pending; requires supported independently validated recovery contract |
 | gold_recovery_status | preliminary read-only status; authoritative postconditions and receipt verification pending |
-| gold_macro_status | pending |
+| gold_macro_status | initial exact-commit on-disk macro/scoring blob comparison; provider freshness and loaded policy verification pending |
 
 ## Existing capability upgrades
 
@@ -64,3 +64,9 @@ The observed `gold-v21-management-window-05` source contains `gold_v2_mark_runti
 ## Recovery evidence integration
 
 The read-only inventory uses the PR #148 digest packet schema. It accepts only the fixed root-owned protected file `/var/lib/tb2-admin/gold-recovery-review.json`; it validates known roles, duplicate artifacts, schema and false attribution state, and emits role availability without artifact digests or raw identifiers. A trusted publisher and independent broker evidence adapter still need provisioning. A complete packet is not authentication, attribution, journal consistency, recovery success or execution permission. Issue #146 remains open; no recovery mutation was added.
+
+## Macro and operation backend findings
+
+The active release contains `gold_v21_scoring.py`, `gold_v2_score.py` and `macro_feed.py`; the observed runtime status had no macro policy or provider-freshness fields. The macro diagnostic compares bounded protected on-disk source files against the exact reviewed PR #143 candidate. It does not import the runtime, enable macro scoring, or infer loaded policy. A sanitized provider/loaded-policy export is still required.
+
+Existing `host_operation_spec.py` supports generic service, configuration, database backup, cleanup and shell operations, but no typed Gold entry control or evidence-bound recovery operation. Do not simulate successful requests, clear reconciliation history, or substitute generic service stop/restart for entry pause. The two request endpoints remain pending until supported backend and state-bound preconditions exist.
