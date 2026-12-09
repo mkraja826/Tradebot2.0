@@ -18,6 +18,30 @@ class WorkerTests(unittest.TestCase):
         self.worker = Worker({"restart_units":[], "snapshots":[], "dependencies":{}}, self.root,
                              reader_gid=os.getgid() if os.name=='posix' else None)
 
+    def test_dirty_source_is_not_commit_bound_test_evidence(self):
+        source={"commit":"a"*40,"status":" M example.py","files":{}}
+        with mock.patch.object(self.worker,"tree",return_value=source), \
+             mock.patch("admin_operation_worker.run") as run:
+            args={"profile":"admin"}
+            plan=self.worker.plan("run_test_profile",args)
+            result=self.worker.execute("run_test_profile",args,plan["plan_digest"])
+        self.assertEqual(result["reason"],"test_source_not_clean")
+        self.assertFalse(result["test_report_validated"])
+        run.assert_not_called()
+
+    def test_incomplete_admin_suite_does_not_execute(self):
+        from admin_operation_worker import _ADMIN_REQUIRED_TESTS
+        files={name:"a"*64 for name in _ADMIN_REQUIRED_TESTS}
+        files.pop("admin_mcp/test_consolidated_staging.py")
+        source={"commit":"a"*40,"status":"","files":files}
+        with mock.patch.object(self.worker,"tree",return_value=source), \
+             mock.patch("admin_operation_worker.run") as run:
+            args={"profile":"admin"}
+            plan=self.worker.plan("run_test_profile",args)
+            result=self.worker.execute("run_test_profile",args,plan["plan_digest"])
+        self.assertEqual(result["reason"],"required_admin_test_sources_missing")
+        run.assert_not_called()
+
     def test_unprovisioned_resources_are_denied(self):
         for operation, args in (("restart_service", {"service":"sshd.service"}),
             ("database_backup", {"relative":"orders.sqlite"}),
