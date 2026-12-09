@@ -38,6 +38,21 @@ class CoverageExportTests(unittest.TestCase):
             self.assertEqual(dst.execute("SELECT boundary FROM scan_coverage").fetchall(),[(10,)])
             self.assertEqual(dst.execute("SELECT row_count FROM export_metadata").fetchall(),[(1,)])
 
+    def test_existing_host_backup_handler_accepts_minimized_artifact(self):
+        from unittest.mock import patch
+        import host_operations as host
+        export._publish(self.source,self.dest,self.now)
+        (self.root/"artifacts").mkdir()
+        controller=host.Host({"databases":{"gold-qa-coverage":str(self.dest)}},self.root)
+        with patch.object(host,"trusted",side_effect=Path):
+            report=controller.effect("host_database_backup",{"resource":"gold-qa-coverage"})
+        self.assertEqual(report["status"],"succeeded")
+        self.assertTrue(report["postcondition_verified"])
+        with closing(sqlite3.connect(self.root/"artifacts"/report["artifact"])) as db:
+            self.assertEqual(db.execute("SELECT row_count FROM export_metadata").fetchone(),(1,))
+            self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall(),
+                             [("export_metadata",),("scan_coverage",)])
+
     def test_stale_export_preserves_previous_artifact(self):
         export._publish(self.source,self.dest,self.now)
         before=self.dest.read_bytes()
