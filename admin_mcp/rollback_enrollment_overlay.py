@@ -63,9 +63,10 @@ def main():
             raise PermissionError("protected overlay source required")
     if os.geteuid()!=pwd.getpwnam("recover-approval").pw_uid or os.geteuid()==0:
         raise PermissionError("existing gateway service identity required")
-    sys.path.insert(0,str(local))
-    # Import existing approval infrastructure, not the candidate V3 backend.
+    # The local directory contains exactly the two reviewed overlay files.
+    # All other imports resolve against the existing V2 gateway.
     sys.path.insert(0,str(LIVE))
+    sys.path.insert(0,str(local))
     from approval_gateway import build, CONFIG
     from approval_release_startup import read_config
     from enrollment_key_cache import load_keys
