@@ -7,7 +7,7 @@ transaction-bound upgrade approval and independent rollback authorization are
 required. Host-specific commissioning is required before production use.
 """
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -175,8 +175,12 @@ def plan(commit,sequence,source,manifest_sha,recovery_sha):
 
 def config():
     cfg=read_config("/etc/recover-admin-v2/control.json")
-    from connector_authorization import configured_policy
-    return cfg,configured_policy(cfg["policy"],cfg["operator"])
+    # The authenticated-connector grant is valid in the connector's trusted
+    # transport, not for a locally created request. Require the existing
+    # independently recorded approval for this console migration; never
+    # synthesize a passkey record or alter the configured policy on disk.
+    from connector_authorization import FIELD
+    return cfg,{key:value for key,value in cfg["policy"].items() if key!=FIELD}
 
 
 def connection(cfg):
@@ -186,12 +190,35 @@ def connection(cfg):
     return sqlite3.connect(p.as_uri()+"?mode=rw",uri=True,timeout=3)
 
 
+@contextmanager
+def approval_ledger(cfg):
+    # Preserve ownership of SQLite journals/WAL files. This selects only the
+    # database's service identity; it is not evidence of operator approval.
+    import pwd
+    user=pwd.getpwnam("recover-approval")
+    p=Path(cfg["approval_database"])
+    if p!=Path("/var/lib/recover-approval/passkeys.sqlite") or p.resolve()!=p:
+        raise PermissionError("unexpected approval ledger")
+    st=p.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid!=user.pw_uid or st.st_mode&0o077 or st.st_nlink!=1:
+        raise PermissionError("existing private approval ledger required")
+    old_gid=os.getegid()
+    try:
+        os.setegid(user.pw_gid)
+        os.seteuid(user.pw_uid)
+        with closing(connection(cfg)) as db:
+            yield db
+    finally:
+        os.seteuid(0)
+        os.setegid(old_gid)
+
+
 def request(reviewed,expected_plan):
     """Create an existing upgrade intent, not an approval. No new policy."""
     if digest(reviewed)!=require_digest(expected_plan):
         raise PermissionError("independently reviewed plan digest required")
     cfg,policy=config()
-    with closing(connection(cfg)) as db:
+    with approval_ledger(cfg) as db:
         rid,fp=approval_intent.create(db,policy,cfg["operator"],"upgrade_admin",
             {"root":str(release.ROOT),"from_commit":reviewed["source"],"commit_sha":reviewed["target"]})
     state=private_state()
@@ -338,12 +365,13 @@ def install(rid,fp,expected_plan,rollback_path):
         raise PermissionError("rollback authorization lifetime insufficient")
     prepare_bootstrap(p,reviewed)
     cfg,policy=config()
-    with existing_activation_lock(), closing(connection(cfg)) as db:
+    with existing_activation_lock():
         if digest(replan())!=expected_plan:
             raise PermissionError("baseline changed before claim")
         confirm_source(p,reviewed)
-        approval_execution.claim(db,policy,cfg["operator"],rid,fp,reviewed["target"],
-                                 activation_root=str(release.ROOT),source=reviewed["source"])
+        with approval_ledger(cfg) as db:
+            approval_execution.claim(db,policy,cfg["operator"],rid,fp,reviewed["target"],
+                                     activation_root=str(release.ROOT),source=reviewed["source"])
         journal=phase(p,journal,"claimed")
         try:
             stop_admission()
@@ -363,7 +391,8 @@ def install(rid,fp,expected_plan,rollback_path):
             if serving_revision()!=reviewed["target"]:raise RuntimeError("fresh connector revision mismatch")
             require_active_admission()
             journal=phase(p,journal,"healthy")
-            approval_execution.record_outcome(db,rid,"succeeded")
+            with approval_ledger(cfg) as db:
+                approval_execution.record_outcome(db,rid,"succeeded")
             journal=phase(p,journal,"committed")
             return {"status":"succeeded","commit":reviewed["target"],"plan_sha256":expected_plan}
         except BaseException:
@@ -372,7 +401,9 @@ def install(rid,fp,expected_plan,rollback_path):
             # authorization whenever the target pointer has been selected.
             try:stop_admission()
             except Exception:pass
-            try:approval_execution.record_outcome(db,rid,"unknown")
+            try:
+                with approval_ledger(cfg) as db:
+                    approval_execution.record_outcome(db,rid,"unknown")
             except Exception:pass
             raise
 
