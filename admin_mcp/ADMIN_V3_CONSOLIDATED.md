@@ -98,3 +98,21 @@ The offline V3 envelope binds the connector, its legacy-format unsigned manifest
 The bootstrap builder now emits deterministic gzip/tar bytes. The read-only vm_release.review_consolidated_candidate adapter checks the protected fixed staging directory, existing trusted release public key, exact active signed source revision, advancing sequence, V3 signature and artifact hashes; it detects changed source or manifest during review. It is not called by the existing activation or rollback controller and cannot authorize deployment. The staging path is a proposed fixed location, not an observed provisioned resource. Synthetic regression fixtures do not establish installation, runtime provenance or signing authorization.
 
 The existing V2 controller verifies and switches a connector revision only. It does not atomically install bootstrap workers, dependencies, publisher units or configuration resources. Do not replace that controller, change its trust key or publish a V3 envelope as a V2 signature. A separately reviewed installation transaction and rollback procedure covering the entire package remain necessary. Gold-specific executor and trusted publisher gaps are unchanged. No active host or Gold engine changes were made.
+
+
+## Host activation compatibility audit
+
+At candidate 2a284dc230aedd3f921f0e8ef529a87e78323a14, the 35 package, review, rehearsal, staging and compatibility tests passed in a disposable unprivileged VM namespace. The protected staging code is not installed or provisioned on the active host.
+
+A subsequent read-only host inventory found that the existing bootstrap BUILD-REVISION.json records 51e9894dca9282e8ba81e1cfe1bbaa6e2948fd9b. Of 125 paths in its PACKAGE-SHA256.json, 123 match and two differ. No listed paths are missing or unsafe. Both candidate files match the older recorded manifest, not the actual installed file:
+
+| File | Installed SHA-256 | Candidate SHA-256 |
+|---|---|---|
+| host_operations.py | a41f114a874f1a1a64440e6613c196f7a0710d2b864ecb744a60bb4d238aab1f | 7da529e6bd0cd30e4d35b425c8aeb6b38c6559426d86a0417b1d90f90b78cc6d |
+| shell_runtime.py | 54e74472867bf94781ee43d6496e61d81a951044c2132e773dd2ae6a37dde464 | bcc25c76c972fa922cfa61b8a8a1fe8333a45372c3fded9ee82707fe3c599094 |
+
+AST comparison localizes differences in host_operations.py to service_state, Host.diagnostics, Host.effect and the added Host._diagnostic_counts method, and in shell_runtime.py to binding. This is a drift observation, not approval of the local modifications. Recover and review their provenance and behavior before integrating any needed corrections; do not simply copy host code, rewrite the old manifest, or replace the installed files with older versions.
+
+The four installed template units recover-admin-v2@.service, recover-admin-v2-control@.service, recover-admin-operations@.service and recover-admin-host@.service match the bootstrap's systemd files. recover-admin-v2-approval.service, tb2-admin-tunnel.service and tb2-root-admin.service are not present in that installed bootstrap systemd inventory. The approval and tunnel units reference the fixed bootstrap path; the root Admin unit is separate. Before any coordinated host installation, independently identify the exact reviewed versions and service/rollback dependencies for these externally managed units and include them in the compatibility and health checks. No service unit content, configuration, permissions, or active release was changed.
+
+This compatibility finding blocks replacing the current bootstrap as a single package. Resolve the two file provenance discrepancies and external unit coverage before designing a host switch; do not treat a successful fixture staging transaction as host activation readiness.
