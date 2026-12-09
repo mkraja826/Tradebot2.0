@@ -12,8 +12,8 @@ Baseline: 354be2cbbd36ffc2e8ce1c8e61c0a89f2df9308b (PR #150). Existing MCP sessi
 | gold_reconciliation_evidence | inherited from PR #150; limited diagnostic summary |
 | active_release_inventory | initial implementation; configured directory and manifest digest only, not proof of loaded revision |
 | project_blocker_report | initial implementation; partial observation and explicit unknown states |
-| release_preflight | pending |
-| release_candidate_build | pending |
+| release_preflight | initial committed-input check; signature, tests and runtime compatibility remain separate |
+| release_candidate_build | initial disposable unsigned connector preview; complete retained bundle and backend integration pending |
 | gold_control_status | pending |
 | gold_control_request | pending; requires authenticated backend, exact operation scope, durable receipts, independent prerequisites |
 | gold_resume_preflight | pending |
