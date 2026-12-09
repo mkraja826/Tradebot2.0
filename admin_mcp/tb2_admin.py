@@ -644,7 +644,74 @@ def release_candidate_build(commit_sha: str, sequence: int):
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile, SyntaxError):
         return dict(result, status="candidate_build_failed")
 
-TOOLS=(release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+
+def gold_control_status():
+    """Report observed Gold process and reconciliation state; no operational control is implied."""
+    try:
+        health = gold_execution_health()
+        evidence = gold_reconciliation_evidence()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        health, evidence = {}, {}
+    fresh = health.get("runtime_fresh") is True
+    evidence_fresh = evidence.get("runtime_fresh") is True
+    # The current publisher only supplies an unverified summary, never entry-control
+    # state, authoritative positions, protective order coverage or control receipts.
+    return {
+        "symbol": "XAUTUSD", "observed_at": int(time.time()),
+        "service_running": health.get("service_running") if type(health.get("service_running")) is bool else None,
+        "runtime_fresh": fresh, "reconciliation_summary_fresh": evidence_fresh,
+        "reported_controller_status": health.get("controller_status") if fresh else None,
+        "reported_blocker": evidence.get("reported_blocker") if evidence_fresh else None,
+        "execution_readiness": health.get("execution_readiness") if fresh else "unconfirmed",
+        "entry_pause_state": "unverified", "protective_management_state": "unverified",
+        "broker_position_state": "unverified", "reconciliation_state": "unverified",
+        "control_backend_verified": False, "control_requests_enabled": False,
+        "execution_effect": "none",
+        "limitation": "Observations only; service health does not prove execution or protective management readiness."
+    }
+
+
+def _gold_control_preflight(action):
+    """Expose missing independently verified prerequisites, never authorize operations."""
+    if action not in ("resume", "restart"):
+        raise ValueError("unsupported preflight")
+    status = gold_control_status()
+    checks = [
+        {"check": "fresh_runtime_observation", "state": "observed" if status["runtime_fresh"] else "unknown"},
+        {"check": "fresh_reconciliation_summary", "state": "observed" if status["reconciliation_summary_fresh"] else "unknown"},
+        {"check": "authenticated_control_backend", "state": "unverified"},
+        {"check": "authoritative_demo_account_and_position_evidence", "state": "unverified"},
+        {"check": "historical_episode_reconciliation", "state": "unverified"},
+        {"check": "protective_management_continuity", "state": "unverified"},
+        {"check": "current_entry_control_state", "state": "unverified"},
+    ]
+    if action == "restart":
+        checks.extend([
+            {"check": "verified_runtime_release_and_rollback", "state": "unverified"},
+            {"check": "exclusive_controller_ownership_and_inflight_operation_state", "state": "unverified"},
+            {"check": "restart_recovery_and_postcondition_evidence", "state": "unverified"},
+        ])
+    else:
+        checks.extend([
+            {"check": "supported_recovery_postconditions", "state": "unverified"},
+            {"check": "current_entry_policy_and_operating_window", "state": "unverified"},
+        ])
+    return {"symbol": "XAUTUSD", "action": action, "status": "prerequisites_unverified",
+            "checks": checks, "reported_blocker": status["reported_blocker"],
+            "operation_authorized": False, "execution_effect": "none",
+            "limitation": "Preliminary read-only preflight; no request, state change or release is performed."}
+
+
+def gold_resume_preflight():
+    """Report outstanding prerequisites for a supported Gold resume operation."""
+    return _gold_control_preflight("resume")
+
+
+def gold_restart_preflight():
+    """Report outstanding prerequisites for a supported Gold restart operation."""
+    return _gold_control_preflight("restart")
+
+TOOLS=(gold_control_status,gold_resume_preflight,gold_restart_preflight,release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
