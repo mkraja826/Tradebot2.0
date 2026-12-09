@@ -18,11 +18,11 @@ Baseline: 354be2cbbd36ffc2e8ce1c8e61c0a89f2df9308b (PR #150). Existing MCP sessi
 | gold_control_request | pending; requires authenticated backend, exact operation scope, durable receipts, independent prerequisites |
 | gold_resume_preflight | initial fail-closed prerequisite report; authoritative checks and backend pending |
 | gold_restart_preflight | initial fail-closed prerequisite report; continuity and rollback verification pending |
-| gold_broker_evidence | pending; requires authoritative, account-scoped read-only evidence source |
-| gold_journal_consistency | pending |
-| gold_recovery_preview | pending |
+| gold_broker_evidence | preliminary protected offline artifact inventory; authoritative collection and verification pending |
+| gold_journal_consistency | preliminary comparison-input inventory; actual independent comparison pending |
+| gold_recovery_preview | preliminary missing-evidence and review checklist; supported recovery contract pending |
 | gold_recovery_request | pending; requires supported independently validated recovery contract |
-| gold_recovery_status | pending |
+| gold_recovery_status | preliminary read-only status; authoritative postconditions and receipt verification pending |
 | gold_macro_status | pending |
 
 ## Existing capability upgrades
@@ -60,3 +60,7 @@ This document is a development checklist, not a declaration that the endpoints o
 ## Gold runtime control discovery
 
 The observed `gold-v21-management-window-05` source contains `gold_v2_mark_runtime.py` and `gold_v2_mark_controller.py`. Runtime management/reconciliation of existing episodes precedes the entry-hours pause branch. The controller-wide `enabled` flag also gates management; it is not an entry-only pause mechanism. No supported authenticated manual pause/resume interface was established by the source inspection. A future control backend must preserve that separation, verify current state independently, bind requests to exact target and state, maintain durable receipts, and be validated against the exact runtime revision before enabling any operation. The preliminary preflight tools report these unverified prerequisites and never authorize execution.
+
+## Recovery evidence integration
+
+The read-only inventory uses the PR #148 digest packet schema. It accepts only the fixed root-owned protected file `/var/lib/tb2-admin/gold-recovery-review.json`; it validates known roles, duplicate artifacts, schema and false attribution state, and emits role availability without artifact digests or raw identifiers. A trusted publisher and independent broker evidence adapter still need provisioning. A complete packet is not authentication, attribution, journal consistency, recovery success or execution permission. Issue #146 remains open; no recovery mutation was added.
