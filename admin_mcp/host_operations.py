@@ -179,14 +179,45 @@ class Host:
             integrity=db.execute('PRAGMA quick_check').fetchone()[0]
         return dict(resource=resource,objects=objects,integrity=integrity,bytes=path.stat().st_size,execution_effect='none')
 
+    @staticmethod
+    def _diagnostic_counts(lines):
+        """Distinguish nonempty error fields from harmless JSON key names."""
+        keys=('error','exception','timeout','failed','disk full')
+        counts=dict.fromkeys(keys,0)
+        structured=0
+        for line in lines:
+            try:
+                value=json.loads(line)
+            except (ValueError,TypeError,RecursionError):
+                value=None
+            if isinstance(value,dict):
+                structured+=1
+                errors=[v.lower() for k,v in value.items()
+                        if (k=="error_type" or k.endswith("_error_type"))
+                        and isinstance(v,str) and v.strip()]
+                statuses=[value.get(k) for k in ("status","engine_status","market_status",
+                          "account_snapshot_status","broker_journal_status")]
+                counts["error"]+=bool(errors)
+                counts["exception"]+=any("exception" in e for e in errors)
+                counts["timeout"]+=any("timeout" in e for e in errors)
+                counts["failed"]+=any(isinstance(v,str) and v.lower()=="failed" for v in statuses)
+                counts["disk full"]+=any("disk full" in e for e in errors)
+            else:
+                lower=line.lower()
+                for key in keys:
+                    counts[key]+=key in lower
+        return counts,structured
+
     def diagnostics(self,service,minutes=60):
         if service not in self.cfg['units'] or type(minutes) is not int or not 1<=minutes<=1440:
             raise ValueError('invalid diagnostic scope')
         result=run(['/usr/bin/journalctl','--no-pager','-u',service,'--since',f'{minutes} minutes ago','-n','3000','-o','cat'])
         lines=result.stdout.splitlines()
+        counts,structured=self._diagnostic_counts(lines)
         return dict(service=service,state=service_state(service),journal_status='readable' if lines else 'empty',
-            observed_lines=len(lines),bounded=True,counts={key:sum(key in line.lower() for line in lines)
-                for key in ('error','exception','timeout','failed','disk full')},execution_effect='none')
+            observed_lines=len(lines),structured_lines=structured,bounded=True,counts=counts,
+            count_semantics='structured_nonempty_error_fields_or_failed_status; unstructured_keyword_matches',
+            execution_effect='none')
 
     @contextmanager
     def lock(self):
