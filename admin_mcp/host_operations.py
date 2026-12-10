@@ -321,14 +321,15 @@ class Host:
             if ledger.exists():trusted(ledger)
             with closing(sqlite3.connect(ledger)) as db:
                 os.chmod(ledger,0o600);db.execute('PRAGMA synchronous=FULL')
-                db.execute('CREATE TABLE IF NOT EXISTS claims(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,operator TEXT NOT NULL,operation TEXT NOT NULL,claimed_at INTEGER NOT NULL,result TEXT,completed_at INTEGER)');db.commit()
+                db.execute('CREATE TABLE IF NOT EXISTS claims(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,operator TEXT NOT NULL,operation TEXT NOT NULL,claimed_at INTEGER NOT NULL,result TEXT,completed_at INTEGER,arguments_digest TEXT)');db.commit()
                 columns={row[1] for row in db.execute('PRAGMA table_info(claims)')}
                 if 'operator' not in columns:db.execute('ALTER TABLE claims ADD COLUMN operator TEXT')
                 if 'completed_at' not in columns:db.execute('ALTER TABLE claims ADD COLUMN completed_at INTEGER')
+                if 'arguments_digest' not in columns:db.execute('ALTER TABLE claims ADD COLUMN arguments_digest TEXT')
                 db.commit()
                 # Persist uncertainty BEFORE any host effect; a failed socket or
                 # process never authorizes replay of a consumed request.
-                with db:db.execute('INSERT INTO claims(request_id,fingerprint,operator,operation,claimed_at,result,completed_at) VALUES (?,?,?,?,?,NULL,NULL)',(request_id,fingerprint,self.operator,operation,int(self.clock())))
+                with db:db.execute('INSERT INTO claims(request_id,fingerprint,operator,operation,claimed_at,result,completed_at,arguments_digest) VALUES (?,?,?,?,?,NULL,NULL,?)',(request_id,fingerprint,self.operator,operation,int(self.clock()),digest(dict(operation=operation,arguments=arguments))))
                 try:
                     if operation in ('shell_run','shell_cancel'):
                         result=self.shell_effect(operation,arguments,request_id,fingerprint,plan_digest)
@@ -371,7 +372,10 @@ class Host:
     def effect(self,operation,args):
         if operation=='gold_release_register':
             from gold_release_registry import Registry
-            return Registry(self.root).register(**args)
+            registered=Registry(self.root).register(**args)
+            if registered.get('registered') is not True or registered.get('integrity_verified') is not True:
+                raise RuntimeError('Gold review registration postcondition unverified')
+            return dict(registered,review_status=registered['status'],status='succeeded',postcondition_verified=True)
         if operation=='host_service':
             before=service_state(args['service'])
             run(['/usr/bin/systemctl',args['action'],'--',args['service']],timeout=60)

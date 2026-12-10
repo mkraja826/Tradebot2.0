@@ -37,3 +37,7 @@ The registry now supports exact composite review policies binding the original b
 ## Backend transport and claim boundary
 
 The candidate contains a bounded root-peer backend dispatcher with strict Gold-only request schemas, an existing authenticated host-claim lookup, final state recheck under an adapter-owned exclusive boundary and a separate durable one-shot claim ledger. Ambiguous effects are never replayed. The test adapter is disposable and cannot establish real account state, checkpoint consistency or protective management. No operational adapter or daemon is installed. Before activation, independent review must establish exact claim-to-arguments binding, actual broker evidence, writer exclusion and verified operational handlers. Keep the branch unsigned until those requirements are met.
+
+## Exact root claim binding
+
+The root host receipt now persists a canonical digest of the operation and exact authorized arguments before any effect. Gold backend authorization compares that digest to the requested release, manifest and state, checks the operator and pending receipt, and rejects legacy unbound claims without inventing historical evidence. Registry registration receipts now use the existing host success schema while retaining review status. This is a source-level security change; no live ledger migration has run.
