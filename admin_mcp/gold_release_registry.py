@@ -14,6 +14,8 @@ POLICY=Path("/etc/recover-admin-v2/gold-release-policy.json")
 BASE_ROOT=Path("/opt/recover-gold/releases")
 STAGING_ROOT=Path("/opt/recover-gold/review-candidates")
 DOMAIN=b"recover-gold-demo-release-review-v1\0"
+COMPOSITE_DOMAIN=b"recover-gold-demo-composite-review-v1\0"
+OVERLAY_PATHS={"recover_trading/gold_v2_mark_runtime.py","recover_trading/gold_runtime_gate.py","tests/test_gold_runtime_gate_integration.py"}
 PATCH_PATHS={"recover_trading/gold_v2_episode.py","recover_trading/gold_v2_recovery.py","tests/test_gold_precision_recovery.py"}
 
 def hex_value(value,size):
@@ -57,9 +59,12 @@ def source_path(name):
     return name
 
 def validate_policy(p,commit,manifest_digest):
-    if type(p) is not dict or set(p)!={"version","symbol","environment","commit","manifest_sha256","base_release","base_manifest_sha256","patch_blobs","public_key_sha256"}:
+    fields={"version","symbol","environment","commit","manifest_sha256","base_release","base_manifest_sha256","patch_blobs","public_key_sha256"}
+    if type(p) is not dict or type(p.get("version")) is not int or p["version"] not in (1,2):
         raise ValueError("invalid Gold release policy")
-    if p["version"]!=1 or p["symbol"]!="XAUTUSD" or p["environment"]!="demo":
+    if p["version"]==2:fields|={"recovery_commit","recovery_review_manifest_sha256","runtime_overlay_blobs"}
+    if set(p)!=fields:raise ValueError("invalid Gold release policy fields")
+    if p["symbol"]!="XAUTUSD" or p["environment"]!="demo":
         raise ValueError("Gold demo policy required")
     if hex_value(p["commit"],40)!=commit or hex_value(p["manifest_sha256"],64)!=manifest_digest:
         raise PermissionError("candidate not provisioned")
@@ -69,6 +74,12 @@ def validate_policy(p,commit,manifest_digest):
     if type(p["patch_blobs"]) is not dict or set(p["patch_blobs"])!=PATCH_PATHS:
         raise ValueError("exact recovery patch required")
     for v in p["patch_blobs"].values():hex_value(v,40)
+    if p["version"]==2:
+        hex_value(p["recovery_commit"],40)
+        hex_value(p["recovery_review_manifest_sha256"],64)
+        if type(p["runtime_overlay_blobs"]) is not dict or set(p["runtime_overlay_blobs"])!=OVERLAY_PATHS:
+            raise ValueError("exact runtime overlay required")
+        for v in p["runtime_overlay_blobs"].values():hex_value(v,40)
     if p["public_key_sha256"] is not None:hex_value(p["public_key_sha256"],64)
     return p
 
@@ -101,13 +112,66 @@ def verify_package(base,candidate,p,*,trust=trusted):
     if actual!=set(after)|{"review-manifest.json"}:raise ValueError("unlisted file")
     return newraw,len(before),len(after)
 
+def verify_composite_package(base,candidate,recovery_manifest,p,*,trust=trusted):
+    """Bind the original recovery review and exact runtime overlay to one inventory."""
+    oldraw=bounded(base/"management-window-manifest.json",65536,trust)
+    recoveryraw=bounded(recovery_manifest,65536,trust)
+    newraw=bounded(candidate/"composite-review-manifest.json",65536,trust)
+    if (sha(oldraw)!=p["base_manifest_sha256"]
+        or sha(recoveryraw)!=p["recovery_review_manifest_sha256"]
+        or sha(newraw)!=p["manifest_sha256"]):
+        raise ValueError("composite manifest digest mismatch")
+    old,recovery,new=map(decode,(oldraw,recoveryraw,newraw))
+    common={"symbol":"XAUTUSD","scope":"demo_only","base_release":p["base_release"],
+            "base_manifest_sha256":p["base_manifest_sha256"],"deployment_authorized":False,
+            "signature_verified":False}
+    def exact_fields(doc,expected):
+        if type(doc) is not dict or set(doc)!=set(expected)|{"sha256"}:
+            raise ValueError("manifest fields mismatch")
+        if any(type(doc[k]) is not type(v) or doc[k]!=v for k,v in expected.items()):
+            raise ValueError("manifest binding mismatch")
+    exact_fields(recovery,dict(common,state="unsigned_review_only",patch_commit=p["recovery_commit"],
+                               patch_blobs=p["patch_blobs"]))
+    exact_fields(new,dict(common,schema_version=1,state="unsigned_composite_review_only",
+                          recovery_review_manifest_sha256=p["recovery_review_manifest_sha256"],
+                          recovery_commit=p["recovery_commit"],runtime_overlay_commit=p["commit"],
+                          recovery_patch_blobs=p["patch_blobs"],runtime_overlay_blobs=p["runtime_overlay_blobs"],
+                          independent_review_verified=False,execution_effect="none"))
+    before,intermediate,after=old["sha256"],recovery["sha256"],new["sha256"]
+    if any(type(x) is not dict or not 1<=len(x)<=512 for x in (before,intermediate,after)):
+        raise ValueError("invalid composite inventory")
+    if set(intermediate)!=set(before)|PATCH_PATHS or set(after)!=set(intermediate)|OVERLAY_PATHS:
+        raise ValueError("composite inventory mismatch")
+    for name,h in before.items():
+        if sha(bounded(base/source_path(name),2*1024*1024,trust))!=hex_value(h,64):
+            raise ValueError("baseline file mismatch")
+    for name,h in intermediate.items():
+        hex_value(h,64)
+        if name not in PATCH_PATHS and h!=before[name]:
+            raise ValueError("unexpected recovery source change")
+        if name not in OVERLAY_PATHS and h!=after[name]:
+            raise ValueError("recovery file not preserved")
+    for name,h in after.items():
+        raw=bounded(candidate/source_path(name),2*1024*1024,trust)
+        if sha(raw)!=hex_value(h,64):raise ValueError("composite file mismatch")
+        expected=p["runtime_overlay_blobs"].get(name,p["patch_blobs"].get(name))
+        if expected is not None and blob(raw)!=expected:raise ValueError("composite blob mismatch")
+    actual=set()
+    for entry in candidate.rglob("*"):
+        if entry.is_symlink():raise ValueError("symlink forbidden")
+        if entry.is_file():actual.add(entry.relative_to(candidate).as_posix())
+        elif not entry.is_dir():raise ValueError("unexpected file type")
+    if actual!=set(after)|{"composite-review-manifest.json"}:raise ValueError("unlisted composite file")
+    return newraw,len(before),len(after)
+
+
 def signature_verified(raw,signature,key,p):
     if p["public_key_sha256"] is None:return False
     if sha(key)!=p["public_key_sha256"] or len(signature)!=64:return False
     try:
         public=load_pem_public_key(key)
         if not isinstance(public,Ed25519PublicKey):return False
-        public.verify(signature,DOMAIN+raw)
+        public.verify(signature,(COMPOSITE_DOMAIN if p.get('version')==2 else DOMAIN)+raw)
         return True
     except (InvalidSignature,ValueError,TypeError):
         return False
@@ -123,11 +187,16 @@ class Registry:
         base=self.directory(self.base_root/p["base_release"])
         stage=self.directory(self.staging_root/commit)
         candidate=self.directory(stage/"package")
-        raw,nold,nnew=verify_package(base,candidate,p,trust=self.trust)
+        if p["version"]==2:
+            raw,nold,nnew=verify_composite_package(base,candidate,stage/"recovery-review-manifest.json",p,trust=self.trust)
+            signature_name="composite-review-manifest.sig"
+        else:
+            raw,nold,nnew=verify_package(base,candidate,p,trust=self.trust)
+            signature_name="review-manifest.sig"
         signed=False
         if p["public_key_sha256"] is not None:
             try:
-                signed=signature_verified(raw,bounded(stage/"review-manifest.sig",64,self.trust),
+                signed=signature_verified(raw,bounded(stage/signature_name,64,self.trust),
                     bounded(self.policy.parent/"gold-release-review.pub",8192,self.trust),p)
             except FileNotFoundError:pass
         registry=self.directory(self.root/"gold-release-registry")
