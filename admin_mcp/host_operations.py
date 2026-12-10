@@ -19,7 +19,7 @@ import time
 import uuid
 import approval_intent
 from admin_operation_spec import canonical,digest,check_intent
-from host_operation_spec import validate,patch_document,FIELDS,FORBIDDEN,IDENT
+from host_operation_spec import validate,patch_document,FIELDS,FORBIDDEN,IDENT,GOLD_MUTATIONS
 from vm_release import trusted
 
 CONFIG=Path('/etc/recover-admin-v2/host-operations.json')
@@ -235,8 +235,21 @@ class Host:
         from gold_release_registry import Registry
         return Registry(self.root).inspect(commit_sha,manifest_sha256)
 
+    def gold_control_observe(self,action,commit_sha,manifest_sha256):
+        from gold_control_client import Control
+        return Control().observe(action,commit_sha,manifest_sha256)
+
+    def gold_control_plan(self,operation,args):
+        from gold_control_client import Control
+        registry=self.gold_release_verify(args['commit_sha'],args['manifest_sha256'])
+        if not registry['registered']:raise PermissionError('Gold candidate not registered')
+        if operation in ('gold_release_deploy','gold_resume') and not registry['signature_verified']:
+            raise PermissionError('Gold release signature unverified')
+        return dict(registry=registry,control=Control().plan(operation,**args))
+
     def resource(self,operation,args):
         validate(operation,args)
+        if operation in GOLD_MUTATIONS:return self.gold_control_plan(operation,args)
         if operation=='gold_release_register':
             return self.gold_release_verify(**args)
         if operation=='shell_run':
@@ -319,6 +332,10 @@ class Host:
                 try:
                     if operation in ('shell_run','shell_cancel'):
                         result=self.shell_effect(operation,arguments,request_id,fingerprint,plan_digest)
+                    elif operation in GOLD_MUTATIONS:
+                        from gold_control_client import Control
+                        self.gold_control_plan(operation,arguments)
+                        result=Control().execute(operation,**arguments,request_id=request_id,fingerprint=fingerprint)
                     else:result=self.effect(operation,arguments)
                 except Exception as error:
                     result=dict(status='failed',execution_effect='host_effect_unconfirmed',error_type=type(error).__name__)
@@ -415,7 +432,7 @@ def serve(channel,cfg,operator,client_uid):
     from approval_rollback_ipc import read
     try:
         request=read(channel,65536);method=request.pop('method')
-        if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history','gold_release_verify'):raise ValueError('invalid host method')
+        if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history','gold_release_verify','gold_control_observe'):raise ValueError('invalid host method')
         host=Host(cfg);host.operator=operator
         result=getattr(host,method)(**request);response={'result':result}
     except Exception as error:response={'error':'host_operation_denied_or_unconfirmed','error_type':type(error).__name__}

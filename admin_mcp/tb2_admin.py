@@ -918,7 +918,41 @@ def gold_release_verify(commit_sha: str, manifest_sha256: str):
     raise RuntimeError('Gold registry requires authenticated host operation manager')
 
 
-TOOLS=(gold_release_register,gold_release_verify,gold_macro_status,gold_broker_evidence,gold_journal_consistency,gold_recovery_preview,gold_recovery_status,gold_control_status,gold_resume_preflight,gold_restart_preflight,release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+def gold_entry_pause(commit_sha: str, manifest_sha256: str, state_digest: str):
+    """Request a verified pause of new Gold demo entries; protective management must remain available."""
+    raise RuntimeError('Gold operation requires authenticated host and runtime backend')
+
+
+def gold_checkpoint(commit_sha: str, manifest_sha256: str, state_digest: str):
+    """Request a coordinated Gold checkpoint with verified exclusive control."""
+    raise RuntimeError('Gold operation requires authenticated host and runtime backend')
+
+
+def gold_release_deploy(commit_sha: str, manifest_sha256: str, state_digest: str):
+    """Request a verified Gold demo release switch, never an Admin connector release."""
+    raise RuntimeError('Gold operation requires authenticated host and runtime backend')
+
+
+def gold_release_rollback(commit_sha: str, manifest_sha256: str, state_digest: str):
+    """Request verified code-only Gold rollback; never restore stale trading records."""
+    raise RuntimeError('Gold operation requires authenticated host and runtime backend')
+
+
+def gold_resume(commit_sha: str, manifest_sha256: str, state_digest: str):
+    """Request verified Gold demo entry resume under the existing operating policy."""
+    raise RuntimeError('Gold operation requires authenticated host and runtime backend')
+
+def gold_reconcile(commit_sha: str, manifest_sha256: str):
+    """Observe authoritative Gold historical reconciliation and journal consistency without mutation."""
+    raise RuntimeError('Gold observation requires authenticated host and runtime backend')
+
+
+def gold_postdeploy_verify(commit_sha: str, manifest_sha256: str):
+    """Observe actual Gold runtime, account, control and journal postconditions."""
+    raise RuntimeError('Gold observation requires authenticated host and runtime backend')
+
+
+TOOLS=(gold_release_register,gold_release_verify,gold_entry_pause,gold_checkpoint,gold_release_deploy,gold_release_rollback,gold_resume,gold_reconcile,gold_postdeploy_verify,gold_macro_status,gold_broker_evidence,gold_journal_consistency,gold_recovery_preview,gold_recovery_status,gold_control_status,gold_resume_preflight,gold_restart_preflight,release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
@@ -929,7 +963,7 @@ def register(server, release_manager=None, operation_manager=None):
     mutations = {"apply_patch", "git_commit", "run_tests", "restart_service", "database_backup",
                  "create_snapshot", "disk_cleanup", "install_dependency",'start_service','stop_service',
                  'configure_engine','backup_host_database','cleanup_host_cache'}
-    mutations.update(('switch_source_branch','run_test_profile','gold_release_register'))
+    mutations.update(('switch_source_branch','run_test_profile','gold_release_register','gold_entry_pause','gold_checkpoint','gold_release_deploy','gold_release_rollback','gold_resume'))
     def approved(tool):
         @wraps(tool)
         def invoke(*args, **kwargs):
@@ -1000,6 +1034,16 @@ def register(server, release_manager=None, operation_manager=None):
                 if not re.fullmatch('[0-9a-f]{64}',manifest_sha256):raise ValueError('exact manifest digest required')
                 return operation_manager.inspect('gold_release_verify',dict(commit_sha=commit_sha,manifest_sha256=manifest_sha256))
             verify_gold.__name__='gold_release_verify';registered=verify_gold
+        if operation_manager is not None and tool.__name__ in ('gold_reconcile','gold_postdeploy_verify'):
+            def observation_handler(action):
+                def observe_gold(commit_sha:str,manifest_sha256:str):
+                    """Read authenticated Gold backend observations; never authorize a release."""
+                    ref(commit_sha)
+                    if not re.fullmatch('[0-9a-f]{64}',manifest_sha256):raise ValueError('exact manifest digest required')
+                    return operation_manager.inspect('gold_control_observe',dict(action=action,commit_sha=commit_sha,manifest_sha256=manifest_sha256))
+                observe_gold.__name__=action
+                return observe_gold
+            registered=observation_handler(tool.__name__)
         if tool.__name__ == 'project_blocker_report':
             def blocker_report():
                 return _project_blocker_report(operation_manager, release_manager)

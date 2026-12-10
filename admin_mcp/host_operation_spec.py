@@ -10,6 +10,8 @@ FIELDS={
     'host_cleanup':{'profile'},
     'gold_release_register':{'commit_sha','manifest_sha256'},
 }
+GOLD_MUTATIONS=('gold_entry_pause','gold_checkpoint','gold_release_deploy','gold_release_rollback','gold_resume')
+FIELDS.update({name:{'commit_sha','manifest_sha256','state_digest'} for name in GOLD_MUTATIONS})
 FIELDS.update(SHELL_FIELDS)
 IDENT=re.compile(r'[a-z][a-z0-9_-]{0,63}\Z')
 FORBIDDEN=re.compile(r'secret|password|credential|token|api.?key|private|account.?id|parent.?id',re.I)
@@ -40,6 +42,8 @@ def validate(operation,arguments):
     if operation=='host_service':
         if (not re.fullmatch(r'(?:recover-|tb2-)[a-zA-Z0-9_.@-]{1,100}\.service',arguments['service'])
                 or arguments['action'] not in ('start','stop','restart')):raise ValueError('invalid service action')
+    elif operation in GOLD_MUTATIONS:
+        if not re.fullmatch(r'[0-9a-f]{40}',arguments['commit_sha']) or any(not re.fullmatch(r'[0-9a-f]{64}',arguments[key]) for key in ('manifest_sha256','state_digest')):raise ValueError('exact Gold operation binding required')
     elif operation=='gold_release_register':
         if not re.fullmatch(r'[0-9a-f]{40}',arguments['commit_sha']) or not re.fullmatch(r'[0-9a-f]{64}',arguments['manifest_sha256']):raise ValueError('exact Gold review binding required')
     elif operation=='host_configure':
