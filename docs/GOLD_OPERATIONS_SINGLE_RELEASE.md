@@ -73,3 +73,7 @@ The observed active unit uses the final zzzzzz-recover-gold-project.conf overrid
 ## Cooperative maintenance integration
 
 The existing account owner lock is held across a stopped-service check, journal handle scan, and fresh GET-only demo evidence. Checkpoint and selector primitives share this guard. This integrates the currently observed one outstanding terminal replay case without claiming logical journal consistency or immunity to uncooperative writers. Tests use real flock and disposable journals, simulated systemd and broker evidence. The active old runtime has no entry gate; a safe initial stop/freeze and independent writer-exclusion proof remain commissioning requirements. No live stop, switch or broker mutation occurred.
+
+## Paused runtime startup and gate transition
+
+The existing release selector module now provisions only a missing or matching paused gate using its stable lock inode. Startup holds the gate's exclusive lock, verifies the stopped selected release under the cooperative maintenance boundary, releases the owner lock for runtime acquisition, starts the fixed service and checks effective runtime identity. Startup never unpauses entries. Resume is a separate exact gate-state CAS requiring a trusted independently verified readiness provider. This provider and actual daemon commissioning remain outstanding; simulated callbacks do not prove live readiness. No live startup or resume was performed.
