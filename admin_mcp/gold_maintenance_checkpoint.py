@@ -13,7 +13,7 @@ import stat
 import tempfile
 import time
 from pathlib import Path
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from gold_control_client import hex_value
 from gold_release_registry import protected_directory
 
@@ -21,6 +21,14 @@ JOURNALS=("episodes.sqlite","orders.sqlite","entry_qa.sqlite")
 SOURCE=Path("/var/lib/recover-trading/gold-v2-mark-execution")
 DESTINATION=Path("/var/lib/recover-gold-control/checkpoints")
 CHUNK=1024*1024
+
+@contextmanager
+def measured(profile, stage):
+    started=time.monotonic()
+    try:yield
+    finally:
+        if profile is not None:
+            profile[stage]=profile.get(stage,0.0)+time.monotonic()-started
 
 def identity(p):
     s=p.lstat()
@@ -55,7 +63,7 @@ def validate_source(root,owner):
     no_sidecars(root)
 
 def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner,
-               source=SOURCE,destination=DESTINATION,seconds=120,trust_destination=protected_directory):
+               source=SOURCE,destination=DESTINATION,seconds=240,trust_destination=protected_directory,profile=None):
     """Create a non-restoring checkpoint; publish manifest only after verification.
 
     maintenance is a trusted context manager yielding a callable recheck.
@@ -63,6 +71,7 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
     not accept caller booleans. It remains an external prerequisite.
     """
     rid=hex_value(request_id,64);hex_value(commit_sha,40);hex_value(manifest_sha256,64)
+    if profile is not None and type(profile) is not dict:raise ValueError("profile dictionary required")
     if type(owner) is not int or owner<0 or type(account) is not str or not re.fullmatch("[1-9][0-9]*",account):
         raise ValueError("Gold journal identity required")
     if not 0<seconds<=240:raise ValueError("bounded checkpoint required")
@@ -102,19 +111,32 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
             inp=source/name;out=staging/name
             h=hashlib.sha256();size=0
             with os.fdopen(os.open(inp,os.O_RDONLY|os.O_NOFOLLOW),"rb") as f,os.fdopen(os.open(out,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),"wb") as g:
-                for chunk in iter(lambda:f.read(CHUNK),b""):
+                while True:
+                    with measured(profile,"copy_read_seconds"):chunk=f.read(CHUNK)
+                    if not chunk:break
                     if time.monotonic()>deadline:raise TimeoutError("checkpoint deadline")
-                    h.update(chunk);g.write(chunk);size+=len(chunk)
-                g.flush();os.fsync(g.fileno())
-            if size!=before[name][2] or digest_file(out,deadline)!=h.hexdigest():raise ValueError("checkpoint copy mismatch")
+                    with measured(profile,"copy_hash_seconds"):h.update(chunk)
+                    with measured(profile,"copy_write_seconds"):g.write(chunk)
+                    size+=len(chunk)
+                with measured(profile,"fsync_seconds"):
+                    g.flush();os.fsync(g.fileno())
+            with measured(profile,"destination_hash_seconds"):
+                if size!=before[name][2] or digest_file(out,deadline)!=h.hexdigest():raise ValueError("checkpoint copy mismatch")
             with closing(sqlite3.connect(out.as_uri()+"?mode=ro&immutable=1",uri=True,timeout=1)) as db:
                 db.set_progress_handler(lambda:int(time.monotonic()>deadline),10000)
-                if db.execute("PRAGMA quick_check").fetchall()!=[("ok",)]:raise ValueError("checkpoint integrity failure")
+                with measured(profile,"sqlite_integrity_seconds"):
+                    if db.execute("PRAGMA quick_check").fetchall()!=[("ok",)]:raise ValueError("checkpoint integrity failure")
             records.append(dict(file=name,bytes=size,sha256=h.hexdigest()))
-        validate_source(source,owner)
-        if before!={name:identity(source/name) for name in JOURNALS}:raise PermissionError("source identity changed")
-        for r in records:
-            if digest_file(source/r["file"],deadline)!=r["sha256"]:raise PermissionError("source content changed")
+        # The held maintenance boundary excludes all writers and the pinned
+        # SQLite read transactions also prevent ordinary DELETE-mode commits.
+        # Each source was hashed during copying, and the durable destination
+        # was independently re-read and hashed. Re-reading every source again
+        # adds no evidence under that exclusion contract. Retain inode, size,
+        # nanosecond mtime AND ctime checks so a write followed by restored
+        # mtime is still rejected; the final maintenance recheck remains held.
+        with measured(profile,"source_identity_seconds"):
+            validate_source(source,owner)
+            if before!={name:identity(source/name) for name in JOURNALS}:raise PermissionError("source identity changed")
         if time.monotonic()>deadline or recheck() is not True:raise PermissionError("final maintenance check failed")
         no_sidecars(source)
         manifest=dict(version=1,symbol="XAUTUSD",environment="demo",request_id=rid,

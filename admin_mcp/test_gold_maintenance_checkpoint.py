@@ -34,6 +34,39 @@ class Tests(unittest.TestCase):
         for name in JOURNALS:self.assertEqual((self.dest/R/name).read_bytes(),old[name])
         self.assertEqual((self.dest/R).stat().st_mode&0o777,0o700)
         self.assertGreaterEqual(self.calls,3)
+    def test_phase_profile_preserves_verified_copy(self):
+        profile={}
+        result=self.run_checkpoint(profile=profile)
+        self.assertTrue(result["integrity_verified"])
+        self.assertEqual(set(profile),{"copy_read_seconds","copy_write_seconds","copy_hash_seconds",
+            "fsync_seconds","destination_hash_seconds","sqlite_integrity_seconds","source_identity_seconds"})
+        self.assertTrue(all(type(v) is float and v>=0 for v in profile.values()))
+    def test_profile_records_failed_phase(self):
+        profile={}
+        with patch.object(checkpoint_module,"digest_file",side_effect=TimeoutError("fixture timeout")):
+            with self.assertRaises(TimeoutError):self.run_checkpoint(profile=profile)
+        self.assertIn("destination_hash_seconds",profile)
+        self.assertEqual(list(self.dest.iterdir()),[])
+    def test_source_rewrite_with_restored_mtime_is_rejected(self):
+        real=checkpoint_module.digest_file
+        source=self.src/"episodes.sqlite"
+        old=source.stat()
+        def rewrite(path,deadline):
+            value=real(path,deadline)
+            if path.name=="episodes.sqlite":
+                # Simulate an out-of-protocol writer closing its descriptor.
+                # Even restoring mtime cannot restore the inode's ctime.
+                with source.open("r+b") as f:
+                    f.seek(-1,2);byte=f.read(1);f.seek(-1,2);f.write(bytes([byte[0]^1]));f.flush();os.fsync(f.fileno())
+                os.utime(source,ns=(old.st_atime_ns,old.st_mtime_ns))
+            return value
+        with patch.object(checkpoint_module,"digest_file",side_effect=rewrite):
+            with self.assertRaises(PermissionError):self.run_checkpoint()
+        self.assertEqual(list(self.dest.iterdir()),[])
+    def test_destination_corruption_is_rejected(self):
+        with patch.object(checkpoint_module,"digest_file",return_value="0"*64):
+            with self.assertRaises(ValueError):self.run_checkpoint()
+        self.assertEqual(list(self.dest.iterdir()),[])
     def test_no_maintenance_no_copy(self):
         self.ok=False
         with self.assertRaises(PermissionError):self.run_checkpoint()
