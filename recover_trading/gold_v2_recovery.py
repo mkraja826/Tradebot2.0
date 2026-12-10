@@ -39,14 +39,47 @@ def numeric_receipt(broker,local,*,client_id,account,product_id,side,size,reduce
     return r
 
 
+def replay_precision_rejected(seed, at, evidence):
+    """Offline revalidation of a previously price-rejected observation."""
+    from .gold_v2_episode import reconcile
+    account=str(seed.get("account_id"))
+    pid=seed.get("product_id")
+    r=evidence["receipt"]; snapshot=evidence["snapshot"]
+    if not account.isdigit() or str(r.get("user_id"))!=account:
+        return None
+    positions=snapshot["positions"]; legs=snapshot["active_orders"]
+    if len(positions)!=1 or len(legs)!=2:
+        return None
+    for row in positions+legs:
+        if str(row.get("user_id"))!=account or str(row.get("product_id"))!=str(pid):
+            return None
+    for leg in legs:
+        if (leg.get("reduce_only") is not True or leg.get("bracket_order") is not True
+            or leg.get("stop_trigger_method")!="mark_price"
+            or leg.get("side")!=("sell" if seed["side"]=="buy" else "buy")):
+            return None
+        kind=leg.get("stop_order_type")
+        field={"stop_loss_order":"stop_loss","take_profit_order":"take_profit"}.get(kind)
+        if field is None or d(leg["stop_price"])!=d(seed[field]):
+            return None
+    result=reconcile(seed,r,evidence["fills"],evidence["reductions"],
+                     snapshot,now=at,complete=evidence["complete"])
+    return result if result["status"]=="owned_open" else None
+
 def known_brackets(episodes,seed):
     """Only bracket IDs from previously verified, owned episode snapshots."""
-    rows=episodes.db.execute("""SELECT observed_at,result FROM gold_v2_episode_observations
-        WHERE client_id=? ORDER BY observed_at""",(seed["client_id"],))
+    rows=episodes.db.execute("""SELECT observed_at,result,evidence FROM gold_v2_episode_observations
+        WHERE client_id=? AND json_extract(result,'$.status') IN
+        ('owned_open','entry_price_unverified') ORDER BY observed_at""",(seed["client_id"],))
     known={}
-    for at,raw in rows:
+    for at,raw,evidence in rows:
         result=json.loads(raw)
-        if result.get("status")!="owned_open":continue
+        if result.get("status")=="entry_price_unverified":
+            try:
+                result=replay_precision_rejected(seed,at,json.loads(evidence))
+            except (KeyError,ValueError,TypeError,ArithmeticError,AttributeError):
+                continue
+        if result is None or result.get("status")!="owned_open":continue
         for oid,kind,trigger,remaining in result["identity"]["legs"]:
             if kind not in ("stop_loss_order","take_profit_order"):continue
             old=known.get(oid)
