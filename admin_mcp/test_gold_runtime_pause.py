@@ -24,6 +24,7 @@ class RuntimePauseTests(unittest.TestCase):
             active_orders_complete=True,complete_fill_history=True,observed_at=f.now,
             unresolved_order_count=0,pending_management_count=0,outstanding_episodes=0,outstanding_episodes_after_read=0,
             recovery_replay_status='no_outstanding_episodes',position_state='flat',bracket_state='no_orders_observed',
+            journal_reconciliation_verified=True,
             broker_evidence_digest='e'*64)
         self.release=dict(symbol='XAUTUSD',environment='demo',commit_sha=C,manifest_sha256=M,
             base_manifest_sha256='f'*64,integrity_verified=True,signature_verified=True,registered=True)
@@ -38,6 +39,9 @@ class RuntimePauseTests(unittest.TestCase):
         self.adapter=RuntimeAdapter(C,M,account='123',owner=f.uid,maintenance=no_stopped_context,
             source=f.source,clock=lambda:f.now,runtime=f.observer,
             registry=SimpleNamespace(inspect=lambda *a:dict(self.release)),probe=probe)
+        # This fixture isolates the gate/identity path. Real target inventory
+        # verification is exercised by test_gold_release_backend.
+        self.adapter.verify_target=lambda *a:True
         self.backend=Backend(self.adapter,f.root/'backend.sqlite',claim=lambda *a:self.authorized,clock=lambda:f.now)
         self.backend.initialize()
         self.client=Control(call=lambda method,**kw:self.backend.dispatch(dict(method=method,**kw),peer_uid=0),clock=lambda:f.now)

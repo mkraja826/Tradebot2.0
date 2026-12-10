@@ -103,6 +103,10 @@ def probe(env,root):
             if any(str(r.get("user_id"))!=account for r in reductions):raise ValueError("wrong reduction account")
             end=snapshot()
             result=reconcile(seed,receipt,fills,reductions,end,now=int(time.time()),complete=complete)
+            latest=ep.execute('SELECT result FROM gold_v2_episode_observations WHERE client_id=? ORDER BY observed_at DESC LIMIT 1',(cid,)).fetchone()
+            stored=json.loads(latest[0]) if latest else None
+            out['journal_reconciliation_verified']=(result.get('status')=='owned_open' and type(stored) is dict
+                and all(stored.get(k)==result.get(k) for k in ('status','client_id','size','entry_price','fill_ids')))
             out.update(recovery_replay_status=result["status"],complete_fill_history=complete,
                        historical_legs=len(known),authenticated_reductions=len(reductions),
                        outstanding_episodes_after_read=len(outstanding(episodes)))
@@ -119,6 +123,7 @@ def probe(env,root):
             out['outstanding_episodes_after_read']=len(outstanding(episodes))
             if not seeds:
                 out['recovery_replay_status']='no_outstanding_episodes'
+                out['journal_reconciliation_verified']=out['outstanding_episodes_after_read']==0 and complete is True
                 evidence=dict(account=account,product_id=pid,fills=fills,positions=end['positions'],
                               active_orders=end['active_orders'],outstanding_episodes=0)
                 out['broker_evidence_digest']=hashlib.sha256(json.dumps(evidence,sort_keys=True,

@@ -17,7 +17,8 @@ from operation_ipc import call
 class ReplyBudgetTests(unittest.TestCase):
     def test_checkpoint_budget_retains_kernel_reply_verification(self):
         import struct
-        for method,operation,budget in [('execute','gold_checkpoint',600),('plan','gold_checkpoint',240),
+        for method,operation,budget in [('execute','gold_checkpoint',600),('execute','gold_release_deploy',600),
+                                        ('execute','gold_release_rollback',600),('plan','gold_checkpoint',240),
                                         ('execute','gold_resume',240),('status',None,240)]:
             with self.subTest(method=method,operation=operation):
                 channel=MagicMock();channel.__enter__.return_value=channel

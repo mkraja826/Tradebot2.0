@@ -79,16 +79,22 @@ def maintenance(*,account,owner,probe,source=SOURCE,locks=LOCK_ROOT,
             validate_source(source,owner)
             if scan(source):return False
             return True
-        def recheck():
+        def recheck(*,force=False):
+            previous=recheck.evidence
             recheck.evidence=None
             if local_check() is not True:return False
-            evidence=probe()
+            # Reuse only a still-fresh authenticated proof inside THIS held
+            # stopped-owner-lock context. Never reuse across acquisition or
+            # skip the local writer/service/inode checks. Final callers can
+            # explicitly require a new independent broker observation.
+            evidence=previous if not force and flat_evidence(previous,clock) else probe()
             if not flat_evidence(evidence,clock):return False
             if evidence.get('account_identity_sha256')!=hashlib.sha256(account.encode()).hexdigest():return False
             if local_check() is not True:return False
             recheck.evidence=json.loads(json.dumps(evidence,allow_nan=False))
             return True
         recheck.local_check=local_check
+        recheck.fresh=lambda:recheck(force=True)
         recheck.evidence=None
         if recheck() is not True:raise PermissionError("maintenance prerequisites unverified")
         yield recheck

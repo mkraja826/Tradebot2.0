@@ -31,7 +31,7 @@ def render(root,release,commit=None,manifest=None):
     if release!=BASELINE:
         hex_value(manifest,64)
         argv=(PYTHON,*BASE_ARGS,"--entry-gate-commit",commit,"--entry-gate-manifest",manifest)
-        lines+=["ExecStart=","ExecStart="+" ".join(argv)]
+        lines+=["Environment=PYTHONDONTWRITEBYTECODE=1","ExecStart=","ExecStart="+" ".join(argv)]
     return ("\n".join(lines)+"\n").encode("ascii")
 
 def systemctl(*args):
@@ -109,8 +109,9 @@ def select(*,commit,manifest,expected_selector_sha256,direction,maintenance,veri
                                (PYTHON,*BASE_ARGS,"--entry-gate-commit",commit,"--entry-gate-manifest",manifest))
         import re
         argv=re.findall(r"argv\[\]=([^;{}]+?)\s*;",after.get("ExecStart",""))
+        final_check=getattr(recheck,'fresh',recheck)
         if (not stopped(after) or after.get("WorkingDirectory")!=str(root/target)
-                or actual!=new or argv!=[expected_argv] or recheck() is not True):
+                or actual!=new or argv!=[expected_argv] or final_check() is not True):
             raise RuntimeError("selector effect unconfirmed; do not start or retry")
         return dict(symbol="XAUTUSD",environment="demo",selected_release=target,
                     previous_release=prior,selector_sha256=sha(new),selector_verified=True,

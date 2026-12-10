@@ -1,4 +1,4 @@
-"""Gold backend request boundary. No production adapter or daemon is installed.
+"""Gold backend request boundary and fixed operational adapters.
 
 The host controller has already persisted its authenticated one-shot claim.
 A separately reviewed adapter must derive state and hold a writer/control
@@ -99,6 +99,10 @@ class RuntimeObservation:
         args=(process/'cmdline').read_bytes().split(b'\0')
         if args[-1:]==[b'']:args.pop()
         if args!=[s.encode() for s in expected]:raise PermissionError('runtime argv mismatch')
+        # Check only this non-secret operational setting; never return or log
+        # the process environment (which also contains private credentials).
+        if b'PYTHONDONTWRITEBYTECODE=1' not in (process/'environ').read_bytes().split(b'\0'):
+            raise PermissionError('immutable release bytecode policy missing')
         declared=re.findall(r'argv\[\]=([^;{}]+?)\s*;',before.get('ExecStart',''))
         if declared!=[' '.join(expected)]:raise PermissionError('runtime unit argv mismatch')
         uids=[line.split()[1:] for line in (process/'status').read_text().splitlines() if line.startswith('Uid:')]
@@ -291,26 +295,234 @@ class RuntimeAdapter(MaintenanceAdapter):
     Dependencies are root-provisioned components, never tool arguments. The
     actual entry gate performs its final CAS under the entry-dispatch lock.
     Resume additionally requires the protected review/reporting providers.
-    Release activation stays denied until its integration is ready.
+    Release actions require reviewed stopped/paused preconditions and retain
+    the entry pause through startup, reconciliation and reporting initialization.
     """
-    def __init__(self,*args,runtime,registry,probe,review=None,reporting=None,**kw):
+    def __init__(self,*args,runtime,registry,probe,review=None,reporting=None,ledger=None,
+                 unit_dir=None,release_trust=trusted,release_directory=None,startup_seconds=90,**kw):
         super().__init__(*args,**kw)
+        from gold_release_switch import UNIT_DIR
+        from gold_release_registry import protected_directory
         self.runtime=runtime;self.registry=registry;self.probe=probe
         self.review=review;self.reporting=reporting
+        self.ledger=runtime.gate.root/'receipts.sqlite' if ledger is None else Path(ledger)
+        self.unit_dir=Path(UNIT_DIR if unit_dir is None else unit_dir)
+        self.release_trust=release_trust
+        self.release_directory=protected_directory if release_directory is None else release_directory
+        if type(startup_seconds) is not int or not 1<=startup_seconds<=120:raise ValueError('bounded startup required')
+        self.startup_seconds=startup_seconds
         self.operation=None;self.capture=None;self.operation_inode=None
         if (runtime.account!=self.account or runtime.owner!=self.owner
                 or runtime.gate.commit!=self.commit or runtime.gate.manifest!=self.manifest):
             raise PermissionError('runtime configuration scope mismatch')
 
-    def live_capture(self,expected,*,inspector=None):
-        from gold_maintenance_boundary import flat_evidence
-        self.scope(expected)
+    def release_report(self):
         release=self.registry.inspect(self.commit,self.manifest)
         if (type(release) is not dict or any(release.get(k) is not True for k in
                 ('integrity_verified','signature_verified','registered'))
                 or release.get('symbol')!='XAUTUSD' or release.get('environment')!='demo'
                 or release.get('commit_sha')!=self.commit or release.get('manifest_sha256')!=self.manifest):
             raise PermissionError('signed registered Gold release required')
+        hex_value(release.get('base_manifest_sha256'),64)
+        return release
+
+    def review_report(self,release):
+        if self.review is None:raise PermissionError('independent operational review required')
+        report=self.review.inspect(release['base_manifest_sha256'])
+        if (type(report) is not dict or report.get('independent_review_verified') is not True
+                or report.get('deployment_authorized') is not False or report.get('execution_effect')!='none'):
+            raise PermissionError('independent operational review unverified')
+        hex_value(report.get('review_sha256'),64)
+        return report
+
+    def journal_compatible(self):
+        import ast
+        from gold_release_switch import BASELINE,release_name
+        from gold_release_registry import bounded
+        classes=[]
+        for release in (BASELINE,release_name(self.commit)):
+            path=self.runtime.releases/release/'recover_trading/gold_v2_episode.py'
+            tree=ast.parse(bounded(path,2*1024*1024,self.release_trust))
+            nodes=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='EpisodeJournal']
+            if len(nodes)!=1:raise ValueError('exact episode journal class required')
+            classes.append(ast.dump(nodes[0],include_attributes=False))
+        if classes[0]!=classes[1]:raise PermissionError('code-only journal compatibility not established')
+        return True
+
+    def selector_state(self):
+        from gold_release_switch import unit_state,BASELINE,release_name,read_selector,render,SELECTOR,PYTHON,BASE_ARGS
+        from gold_release_registry import sha
+        state=unit_state(self.runtime.call);directory=state.get('WorkingDirectory')
+        names=[n for n in (BASELINE,release_name(self.commit)) if directory==str(self.runtime.releases/n)]
+        if len(names)!=1:raise PermissionError('unrecognized Gold selector')
+        name=names[0];raw,_=read_selector(self.unit_dir/SELECTOR,self.release_trust)
+        if raw!=render(self.runtime.releases,name,self.commit,self.manifest):raise PermissionError('selector bytes mismatch')
+        args=(PYTHON,*BASE_ARGS) if name==BASELINE else (PYTHON,*BASE_ARGS,'--entry-gate-commit',self.commit,'--entry-gate-manifest',self.manifest)
+        if re.findall(r'argv\[\]=([^;{}]+?)\s*;',state.get('ExecStart',''))!=[' '.join(args)]:
+            raise PermissionError('effective selector argv mismatch')
+        return state,name,sha(raw)
+
+    def verify_target(self,target,name,commit,manifest):
+        from gold_release_switch import BASELINE,release_name
+        from gold_release_registry import bounded,decode,sha,source_path
+        if commit!=self.commit or manifest!=self.manifest:raise PermissionError('target binding mismatch')
+        report=self.release_report();target=Path(target)
+        if name not in (BASELINE,release_name(commit)) or target!=self.runtime.releases/name:
+            raise PermissionError('fixed target release required')
+        self.release_directory(target)
+        filename='management-window-manifest.json' if name==BASELINE else 'composite-review-manifest.json'
+        raw=bounded(target/filename,65536,self.release_trust)
+        if sha(raw)!=(report['base_manifest_sha256'] if name==BASELINE else manifest):
+            raise PermissionError('installed target manifest mismatch')
+        doc=decode(raw);files=doc.get('sha256')
+        if type(files) is not dict or not 1<=len(files)<=512:raise ValueError('bounded target inventory required')
+        for path,value in files.items():
+            path=source_path(path)
+            if sha(bounded(target/path,2*1024*1024,self.release_trust))!=hex_value(value,64):
+                raise PermissionError('installed target file mismatch')
+        if name!=BASELINE:
+            actual=set()
+            for path in target.rglob('*'):
+                if path.is_symlink():raise PermissionError('target symlink forbidden')
+                if path.is_file():actual.add(path.relative_to(target).as_posix())
+                elif not path.is_dir():raise PermissionError('unexpected target file type')
+            if actual!=set(files)|{filename}:raise PermissionError('unlisted target file')
+        return True
+
+    def verify_started(self,pid,target,commit,manifest):
+        from gold_release_switch import release_name
+        if (target!=self.runtime.releases/release_name(self.commit) or commit!=self.commit or manifest!=self.manifest):
+            return False
+        end=time.monotonic()+self.startup_seconds
+        while True:
+            try:
+                observed=self.runtime.inspect_locked()
+                if observed['process_id']==pid and observed['gate']['paused'] is True:return True
+            except (OSError,ValueError,RuntimeError,TypeError,KeyError):pass
+            if time.monotonic()>=end:return False
+            time.sleep(min(.25,max(0,end-time.monotonic())))
+
+    def apply_release(self,expected,*,state_digest,request_id,fingerprint):
+        from gold_release_switch import select,prepare_paused_gate,start_paused,BASELINE,release_name,stopped
+        import fcntl
+        hex_value(request_id,64);hex_value(fingerprint,64);hex_value(state_digest,64)
+        self.check_operation(expected)
+        if self.capture is None or self.capture['state_digest']!=state_digest:
+            raise PermissionError('fresh held release observation required')
+        planned=self.capture;current=self.release_capture(expected)
+        raw={k:current[k] for k in ('checks','evidence_digest')}
+        if digest(dict(expected,**raw))!=state_digest:raise PermissionError('release state changed')
+        action=expected['action'];gate=self.runtime.gate
+        if action=='gold_release_deploy':
+            if planned['mode']!='finish_paused':
+                prepare_paused_gate(gate,maintenance=self.held)
+                if planned['mode']=='select_and_start':
+                    select(commit=self.commit,manifest=self.manifest,expected_selector_sha256=planned['selector_sha256'],
+                        direction='deploy',maintenance=self.held,verify_release=self.verify_target,
+                        root=self.runtime.releases,unit_dir=self.unit_dir,call=self.runtime.call,
+                        trust=self.release_trust,directory=self.release_directory)
+                elif planned['mode']!='start_selected':raise PermissionError('unsupported deployment source')
+                # Do not retain the owner lock while the new runtime must
+                # acquire that same lock itself.
+                start_paused(gate=gate,verify_release=self.verify_target,maintenance=self.held,
+                    verify_runtime=self.verify_started,root=self.runtime.releases,call=self.runtime.call)
+            with gate._locked(fcntl.LOCK_EX):
+                capture=self.live_capture(binding('gold_postdeploy_verify',self.commit,self.manifest),
+                                          inspector=self.runtime.inspect_locked)
+                account=capture['account']
+                if (not all(capture['checks'].values()) or account['outstanding_episodes']!=0
+                        or account['position_state']!='flat' or capture['runtime']['gate']['paused'] is not True):
+                    raise RuntimeError('started runtime is not independently reconciled')
+                try:session=self.reporting.inspect()
+                except FileNotFoundError:session=None
+                if type(session) is not dict or session.get('initialized') is not True:
+                    self.reporting.initialize(request_id=request_id,
+                        checkpoint_manifest_sha256=planned['checkpoint']['checkpoint_manifest_sha256'])
+                    session=self.reporting.inspect()
+                wanted=dict(initialized=True,symbol='XAUTUSD',environment='demo',commit_sha=self.commit,
+                    manifest_sha256=self.manifest,account_identity_sha256=hashlib.sha256(self.account.encode()).hexdigest(),
+                    trading_authorized=False,execution_effect='none')
+                if type(session) is not dict or any(type(session.get(k)) is not type(v) or session[k]!=v for k,v in wanted.items()):
+                    raise RuntimeError('fresh reporting initialization unverified')
+                hex_value(session.get('reporting_digest'),64)
+            if self.runtime.inspect()['gate']['paused'] is not True:raise RuntimeError('deployment entry pause unverified')
+            self.check_operation(expected)
+            return dict(execution_effect=EFFECTS[action],postcondition_verified=True)
+        if action!='gold_release_rollback':raise PermissionError('unsupported release effect')
+        if planned['mode']=='select_baseline':
+            select(commit=self.commit,manifest=self.manifest,expected_selector_sha256=planned['selector_sha256'],
+                direction='rollback',maintenance=self.held,verify_release=self.verify_target,
+                root=self.runtime.releases,unit_dir=self.unit_dir,call=self.runtime.call,
+                trust=self.release_trust,directory=self.release_directory)
+        elif planned['mode']!='already_baseline':raise PermissionError('unsupported rollback source')
+        state,name,_=self.selector_state()
+        if name!=BASELINE or not stopped(state) or self.verify_target(self.runtime.releases/BASELINE,BASELINE,self.commit,self.manifest) is not True:
+            raise RuntimeError('code-only rollback postcondition unverified')
+        self.check_operation(expected)
+        return dict(execution_effect=EFFECTS[action],postcondition_verified=True)
+
+    def stopped_release_capture(self,expected):
+        from gold_release_switch import stopped,BASELINE,release_name
+        from gold_maintenance_boundary import flat_evidence
+        self.scope(expected);release=self.release_report();review=self.review_report(release)
+        action=expected['action']
+        if action=='gold_release_deploy' and not callable(getattr(self.reporting,'initialize',None)):
+            raise PermissionError('reporting initialization provider required')
+        with self.held() as guard:
+            before=self.journals();state,name,selector=self.selector_state()
+            if not stopped(state):raise PermissionError('verified stopped runtime required')
+            raw=getattr(guard,'evidence',None)
+            if not flat_evidence(raw,self.clock):raise PermissionError('fresh flat account evidence required')
+            broker=hex_value(raw.get('broker_evidence_digest'),64)
+            checkpoint=verified_checkpoint(self.ledger,self.destination,self.source,self.commit,self.manifest,
+                trust=self.release_trust,require_source_match=action=='gold_release_deploy' and name==BASELINE)
+            self.journal_compatible()
+            self.verify_target(self.runtime.releases/BASELINE,BASELINE,self.commit,self.manifest)
+            self.verify_target(self.runtime.releases/release_name(self.commit),release_name(self.commit),self.commit,self.manifest)
+            policy=self.runtime.gate.root/'entry.json';gate=None
+            if os.path.lexists(policy):
+                gate=self.runtime.gate.observe()
+                if gate['paused'] is not True:raise PermissionError('entry gate must remain paused')
+            elif name!=BASELINE:raise PermissionError('candidate entry gate missing')
+            if (before!=self.journals() or guard.local_check() is not True
+                    or self.selector_state()!=(state,name,selector) or not flat_evidence(raw,self.clock)):
+                raise PermissionError('release preflight state changed')
+            mode=('select_and_start' if name==BASELINE else 'start_selected') if action=='gold_release_deploy' else ('select_baseline' if name==release_name(self.commit) else 'already_baseline')
+            evidence=digest(dict(source=before,broker=broker,selector=selector,unit=state,gate=gate,
+                review=review['review_sha256'],checkpoint=checkpoint['checkpoint_manifest_sha256'],mode=mode))
+            return dict(checks={k:True for k in CHECKS[action]},evidence_digest=evidence,mode=mode,
+                        selector_sha256=selector,checkpoint=checkpoint,review=review['review_sha256'])
+
+    def release_capture(self,expected):
+        from gold_release_switch import release_name
+        state,name,selector=self.selector_state()
+        if (expected['action']=='gold_release_deploy' and name==release_name(self.commit)
+                and state.get('ActiveState')=='active' and state.get('SubState')=='running'):
+            # Independently recover missing postconditions without repeating
+            # a release selection or starting an already active runtime.
+            release=self.release_report();review=self.review_report(release)
+            if not callable(getattr(self.reporting,'initialize',None)):raise PermissionError('reporting provider required')
+            current=self.live_capture(binding('gold_postdeploy_verify',self.commit,self.manifest))
+            account=current['account']
+            if (not all(current['checks'].values()) or account['outstanding_episodes']!=0
+                    or account['position_state']!='flat' or current['runtime']['gate']['paused'] is not True):
+                raise PermissionError('reconciled paused candidate required')
+            checkpoint=verified_checkpoint(self.ledger,self.destination,self.source,self.commit,self.manifest,
+                trust=self.release_trust,require_source_match=False)
+            self.journal_compatible()
+            self.verify_target(self.runtime.releases/name,name,self.commit,self.manifest)
+            evidence=digest(dict(runtime=current['runtime'],account=current['evidence_digest'],
+                selector=selector,review=review['review_sha256'],checkpoint=checkpoint['checkpoint_manifest_sha256'],mode='finish_paused'))
+            return dict(checks={k:True for k in CHECKS[expected['action']]},evidence_digest=evidence,
+                mode='finish_paused',selector_sha256=selector,checkpoint=checkpoint,review=review['review_sha256'])
+        return self.stopped_release_capture(expected)
+
+    def live_capture(self,expected,*,inspector=None):
+        from gold_maintenance_boundary import flat_evidence
+        from gold_release_switch import release_name
+        self.scope(expected)
+        release=self.release_report()
+        self.verify_target(self.runtime.releases/release_name(self.commit),release_name(self.commit),self.commit,self.manifest)
         inspect=self.runtime.inspect if inspector is None else inspector
         first=inspect();raw=self.probe()
         wanted=dict(symbol='XAUTUSD',environment='demo',journal_read_only=True,broker_requests='GET only',
@@ -337,12 +549,10 @@ class RuntimeAdapter(MaintenanceAdapter):
             if (raw['outstanding_episodes']!=0 or not flat_evidence(raw,self.clock)
                     or after['gate']['paused'] is not True or after.get('controller_status') not in
                     ('entry_scanning_paused','entry_boundary_already_observed','no_candidate')
+                    or raw.get('journal_reconciliation_verified') is not True
                     or self.review is None or self.reporting is None):
                 raise PermissionError('reconciled paused runtime and reviewed reporting session required')
-            review=self.review.inspect(base)
-            if (review.get('independent_review_verified') is not True or review.get('deployment_authorized') is not False
-                    or review.get('execution_effect')!='none'):
-                raise PermissionError('independent operational review unverified')
+            review=self.review_report(release)
             review_digest=hex_value(review.get('review_sha256'),64)
             session=self.reporting.inspect()
             wanted_session=dict(initialized=True,symbol='XAUTUSD',environment='demo',commit_sha=self.commit,
@@ -355,13 +565,19 @@ class RuntimeAdapter(MaintenanceAdapter):
         identity={k:after[k] for k in ('process_id','process_start_ticks','gate')}
         evidence=digest(dict(runtime=identity,broker=broker,base_manifest=base,review=review_digest,
                              reporting=reporting_digest,commit=self.commit,manifest=self.manifest))
-        return dict(checks={k:True for k in CHECKS[expected['action']]},evidence_digest=evidence,
-                    runtime=identity)
+        checks={k:True for k in CHECKS[expected['action']]}
+        if expected['action'] in ('gold_reconcile','gold_postdeploy_verify') and raw.get('journal_reconciliation_verified') is not True:
+            for key in ('journal_consistency','reconciled'):
+                if key in checks:checks[key]=False
+        return dict(checks=checks,evidence_digest=evidence,runtime=identity,account=raw)
 
     def observe(self,expected):
         if expected.get('action')=='gold_checkpoint':return super().observe(expected)
-        if expected.get('action') not in ('gold_entry_pause','gold_resume'):raise PermissionError('effect integration incomplete')
-        capture=self.live_capture(expected)
+        if expected.get('action') in ('gold_release_deploy','gold_release_rollback'):
+            capture=self.release_capture(expected)
+        elif expected.get('action') in ('gold_entry_pause','gold_resume','gold_reconcile','gold_postdeploy_verify'):
+            capture=self.live_capture(expected)
+        else:raise PermissionError('effect integration incomplete')
         raw={k:capture[k] for k in ('checks','evidence_digest')}
         if self.operation==expected:
             self.capture=dict(capture,state_digest=digest(dict(expected,**raw)))
@@ -371,7 +587,7 @@ class RuntimeAdapter(MaintenanceAdapter):
     def exclusive(self,expected):
         import fcntl
         self.scope(expected)
-        if self.operation is not None or expected['action'] not in ('gold_checkpoint','gold_entry_pause','gold_resume'):
+        if self.operation is not None or expected['action'] not in MUTATIONS:
             raise PermissionError('unsupported or nested operation')
         gate=self.runtime.gate;gate.trust_root(gate.root)
         # Provisioned alongside the existing stable entry lock. No caller can
@@ -400,6 +616,8 @@ class RuntimeAdapter(MaintenanceAdapter):
             result=super().apply(expected,state_digest=state_digest,request_id=request_id,fingerprint=fingerprint)
             self.check_operation(expected)
             return result
+        if expected['action'] in ('gold_release_deploy','gold_release_rollback'):
+            return self.apply_release(expected,state_digest=state_digest,request_id=request_id,fingerprint=fingerprint)
         hex_value(request_id,64);hex_value(fingerprint,64);hex_value(state_digest,64)
         if (expected['action'] not in ('gold_entry_pause','gold_resume') or self.operation!=expected
                 or self.capture is None or self.capture['state_digest']!=state_digest):

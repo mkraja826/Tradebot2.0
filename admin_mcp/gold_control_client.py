@@ -61,7 +61,7 @@ def transport(method,**fields):
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
         # Fresh authenticated history is required by both observation and plan.
         # Waiting longer changes no authorization, state binding or retry rule.
-        if fields.get("action")=="gold_checkpoint":timeout=360 if method=="execute" else 60
+        if fields.get("action") in ('gold_checkpoint','gold_release_deploy','gold_release_rollback'):timeout=360 if method=="execute" else 60
         else:timeout=120 if method=="execute" else (60 if fields.get("action") in (*READS,*MUTATIONS) else 5)
         sock.settimeout(timeout)
         sock.connect(str(SOCKET))

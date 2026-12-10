@@ -140,7 +140,8 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
         with measured(profile,"source_identity_seconds"):
             validate_source(source,owner)
             if before!={name:identity(source/name) for name in JOURNALS}:raise PermissionError("source identity changed")
-        if time.monotonic()>deadline or recheck() is not True or time.monotonic()>deadline:
+        final_check=getattr(recheck,'fresh',recheck)
+        if time.monotonic()>deadline or final_check() is not True or time.monotonic()>deadline:
             raise PermissionError("final maintenance check failed")
         no_sidecars(source)
         manifest=dict(version=1,symbol="XAUTUSD",environment="demo",request_id=rid,

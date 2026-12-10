@@ -97,3 +97,17 @@ class MaintenanceTests(unittest.TestCase):
         self.raw['account_identity_sha256']=hashlib.sha256(b'456').hexdigest()
         with self.assertRaises(PermissionError):
             with self.boundary():pass
+    def test_proof_reuse_is_scoped_fresh_and_final_can_force_new_get(self):
+        clock=[int(time.time())];calls=[0]
+        def probe():
+            calls[0]+=1
+            return dict(self.raw,observed_at=clock[0])
+        def context():
+            return maintenance(account='123',owner=os.geteuid(),probe=probe,source=self.src,locks=self.locks,
+                call=self.call,scan=lambda _:self.writer,clock=lambda:clock[0])
+        with context() as check:
+            self.assertTrue(check());self.assertEqual(calls[0],1)
+            clock[0]+=31;self.assertTrue(check());self.assertEqual(calls[0],2)
+            self.assertTrue(check.fresh());self.assertEqual(calls[0],3)
+        with context() as check:
+            self.assertEqual(calls[0],4)

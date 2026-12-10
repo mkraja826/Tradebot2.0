@@ -7,8 +7,8 @@ import struct
 def call(path,uid,method,**fields):
     # A verified full-size checkpoint may consume its entire 240-second
     # copy budget, plus independent preflight and postcondition observations.
-    # Only this existing root operation receives the larger reply budget.
-    timeout=600 if method=='execute' and fields.get('operation')=='gold_checkpoint' else 240
+    # Only the existing long-running Gold operations receive this reply budget.
+    timeout=600 if method=='execute' and fields.get('operation') in ('gold_checkpoint','gold_release_deploy','gold_release_rollback') else 240
     with socket.socket(socket.AF_UNIX) as channel:
         channel.settimeout(timeout);channel.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,1)
         channel.connect(path)

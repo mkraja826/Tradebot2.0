@@ -28,6 +28,7 @@ class RuntimeObservationTests(unittest.TestCase):
         (self.process/'cwd').symlink_to(self.target,target_is_directory=True)
         self.args=[PYTHON,*BASE_ARGS,'--entry-gate-commit',C,'--entry-gate-manifest',M]
         (self.process/'cmdline').write_bytes(b'\0'.join(x.encode() for x in self.args)+b'\0')
+        (self.process/'environ').write_bytes(b'PYTHONDONTWRITEBYTECODE=1\0')
         gate_root=self.root/'gate';gate_root.mkdir(mode=0o700);(gate_root/'entry.lock').touch(mode=0o600)
         (gate_root/'entry.json').write_text(json.dumps(dict(version=1,symbol='XAUTUSD',environment='demo',commit_sha=C,manifest_sha256=M,generation=0,paused=True)))
         self.gate=EntryGate(C,M,root=gate_root,trust_root=lambda p:p,owner=self.uid)
@@ -53,6 +54,9 @@ class RuntimeObservationTests(unittest.TestCase):
         with self.assertRaises(PermissionError):self.observer.inspect()
     def test_wrong_runtime_arguments_are_rejected(self):
         (self.process/'cmdline').write_bytes(b'python3\0other.py\0')
+        with self.assertRaises(PermissionError):self.observer.inspect()
+    def test_missing_bytecode_policy_is_rejected(self):
+        (self.process/'environ').write_bytes(b'OTHER_SETTING=value\0')
         with self.assertRaises(PermissionError):self.observer.inspect()
     def test_new_pid_cannot_reuse_old_report_with_fresh_json_clock(self):
         os.utime(self.path,ns=(1,1))

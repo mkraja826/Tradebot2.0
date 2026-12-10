@@ -68,6 +68,8 @@ class Tests(unittest.TestCase):
             ("plan","gold_resume",60),
             ("execute","gold_resume",120),
             ("execute","gold_checkpoint",360),
+            ("execute","gold_release_deploy",360),
+            ("execute","gold_release_rollback",360),
             ("plan","gold_checkpoint",60),
             ("observe","gold_checkpoint",60),
         ):
