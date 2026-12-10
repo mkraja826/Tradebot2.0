@@ -1,0 +1,25 @@
+[Unit]
+Description=Publish minimized Recover Gold QA scan coverage
+After=tb2-gold-qa-export.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/opt/recover-admin-v2/venv/bin/python -I -B -c "import sys;sys.path.insert(0,'/opt/recover-admin-v2/bootstrap');import gold_qa_coverage_export;gold_qa_coverage_export.main()"
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+ReadWritePaths=/var/lib/recover-admin-host/qa-snapshots
+InaccessiblePaths=-/var/lib/recover-trading -/var/lib/recover-approval -/var/lib/recover-admin-v2 -/var/lib/recover-admin-operations -/var/lib/recover-rollback -/etc/recover-trading -/etc/recover-admin-v2 -/etc/recover-approval -/etc/recover-rollback -/opt/recover-trading -/opt/recover-gold -/opt/recover-gold-v2-execution -/etc/tb2-admin-tunnel.env
+TimeoutStartSec=30

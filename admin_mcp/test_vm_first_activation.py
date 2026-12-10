@@ -27,10 +27,17 @@ class FirstActivationTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         base = Path(self.tmp.name)
         self.root, self.releases, self.keys = base / "control", base / "releases", base / "keys"
-        for path in (self.root, self.releases, self.keys): path.mkdir()
+        self.bootstrap, self.runtime = base / "bootstrap", base / "runtime-candidates"
+        for path in (self.root, self.releases, self.keys, self.bootstrap, self.runtime): path.mkdir()
+        # V2 connector-only activation keeps its independently installed V2
+        # bootstrap. Never let a fixture read the real host's bootstrap marker.
+        (self.bootstrap / "BUILD-REVISION.json").write_text(json.dumps(
+            {"commit": "c" * 40, "source": "committed_git_objects"}))
         for module, field, value in ((vm_release, "ROOT", self.root),
                                      (vm_release, "RELEASES", self.releases),
                                      (vm_release, "KEYS", self.keys),
+                                     (vm_release, "BOOTSTRAP", self.bootstrap),
+                                     (vm_release, "RUNTIME_CANDIDATES", self.runtime),
                                      (approval_intent, "VM_ROOT", str(self.root))):
             patch = mock.patch.object(module, field, value)
             patch.start()
@@ -85,6 +92,14 @@ class FirstActivationTests(unittest.TestCase):
         self.assertEqual(self.release.active(), self.target)
         with self.assertRaises(PermissionError): self.execute(request)
         with self.assertRaises(ValueError): self.request()
+
+    def test_missing_bootstrap_marker_is_unhealthy_even_if_connector_answers(self):
+        request = self.request()
+        self.approve(request)
+        with mock.patch.object(self.control, "serving_revision", return_value=self.target):
+            self.execute(request)
+            (self.bootstrap / "BUILD-REVISION.json").unlink()
+            self.assertFalse(self.manager.status(self.target)["healthy"])
 
     def test_corrupt_signature_or_payload_cannot_activate(self):
         from cryptography.exceptions import InvalidSignature

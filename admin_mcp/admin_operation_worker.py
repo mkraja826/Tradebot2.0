@@ -57,6 +57,65 @@ def run(argv, *, cwd=None, input=None, timeout=60):
     return result
 
 
+# The child reports counters rather than raw test output. Its result is an
+# observation of an isolated test invocation, not an independent signed attestation.
+_TEST_REPORT_MARKER = b"TB2_TEST_RESULT_V1:"
+_TEST_PROFILES = {"unittest": "tests", "btc_v3": "btc_v2_research", "admin": "admin_mcp"}
+_ADMIN_REQUIRED_TESTS = (
+    "admin_mcp/test_admin.py", "admin_mcp/test_admin_operation_worker.py",
+    "admin_mcp/test_admin_operations.py", "admin_mcp/test_admin_v2.py",
+    "admin_mcp/test_host_operations.py", "admin_mcp/test_approval_install_preflight.py",
+    "admin_mcp/test_approval_e2e.py", "admin_mcp/test_admin_v3_test_receipts.py",
+    "admin_mcp/test_consolidated_package.py", "admin_mcp/test_consolidated_review.py",
+    "admin_mcp/test_consolidated_rehearsal.py", "admin_mcp/test_consolidated_staging.py",
+    "admin_mcp/test_consolidated_service_inventory.py", "admin_mcp/test_shell_cwd_mount.py",
+)
+_TEST_RUNNER = """
+import io, json, sys, unittest
+sys.path.insert(0, '.')
+directory = sys.argv[1]
+try:
+    suite = unittest.defaultTestLoader.discover(directory)
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    report = dict(tests_run=result.testsRun, failures=len(result.failures),
+        errors=len(result.errors), skipped=len(result.skipped),
+        expected_failures=len(result.expectedFailures),
+        unexpected_successes=len(result.unexpectedSuccesses))
+    print('TB2_TEST_RESULT_V1:' + json.dumps(report, sort_keys=True), flush=True)
+    sys.exit(0 if result.wasSuccessful() and result.testsRun > 0 else 1)
+except Exception:
+    sys.exit(2)
+"""
+
+
+def summarize_test_execution(profile, source_commit, result):
+    """Validate bounded counters and process status; never return test stdout."""
+    report = {"status": "failed", "execution_effect": "tests_executed",
+              "profile": profile, "source_commit": source_commit,
+              "exit_code": result.returncode, "test_report_validated": False,
+              "reason": "test_report_unavailable"}
+    try:
+        lines = [line[len(_TEST_REPORT_MARKER):] for line in result.stdout.splitlines()
+                 if line.startswith(_TEST_REPORT_MARKER)]
+        if len(lines) != 1 or len(lines[0]) > 1024:
+            return report
+        counts = json.loads(lines[0])
+        keys = {"tests_run", "failures", "errors", "skipped", "expected_failures", "unexpected_successes"}
+        if (type(counts) is not dict or set(counts) != keys
+                or any(type(value) is not int or not 0 <= value <= 1000000 for value in counts.values())
+                or any(counts[key] > counts["tests_run"] for key in keys - {"tests_run"})):
+            return report
+        passed = (counts["tests_run"] > counts["skipped"] + counts["expected_failures"]
+                  and not any(counts[key] for key in ("failures", "errors", "unexpected_successes")))
+        report.update(counts=counts, test_report_validated=True,
+                      reason="test_suite_passed" if passed and result.returncode == 0 else "test_suite_failed_or_empty")
+        if passed and result.returncode == 0:
+            report["status"] = "succeeded"
+        return report
+    except (ValueError, TypeError, AttributeError):
+        return report
+
+
 class Worker:
     def __init__(self, config, root=ROOT, *, reader_gid=None):
         self.config, self.root = config, Path(root)
@@ -205,12 +264,32 @@ class Worker:
                         "commit_sha":expected,"checkout_verified":True,"reader_permissions_verified":True,
                         "tracked_file_count":len(verified["files"]),"tree_digest":digest(verified)}
             elif operation in ("run_tests",'run_test_profile'):
-                directory={'unittest':'tests','btc_v3':'btc_v2_research','admin':'admin_mcp'}[arguments.get('profile','unittest')]
-                program = "import sys,unittest; sys.path.insert(0,'.'); r=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover("+repr(directory)+")); sys.exit(not r.wasSuccessful() or r.testsRun == 0)"
-                result = run([str(self.root / "venv/bin/python"), "-I", "-c", program],
-                             cwd=self.source, timeout=180)
-                return {"status":"succeeded" if result.returncode == 0 else "failed", "exit_code":result.returncode,
-                        "execution_effect":"tests_executed"}
+                profile = arguments.get("profile", "unittest")
+                source = self.tree()
+                revision = source["commit"]
+                # A commit-bound receipt must not describe a modified checkout.
+                if source["status"]:
+                    return {"status": "failed", "execution_effect": "none",
+                            "profile": profile, "source_commit": revision,
+                            "reason": "test_source_not_clean",
+                            "test_report_validated": False}
+                # A missing regression suite must not silently turn into an empty pass.
+                if profile == "admin" and any(not source["files"].get(p) for p in _ADMIN_REQUIRED_TESTS):
+                    return {"status": "failed", "execution_effect": "none",
+                            "profile": profile, "source_commit": revision,
+                            "reason": "required_admin_test_sources_missing",
+                            "test_report_validated": False}
+                try:
+                    result = run([str(self.root / "venv/bin/python"), "-I", "-B", "-c", _TEST_RUNNER,
+                                  _TEST_PROFILES[profile]], cwd=self.source, timeout=180)
+                except subprocess.TimeoutExpired:
+                    return {"status": "failed", "execution_effect": "tests_execution_unconfirmed",
+                            "profile": profile, "source_commit": revision,
+                            "reason": "test_timeout", "test_report_validated": False}
+                receipt = summarize_test_execution(profile, revision, result)
+                if self.tree() != source:
+                    receipt.update(status="failed", reason="test_source_changed", test_report_validated=False)
+                return receipt
             elif operation == "restart_service":
                 result = run(["/usr/bin/systemctl", "restart", "--", arguments["service"]], timeout=30)
                 health = run(["/usr/bin/systemctl", "is-active", "--quiet", "--", arguments["service"]])

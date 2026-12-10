@@ -45,17 +45,20 @@ def build(output,*,repo=None,revision=None):
 
 
 def archive(output,files):
+    """Stable compressed bytes for the same committed input, regardless of output name/time."""
+    import gzip
     manifest={}
-    with tarfile.open(output,"x:gz") as archive:
-        for name,data in sorted(files.items()):
-            manifest[name]=hashlib.sha256(data).hexdigest()
-            info=tarfile.TarInfo('recover-release-admin/'+name);info.mode=0o644;info.size=len(data)
+    with open(output,"xb") as raw, gzip.GzipFile(filename="",mode="wb",fileobj=raw,mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed,mode="w",format=tarfile.PAX_FORMAT) as archive:
+            for name,data in sorted(files.items()):
+                manifest[name]=hashlib.sha256(data).hexdigest()
+                info=tarfile.TarInfo('recover-release-admin/'+name)
+                info.mode=0o644;info.size=len(data);info.mtime=0
+                archive.addfile(info,io.BytesIO(data))
+            data=json.dumps(manifest,sort_keys=True).encode()
+            info=tarfile.TarInfo("recover-release-admin/PACKAGE-SHA256.json")
+            info.size=len(data);info.mode=0o644;info.mtime=0
             archive.addfile(info,io.BytesIO(data))
-        data=json.dumps(manifest,sort_keys=True).encode()
-        info=tarfile.TarInfo("recover-release-admin/PACKAGE-SHA256.json")
-        info.size=len(data)
-        info.mode=0o644
-        archive.addfile(info,io.BytesIO(data))
     return manifest
 
 if __name__=="__main__":

@@ -95,13 +95,55 @@ class ConnectorReleaseTests(unittest.TestCase):
                                      activation_root=approval_intent.VM_ROOT,source='a'*40)
 
     @unittest.skipUnless(os.name=='posix','rollback signer uses Linux file locking')
-    def test_rollback_retains_cryptographic_authorization_without_passkey(self):
+    def test_rollback_requires_independent_passkey_even_with_connector_grant(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from approval_rollback_issue import issue
+        from passkey_store import CredentialStore
+        import approval_webauthn
+        CredentialStore(self.db)
+        approval_webauthn.initialize(self.db)
+        rid,fp=self.request('rollback_version')
+        key=Ed25519PrivateKey.generate()
+        with self.assertRaisesRegex(PermissionError,'passkey approval unavailable'):
+            issue(self.db,self.policy,'alice',rid,fp,key.private_bytes_raw())
+        self.assertEqual(self.db.execute('SELECT count(*) FROM execution_claims').fetchone()[0],0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM recorded_approvals').fetchone()[0],0)
+
+    @unittest.skipUnless(os.name=='posix','rollback signer uses Linux file locking')
+    def test_independent_assertion_preserves_signed_one_shot_rollback(self):
+        # All credentials and keys below are disposable cryptographic fixtures.
+        import base64,hashlib,json,cbor2
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from passkey_store import CredentialStore
+        import approval_webauthn
         from approval_rollback_issue import issue
         from approval_rollback_authorization import DOMAIN
         from approval_audit_chain import canonical
-        rid,fp=self.request('rollback_version');key=Ed25519PrivateKey.generate()
+        CredentialStore(self.db)
+        approval_webauthn.initialize(self.db)
+        self.policy.update(rp_id='tradingbot.micirql.com',origin='https://tradingbot.micirql.com')
+        credential=ec.generate_private_key(ec.SECP256R1())
+        p=credential.public_key().public_numbers()
+        public=cbor2.dumps({1:2,3:-7,-1:1,-2:p.x.to_bytes(32,'big'),-3:p.y.to_bytes(32,'big')})
+        cid=b'isolated-rollback-fixture'
+        self.db.execute('INSERT INTO credentials VALUES (?,?,?,?)',(cid,'alice',public,0))
+        self.db.commit()
+        rid,fp=self.request('rollback_version')
+        options=approval_webauthn.options(self.db,self.policy,'alice',rid,fp)
+        enc=lambda b:base64.urlsafe_b64encode(b).decode().rstrip('=')
+        client=json.dumps({'type':'webauthn.get','challenge':options['challenge'],
+                           'origin':self.policy['origin'],'crossOrigin':False}).encode()
+        authdata=hashlib.sha256(self.policy['rp_id'].encode()).digest()+bytes([5])+(1).to_bytes(4,'big')
+        sig=credential.sign(authdata+hashlib.sha256(client).digest(),ec.ECDSA(hashes.SHA256()))
+        response={'id':enc(cid),'rawId':enc(cid),'type':'public-key','response':{
+            'clientDataJSON':enc(client),'authenticatorData':enc(authdata),'signature':enc(sig),'userHandle':None},
+            'clientExtensionResults':{}}
+        self.assertEqual(approval_webauthn.complete(self.db,self.policy,'alice',rid,fp,options['challenge'],response)['status'],'approved')
+        key=Ed25519PrivateKey.generate()
         auth,signature=issue(self.db,self.policy,'alice',rid,fp,key.private_bytes_raw())
         key.public_key().verify(signature,DOMAIN+canonical(auth))
         self.assertEqual(auth['nonce'],rid)
-        with self.assertRaises(PermissionError):issue(self.db,self.policy,'alice',rid,fp,key.private_bytes_raw())
+        with self.assertRaises(PermissionError):
+            issue(self.db,self.policy,'alice',rid,fp,key.private_bytes_raw())

@@ -73,8 +73,8 @@ def run(argv,timeout=30):
 
 
 def service_state(unit):
-    raw=run(['/usr/bin/systemctl','show','--property=LoadState,ActiveState,SubState,MainPID,NRestarts','--',unit]).stdout
-    fields={'LoadState','ActiveState','SubState','MainPID','NRestarts'}
+    raw=run(['/usr/bin/systemctl','show','--property=LoadState,ActiveState,SubState,MainPID,NRestarts,Type,Result,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic','--',unit]).stdout
+    fields={'LoadState','ActiveState','SubState','MainPID','NRestarts','Type','Result','ExecMainStatus','ExecMainStartTimestampMonotonic','ExecMainExitTimestampMonotonic'}
     return {k:v for line in raw.splitlines() for k,sep,v in [line.partition('=')] if sep and k in fields}
 
 
@@ -172,6 +172,9 @@ class Host:
         return dict(resource=resource,values=values,allowed_values=item['values'],sha256=digest(data),execution_effect='none')
 
     def inspect_database(self,resource):
+        from gold_qa_resource import RESOURCE,inspect_registered
+        if resource==RESOURCE:
+            return inspect_registered(self.cfg,self.clock())
         path=trusted(Path(self.cfg['databases'][resource]))
         with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
             db.execute('PRAGMA query_only=ON')
@@ -179,14 +182,45 @@ class Host:
             integrity=db.execute('PRAGMA quick_check').fetchone()[0]
         return dict(resource=resource,objects=objects,integrity=integrity,bytes=path.stat().st_size,execution_effect='none')
 
+    @staticmethod
+    def _diagnostic_counts(lines):
+        """Distinguish nonempty error fields from harmless JSON key names."""
+        keys=('error','exception','timeout','failed','disk full')
+        counts=dict.fromkeys(keys,0)
+        structured=0
+        for line in lines:
+            try:
+                value=json.loads(line)
+            except (ValueError,TypeError,RecursionError):
+                value=None
+            if isinstance(value,dict):
+                structured+=1
+                errors=[v.lower() for k,v in value.items()
+                        if (k=="error_type" or k.endswith("_error_type"))
+                        and isinstance(v,str) and v.strip()]
+                statuses=[value.get(k) for k in ("status","engine_status","market_status",
+                          "account_snapshot_status","broker_journal_status")]
+                counts["error"]+=bool(errors)
+                counts["exception"]+=any("exception" in e for e in errors)
+                counts["timeout"]+=any("timeout" in e for e in errors)
+                counts["failed"]+=any(isinstance(v,str) and v.lower()=="failed" for v in statuses)
+                counts["disk full"]+=any("disk full" in e for e in errors)
+            else:
+                lower=line.lower()
+                for key in keys:
+                    counts[key]+=key in lower
+        return counts,structured
+
     def diagnostics(self,service,minutes=60):
         if service not in self.cfg['units'] or type(minutes) is not int or not 1<=minutes<=1440:
             raise ValueError('invalid diagnostic scope')
         result=run(['/usr/bin/journalctl','--no-pager','-u',service,'--since',f'{minutes} minutes ago','-n','3000','-o','cat'])
         lines=result.stdout.splitlines()
+        counts,structured=self._diagnostic_counts(lines)
         return dict(service=service,state=service_state(service),journal_status='readable' if lines else 'empty',
-            observed_lines=len(lines),bounded=True,counts={key:sum(key in line.lower() for line in lines)
-                for key in ('error','exception','timeout','failed','disk full')},execution_effect='none')
+            observed_lines=len(lines),structured_lines=structured,bounded=True,counts=counts,
+            count_semantics='structured_nonempty_error_fields_or_failed_status; unstructured_keyword_matches',
+            execution_effect='none')
 
     @contextmanager
     def lock(self):
@@ -201,7 +235,7 @@ class Host:
         validate(operation,args)
         if operation=='shell_run':
             from shell_runtime import binding
-            return binding(args)
+            return binding(args,host_worker=True)
         if operation=='shell_cancel':
             from shell_jobs import Jobs
             return Jobs(self.operator).cancel_plan(args['job_id'])
@@ -317,8 +351,19 @@ class Host:
             run(['/usr/bin/systemctl',args['action'],'--',args['service']],timeout=60)
             after=service_state(args['service']);active=after.get('ActiveState')=='active'
             passed=(not active and after.get('MainPID')=='0') if args['action']=='stop' else active and after.get('MainPID') not in ('0',None)
-            if args['action']=='restart' and before.get('MainPID') not in ('0',None):
-                passed=passed and after['MainPID']!=before['MainPID']
+            if args['action'] in ('start','restart') and after.get('Type')=='oneshot':
+                # Require a newly completed invocation, not a cached success.
+                started=after.get('ExecMainStartTimestampMonotonic','')
+                finished=after.get('ExecMainExitTimestampMonotonic','')
+                previous=before.get('ExecMainStartTimestampMonotonic','')
+                passed=(after.get('Result')=='success' and after.get('ExecMainStatus')=='0'
+                        and all(isinstance(v,str) and v.isascii() and v.isdigit()
+                                and len(v)<=20 for v in (started,finished,previous))
+                        and int(started)>int(previous) and int(finished)>=int(started)
+                        and after.get('MainPID')=='0'
+                        and after.get('ActiveState') in ('active','inactive'))
+            if args['action']=='restart' and after.get('Type')!='oneshot' and before.get('MainPID') not in ('0',None):
+                passed=passed and after.get('MainPID')!=before['MainPID']
             return dict(status='succeeded' if passed else 'failed',execution_effect='service_'+args['action']+'_attempted',
                         service=args['service'],before=before,after=after,postcondition_verified=bool(passed))
         if operation=='host_configure':

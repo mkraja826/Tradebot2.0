@@ -80,6 +80,40 @@ class HostTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:db.execute('DELETE FROM recorded_approvals');db.commit()
         with self.assertRaises(PermissionError):self.host.execute(**request)
 
+    def test_diagnostics_ignore_empty_structured_error_fields(self):
+        lines=['{"error_type":null,"status":"ok","timeout_error_type":""}',
+               '{"account_snapshot_error_type":"TimeoutException","status":"failed"}',
+               'unstructured disk full error']
+        with patch.object(h,'run',return_value=Mock(stdout="\n".join(lines))):
+            report=self.host.diagnostics(self.cfg['units'][0])
+        self.assertEqual(report['structured_lines'],2)
+        self.assertEqual(report['counts'],{'error':2,'exception':1,'timeout':1,'failed':1,'disk full':1})
+        self.assertEqual(report['execution_effect'],'none')
+
+    def test_diagnostics_scope_unchanged(self):
+        with patch.object(h,'run') as run:
+            with self.assertRaises(ValueError):
+                self.host.diagnostics('ssh.service')
+            run.assert_not_called()
+
+    def test_oneshot_postcondition_requires_new_completed_invocation(self):
+        service='tb2-gold-qa-export.service'
+        self.cfg['units']=[service]
+        before=dict(Type='oneshot',ActiveState='inactive',MainPID='0',
+                    ExecMainStartTimestampMonotonic='100',ExecMainExitTimestampMonotonic='120',
+                    Result='success',ExecMainStatus='0')
+        for updates,expected in (
+            ({'ExecMainStartTimestampMonotonic':'200','ExecMainExitTimestampMonotonic':'220'},True),
+            ({},False),
+            ({'ExecMainStartTimestampMonotonic':'200','ExecMainExitTimestampMonotonic':'120'},False),
+            ({'ExecMainStartTimestampMonotonic':'200','ExecMainExitTimestampMonotonic':'220','ExecMainStatus':'1'},False),
+            ({'ExecMainStartTimestampMonotonic':'200','ExecMainExitTimestampMonotonic':'220','ActiveState':'failed'},False),
+        ):
+            with self.subTest(updates=updates):
+                with patch.object(h,'service_state',side_effect=[before,dict(before,**updates)]), patch.object(h,'run'):
+                    result=self.host.effect('host_service',dict(service=service,action='restart'))
+                self.assertEqual(result['postcondition_verified'],expected)
+
     def test_failed_restart_postcondition_is_not_success(self):
         request=self.request('host_service',dict(service='recover-btc-v3-demo.service',action='restart'))
         with patch.object(h,'run'):

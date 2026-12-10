@@ -21,7 +21,9 @@ import vm_release as release
 def serving_revision():
     """Open a fresh session through the same socket as the tunnel."""
     with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(8)
+        # A fresh socket-activated connector must verify and import its signed
+        # bundle before answering initialize. Live cold starts took >8 seconds.
+        sock.settimeout(45)
         sock.connect("/run/recover-admin-v2.sock")
         with sock.makefile("rwb", buffering=0) as stream:
             def rpc(method, params, number=None):
@@ -36,9 +38,21 @@ def serving_revision():
                     return reply["result"]
             rpc("initialize", {"protocolVersion":"2024-11-05", "capabilities":{},
                                "clientInfo":{"name":"release-check","version":"1"}}, 1)
+            sock.settimeout(8)
             rpc("notifications/initialized", {})
             result = rpc("tools/call", {"name":"connector_revision","arguments":{}}, 2)
             return json.loads(result["content"][0]["text"])["commit"]
+
+
+def require_connector_only_transition(source, target):
+    """The legacy controller cannot coordinate a V3 bootstrap transition.
+
+    Preserve the independent rollback path for V2 releases, but never allow
+    a connector-only change to or from a consolidated release.
+    """
+    if any(commit is not None and release.release_kind(commit) == "v3"
+           for commit in (source, target)):
+        raise PermissionError("coordinated host migration required")
 
 
 class Controller:
@@ -46,6 +60,7 @@ class Controller:
         self.policy, self.operator, self.connect, self.peer = policy, operator, connect, peer
 
     def request(self, action, target, source=None):
+        require_connector_only_transition(source, target)
         release.verify(target)
         initial = action == "initialize_admin"
         if not initial:
@@ -75,6 +90,8 @@ class Controller:
         release.verify(commit)
         active = release.installed() == commit
         try:
+            if active:
+                release.verify_selected_backend(commit)
             healthy = active and serving_revision() == commit
         except (OSError, ValueError, KeyError, RuntimeError):
             healthy = False
@@ -101,6 +118,7 @@ class Controller:
             if (params["root"] != str(release.ROOT) or source != current or actual != fp
                     or (initial and current is not None)):
                 raise PermissionError("release binding mismatch")
+            require_connector_only_transition(source, target)
             old = None if initial else release.verify(source)[1]
             _, new = release.verify(target)
             if not initial and ((rollback and new >= old) or (not rollback and new <= old)):

@@ -441,7 +441,474 @@ def gold_reconciliation_evidence():
     return _gold_diagnostic_export("gold_reconciliation_evidence")
 
 
-TOOLS=(gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
+
+# Admin V3: fixed-target, read-only operational discovery. No broker or control mutations.
+_GOLD_RELEASE_UNITS = (
+    "recover-gold-v2-mark-demo.service",
+    "recover-gold-v2-mark-hybrid.service",
+    "recover-gold-six-shadow.service",
+)
+
+def active_release_inventory():
+    """Observe configured Gold service release directories and process state; never infer a loaded commit."""
+    import hashlib
+    import stat
+    rows = []
+    for unit in _GOLD_RELEASE_UNITS:
+        row = {"unit": unit, "status": "unavailable", "runtime_commit_verified": False}
+        try:
+            result = command(["/usr/bin/systemctl", "show", unit,
+                "--property=LoadState,ActiveState,SubState,MainPID,NRestarts,WorkingDirectory"])
+            if result["exit_code"] != 0:
+                rows.append(row)
+                continue
+            props = dict(line.split("=", 1) for line in result["stdout"].splitlines() if "=" in line)
+            for key in ("LoadState", "ActiveState", "SubState"):
+                value = props.get(key, "")
+                row[key] = value if re.fullmatch(r"[a-z-]{1,32}", value) else None
+            for key in ("MainPID", "NRestarts"):
+                value = props.get(key, "")
+                row[key] = int(value) if re.fullmatch(r"[0-9]{1,12}", value) else None
+            raw = props.get("WorkingDirectory", "")
+            row["status"] = "observed"
+            row["release_directory"] = None
+            row["manifest_sha256"] = None
+            # Only known release trees; do not follow user-supplied paths or expose arbitrary properties.
+            if re.fullmatch(r"/opt/recover-gold/(?:components/(?:hybrid|shadow)/)?releases/[A-Za-z0-9_.-]{1,128}", raw):
+                root = Path(raw)
+                if root.name not in (".", "..") and root.resolve() == root:
+                    row["release_directory"] = raw
+                    row["release_label"] = root.name
+                    try:
+                        fd = os.open(root / "manifest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                        with os.fdopen(fd, "rb") as stream:
+                            if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                                data = stream.read(1048577)
+                                if len(data) <= 1048576:
+                                    row["manifest_sha256"] = hashlib.sha256(data).hexdigest()
+                    except OSError:
+                        pass
+        except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+            row["status"] = "unavailable"
+        rows.append(row)
+    try:
+        source = source_revision()
+    except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+        source = {"status": "source_verification_failed"}
+    return {"symbol": "XAUTUSD", "observed_at": int(time.time()),
+            "source_checkout": source, "services": rows, "execution_effect": "none",
+            "limitation": "Configured working directory and on-disk manifest digest are observations, not signed runtime identity or loaded-code verification."}
+
+
+def _project_blocker_report(operation_manager=None, release_manager=None):
+    """Collect explicit operational prerequisites; unknown observations never authorize a release."""
+    blockers = []
+    def add(code, state, detail):
+        blockers.append({"code": code, "state": state, "detail": detail})
+    try:
+        source = source_revision()
+        if source.get("status") != "verified":
+            add("source_checkout", "unknown", "Standalone source revision not verified.")
+        else:
+            paths = ("admin_mcp/test_admin.py", "admin_mcp/test_admin_operation_worker.py",
+                     "admin_mcp/test_admin_operations.py", "admin_mcp/test_admin_v2.py")
+            result = command([GIT, "ls-tree", "-r", "--name-only", "HEAD", "--", *paths], SOURCE)
+            if result["exit_code"] != 0:
+                add("admin_test_source", "unknown", "Cannot inspect Admin regression paths.")
+            elif not set(paths).issubset(set(result["stdout"].splitlines())):
+                add("admin_test_source", "missing", "Standalone source lacks required Admin regression modules.")
+    except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+        add("source_checkout", "unknown", "Source inspection unavailable.")
+    resources = None
+    if operation_manager is not None:
+        try:
+            candidate = operation_manager.inspect("capabilities", {})
+            if isinstance(candidate, dict):
+                resources = candidate
+        except Exception:
+            pass  # No raw error strings, secrets or permission assumptions.
+    if resources is None:
+        add("host_resources", "unknown", "Dedicated host resource inventory unavailable.")
+    else:
+        for key, code in (("databases", "database_resources"), ("configurations", "configuration_resources"),
+                          ("cleanup_profiles", "cleanup_resources")):
+            value = resources.get(key)
+            if not isinstance(value, (list, dict)):
+                add(code, "unknown", "Resource provisioning could not be established.")
+            elif not value:
+                add(code, "missing", "No resources registered for this capability.")
+        mode = resources.get("approval")
+        if mode == "exact_transaction_passkey":
+            if resources.get("public_verifier_ready") is not True:
+                add("host_passkey_verifier", "missing" if resources.get("public_verifier_ready") is False else "unknown",
+                    "Host passkey verification not confirmed ready.")
+        elif mode != "authenticated_connector":
+            add("host_authorization_mode", "unknown", "Configured host authorization mode not established.")
+    if release_manager is None:
+        add("release_manager", "missing", "Signed release manager not connected.")
+    else:
+        # Host passkey readiness is not a release-signature or artifact check.
+        # This report has no exact candidate or independent release attestation.
+        add("independent_release_verifier", "unknown",
+            "Independent verification of an exact candidate and its complete package is not established by host capabilities.")
+    try:
+        health = gold_execution_health()
+        evidence = gold_reconciliation_evidence()
+        if health.get("runtime_fresh") is not True:
+            add("gold_runtime_evidence", "unknown", "Gold runtime observations stale or unavailable.")
+        if evidence.get("historical_ownership_verified") is not True or evidence.get("recovery_verified") is not True:
+            add("gold_reconciliation", "unverified", "Diagnostic summary cannot establish historical ownership or recovery.")
+    except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+        add("gold_runtime_evidence", "unknown", "Gold diagnostic observation unavailable.")
+    return {"status": "blockers_observed" if blockers else "no_blockers_observed",
+            "symbol": "XAUTUSD", "observed_at": int(time.time()), "blockers": blockers,
+            "execution_effect": "none",
+            "limitation": "Partial read-only readiness inventory; absence of observed blockers is not deployment or trading authorization."}
+
+
+def project_blocker_report():
+    """Report observed project blockers and missing provisioning without modifying state."""
+    return _project_blocker_report()
+
+
+# The preflight and unsigned preview use only committed source in the standalone
+# checkout. They cannot sign, activate a release or change a trading service.
+_CONNECTOR_PACKAGE_FILES = (
+    "vm_connector.py", "tb2_admin.py", "legacy_stdio.py", "admin_operation_spec.py",
+    "shell_spec.py", "shell_tools.py", "service_inventory.py", "btc_v3_monitor.py",
+    "host_operation_spec.py", "build_vm_connector.py", "build_release_package.py", "consolidated_package.py",
+)
+
+def release_preflight(commit_sha: str):
+    """Check local immutable candidate inputs. This is not a deployment authorization."""
+    commit_sha = ref(commit_sha)
+    report = {"commit_sha": commit_sha, "execution_effect": "none",
+              "deployment_authorized": False, "signature_verified": False,
+              "batch_tests_verified": False, "runtime_compatibility_verified": False,
+              "missing_files": [], "status": "source_unavailable"}
+    try:
+        source = source_revision()
+        if source.get("status") != "verified":
+            return report
+        check = command([GIT, "rev-parse", "--verify", commit_sha + "^{commit}"], SOURCE)
+        if check["exit_code"] or check["stdout"].strip() != commit_sha:
+            report["status"] = "candidate_commit_unavailable"
+            return report
+        expected = {"admin_mcp/" + name for name in _CONNECTOR_PACKAGE_FILES}
+        listed = command([GIT, "ls-tree", "-r", commit_sha, "--", *sorted(expected)], SOURCE)
+        if listed["exit_code"]:
+            return report
+        regular = set()
+        for line in listed["stdout"].splitlines():
+            match = re.fullmatch(r"100(?:644|755) blob [0-9a-f]{40}\t([^\t]+)", line)
+            if match:
+                regular.add(match.group(1))
+        report["missing_files"] = sorted(expected - regular)
+        report["source_commit"] = source.get("commit")
+        report["status"] = "candidate_inputs_observed" if not report["missing_files"] else "candidate_inputs_incomplete"
+        return report
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return report
+
+
+def release_candidate_build(commit_sha: str, sequence: int):
+    """Build and verify an unsigned consolidated preview; never install or sign."""
+    import tempfile
+    import zipfile
+    import tarfile
+    from consolidated_package import build, verify_contents, verified_bootstrap_payload, _read
+    commit_sha = ref(commit_sha)
+    if type(sequence) is not int or not 1 <= sequence < 2**63:
+        raise ValueError("invalid release sequence")
+    preflight = release_preflight(commit_sha)
+    result = {"commit_sha": commit_sha, "sequence": sequence,
+              "status": "candidate_inputs_unavailable", "execution_effect": "none",
+              "signed": False, "deployable": False, "artifact_retained": False,
+              "preflight_status": preflight["status"]}
+    if preflight["status"] != "candidate_inputs_observed":
+        return result
+    try:
+        with tempfile.TemporaryDirectory(prefix="tb2-admin-candidate-") as directory:
+            dest = Path(directory) / "unsigned"
+            build(SOURCE, commit_sha, sequence, dest)
+            report = verify_contents(dest, commit_sha, sequence)
+            payload = verified_bootstrap_payload(_read(dest / "bootstrap.tar.gz"), commit_sha)
+            for name, raw in payload.items():
+                if name.endswith(".py"):
+                    compile(raw, name, "exec")
+            result.update(report, status="unsigned_consolidated_preview_verified",
+                          syntax_checked=True)
+        return result
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,
+            zipfile.BadZipFile, tarfile.TarError, SyntaxError):
+        return dict(result, status="candidate_build_failed")
+
+
+
+def gold_control_status():
+    """Report observed Gold process and reconciliation state; no operational control is implied."""
+    try:
+        health = gold_execution_health()
+        evidence = gold_reconciliation_evidence()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        health, evidence = {}, {}
+    fresh = health.get("runtime_fresh") is True
+    evidence_fresh = evidence.get("runtime_fresh") is True
+    # The current publisher only supplies an unverified summary, never entry-control
+    # state, authoritative positions, protective order coverage or control receipts.
+    return {
+        "symbol": "XAUTUSD", "observed_at": int(time.time()),
+        "service_running": health.get("service_running") if type(health.get("service_running")) is bool else None,
+        "runtime_fresh": fresh, "reconciliation_summary_fresh": evidence_fresh,
+        "reported_controller_status": health.get("controller_status") if fresh else None,
+        "reported_blocker": evidence.get("reported_blocker") if evidence_fresh else None,
+        "execution_readiness": health.get("execution_readiness") if fresh else "unconfirmed",
+        "entry_pause_state": "unverified", "protective_management_state": "unverified",
+        "broker_position_state": "unverified", "reconciliation_state": "unverified",
+        "control_backend_verified": False, "control_requests_enabled": False,
+        "execution_effect": "none",
+        "limitation": "Observations only; service health does not prove execution or protective management readiness."
+    }
+
+
+def _gold_control_preflight(action):
+    """Expose missing independently verified prerequisites, never authorize operations."""
+    if action not in ("resume", "restart"):
+        raise ValueError("unsupported preflight")
+    status = gold_control_status()
+    checks = [
+        {"check": "fresh_runtime_observation", "state": "observed" if status["runtime_fresh"] else "unknown"},
+        {"check": "fresh_reconciliation_summary", "state": "observed" if status["reconciliation_summary_fresh"] else "unknown"},
+        {"check": "authenticated_control_backend", "state": "unverified"},
+        {"check": "authoritative_demo_account_and_position_evidence", "state": "unverified"},
+        {"check": "historical_episode_reconciliation", "state": "unverified"},
+        {"check": "protective_management_continuity", "state": "unverified"},
+        {"check": "current_entry_control_state", "state": "unverified"},
+    ]
+    if action == "restart":
+        checks.extend([
+            {"check": "verified_runtime_release_and_rollback", "state": "unverified"},
+            {"check": "exclusive_controller_ownership_and_inflight_operation_state", "state": "unverified"},
+            {"check": "restart_recovery_and_postcondition_evidence", "state": "unverified"},
+        ])
+    else:
+        checks.extend([
+            {"check": "supported_recovery_postconditions", "state": "unverified"},
+            {"check": "current_entry_policy_and_operating_window", "state": "unverified"},
+        ])
+    return {"symbol": "XAUTUSD", "action": action, "status": "prerequisites_unverified",
+            "checks": checks, "reported_blocker": status["reported_blocker"],
+            "operation_authorized": False, "execution_effect": "none",
+            "limitation": "Preliminary read-only preflight; no request, state change or release is performed."}
+
+
+def gold_resume_preflight():
+    """Report outstanding prerequisites for a supported Gold resume operation."""
+    return _gold_control_preflight("resume")
+
+
+def gold_restart_preflight():
+    """Report outstanding prerequisites for a supported Gold restart operation."""
+    return _gold_control_preflight("restart")
+
+
+# Matches the offline review packet contract from PR #148. The exporter must be
+# independently provisioned; packet presence or digests never establish ownership.
+_GOLD_REVIEW_ROLES = (
+    "entry_receipt", "position_observations", "closing_receipts",
+    "complete_fill_history", "terminal_account_snapshot",
+    "submission_journal_snapshot", "operator_statement",
+)
+_GOLD_REVIEW_DIR = Path("/var/lib/tb2-admin")
+_GOLD_REVIEW_NAME = "gold-recovery-review.json"
+
+
+def _gold_review_inventory():
+    """Read only a bounded, protected digest inventory, never raw broker records."""
+    import stat
+    result = {"status": "packet_unavailable", "present_roles": [],
+              "missing_roles": list(_GOLD_REVIEW_ROLES), "duplicate_artifacts": None,
+              "provenance_verified": False, "attribution_verified": False}
+    try:
+        if _GOLD_REVIEW_DIR.resolve() != _GOLD_REVIEW_DIR:
+            return dict(result, status="packet_invalid")
+        dfd = os.open(_GOLD_REVIEW_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            ds = os.fstat(dfd)
+            if ds.st_uid != 0 or ds.st_mode & 0o022:
+                return dict(result, status="packet_invalid")
+            fd = os.open(_GOLD_REVIEW_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+            with os.fdopen(fd, "rb") as stream:
+                fs = os.fstat(stream.fileno())
+                if not stat.S_ISREG(fs.st_mode) or fs.st_uid != 0 or fs.st_mode & 0o022 or fs.st_nlink != 1:
+                    return dict(result, status="packet_invalid")
+                raw = stream.read(16385)
+        finally:
+            os.close(dfd)
+        if len(raw) > 16384:
+            return dict(result, status="packet_invalid")
+        def unique(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError("duplicate JSON key")
+                value[key] = item
+            return value
+        packet = json.loads(raw, object_pairs_hook=unique)
+        fields = {"schema_version", "review_status", "missing_roles", "duplicate_artifacts",
+                  "artifact_sha256", "attribution_verified", "execution_effect"}
+        if (not isinstance(packet, dict) or set(packet) != fields
+                or type(packet["schema_version"]) is not int or packet["schema_version"] != 1
+                or packet["attribution_verified"] is not False or packet["execution_effect"] != "none"):
+            return dict(result, status="packet_invalid")
+        digests = packet["artifact_sha256"]
+        if (not isinstance(digests, dict) or not set(digests).issubset(_GOLD_REVIEW_ROLES)
+                or not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in digests.values())):
+            return dict(result, status="packet_invalid")
+        missing = [role for role in _GOLD_REVIEW_ROLES if role not in digests]
+        duplicates = len(set(digests.values())) != len(digests)
+        if (packet["missing_roles"] != missing or packet["duplicate_artifacts"] is not duplicates
+                or packet["review_status"] != ("incomplete" if missing or duplicates else "unverified")):
+            return dict(result, status="packet_invalid")
+        return dict(result, status="packet_incomplete" if missing or duplicates else "packet_present_unverified",
+                    present_roles=[role for role in _GOLD_REVIEW_ROLES if role in digests],
+                    missing_roles=missing, duplicate_artifacts=duplicates)
+    except FileNotFoundError:
+        return result
+    except (OSError, ValueError, TypeError, RuntimeError):
+        return dict(result, status="packet_invalid_or_unreadable")
+
+
+def gold_broker_evidence():
+    """Inventory broker evidence roles from the offline review packet, without raw account data."""
+    packet = _gold_review_inventory()
+    return {"symbol": "XAUTUSD", "observed_at": int(time.time()), **packet,
+            "authoritative_broker_evidence_verified": False, "execution_effect": "none",
+            "limitation": "Offline inventory only. Direct authenticated broker evidence collection and independent verification are not implemented here."}
+
+
+def gold_journal_consistency():
+    """Report whether the inputs for an independent journal comparison are available."""
+    packet = _gold_review_inventory()
+    needed = ("entry_receipt", "closing_receipts", "complete_fill_history",
+              "position_observations", "terminal_account_snapshot", "submission_journal_snapshot")
+    missing = [role for role in needed if role not in packet["present_roles"]]
+    return {"symbol": "XAUTUSD", "packet_status": packet["status"],
+            "missing_comparison_roles": missing, "duplicate_artifacts": packet["duplicate_artifacts"],
+            "journal_consistency": "unverified", "broker_consistency": "unverified",
+            "comparison_performed": False, "execution_effect": "none",
+            "limitation": "Artifact inventory is not a comparison of authenticated journal and broker records."}
+
+
+def gold_recovery_preview():
+    """Report missing recovery evidence and review prerequisites without changing any state."""
+    packet = _gold_review_inventory()
+    summary = gold_reconciliation_evidence()
+    return {"symbol": "XAUTUSD", "status": "review_prerequisites_unverified",
+            "packet_status": packet["status"], "missing_roles": packet["missing_roles"],
+            "duplicate_artifacts": packet["duplicate_artifacts"],
+            "reported_blocker": summary.get("reported_blocker") if summary.get("runtime_fresh") is True else None,
+            "required_checks": ["authenticate_demo_account_and_complete_exchange_records",
+                                "verify_entry_and_closing_order_linkage",
+                                "resolve_attribution_discrepancy",
+                                "verify_terminal_state_and_journal_snapshot",
+                                "independently_review_supported_recovery_contract"],
+            "recovery_authorized": False, "execution_effect": "none",
+            "limitation": "No mutation plan is generated from unverified inputs."}
+
+
+def gold_recovery_status():
+    """Read current reconciliation observations without assuming that recovery succeeded."""
+    summary = gold_reconciliation_evidence()
+    fresh = summary.get("runtime_fresh") is True
+    packet = _gold_review_inventory()
+    return {"symbol": "XAUTUSD", "observed_at": int(time.time()),
+            "runtime_fresh": fresh, "packet_status": packet["status"],
+            "reported_controller_status": summary.get("reported_controller_status") if fresh else None,
+            "reported_blocker": summary.get("reported_blocker") if fresh else None,
+            "historical_ownership_verified": False, "recovery_verified": False,
+            "recovery_receipt_verified": False, "status": "recovery_unverified",
+            "execution_effect": "none",
+            "limitation": "Current diagnostic summary and packet inventory are not independent recovery receipts."}
+
+
+# Compare the on-disk execution scoring inputs with the reviewed candidate.
+# Never import the live module, read provider credentials or infer a loaded policy
+# from a filename, a source blob match or a currently running systemd unit.
+_GOLD_MACRO_REVIEW_COMMIT = "3a18c8cac95ea9cedb696831dc000ca0b469882f"
+_GOLD_MACRO_SOURCE_FILES = ("gold_v21_scoring.py", "gold_v2_score.py", "macro_feed.py")
+
+
+def _gold_source_blob(root, filename):
+    import hashlib
+    import stat
+    if filename not in _GOLD_MACRO_SOURCE_FILES:
+        raise ValueError("unsupported source")
+    directory = root / "recover_trading"
+    if directory.resolve() != directory:
+        return None
+    dfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        ds = os.fstat(dfd)
+        if ds.st_uid != 0 or ds.st_mode & 0o022:
+            return None
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        with os.fdopen(fd, "rb") as stream:
+            fs = os.fstat(stream.fileno())
+            if not stat.S_ISREG(fs.st_mode) or fs.st_uid != 0 or fs.st_mode & 0o022:
+                return None
+            raw = stream.read(262145)
+        if len(raw) > 262144:
+            return None
+        return hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
+    finally:
+        os.close(dfd)
+
+
+def gold_macro_status(candidate_commit: str = _GOLD_MACRO_REVIEW_COMMIT):
+    """Compare bounded macro source identities and distinguish on-disk code from live provider evidence."""
+    candidate_commit = ref(candidate_commit)
+    report = {"symbol": "XAUTUSD", "candidate_commit": candidate_commit,
+              "observed_at": int(time.time()), "status": "source_comparison_unavailable",
+              "release_directory": None, "files": [], "active_macro_policy_verified": False,
+              "provider_health": "unverified", "provider_data_freshness": "unverified",
+              "runtime_macro_observation": "unverified", "execution_effect": "none",
+              "limitation": "On-disk Git blob comparison only; provider/runtime export and loaded-policy verification remain separate."}
+    try:
+        inventory = active_release_inventory()
+        row = next((r for r in inventory["services"] if r["unit"] == _GOLD_RELEASE_UNITS[0]), {})
+        raw = row.get("release_directory")
+        if not isinstance(raw, str) or not re.fullmatch(r"/opt/recover-gold/releases/[A-Za-z0-9_.-]{1,128}", raw):
+            return report
+        root = Path(raw)
+        if root.name in (".", "..") or root.resolve() != root:
+            return report
+        report["release_directory"] = raw
+        paths = ["recover_trading/" + name for name in _GOLD_MACRO_SOURCE_FILES]
+        result = command([GIT, "ls-tree", "-r", candidate_commit, "--", *paths], SOURCE)
+        expected = {}
+        if result["exit_code"] == 0:
+            for line in result["stdout"].splitlines():
+                m = re.fullmatch(r"100(?:644|755) blob ([0-9a-f]{40})\t([^\t]+)", line)
+                if m and m.group(2) in paths:
+                    expected[m.group(2)] = m.group(1)
+        for name in _GOLD_MACRO_SOURCE_FILES:
+            try:
+                observed = _gold_source_blob(root, name)
+            except (OSError, RuntimeError, ValueError):
+                observed = None
+            candidate = expected.get("recover_trading/" + name)
+            report["files"].append({"file": name, "on_disk_git_blob": observed,
+                                    "candidate_git_blob": candidate,
+                                    "comparison": ("match" if observed == candidate else "different")
+                                    if observed and candidate else "unavailable"})
+        report["status"] = "source_comparison_observed" if all(
+            r["comparison"] != "unavailable" for r in report["files"]) else "source_comparison_partial"
+        return report
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return report
+
+TOOLS=(gold_macro_status,gold_broker_evidence,gold_journal_consistency,gold_recovery_preview,gold_recovery_status,gold_control_status,gold_resume_preflight,gold_restart_preflight,release_preflight,release_candidate_build,active_release_inventory,project_blocker_report,gold_execution_health,gold_reconciliation_evidence,source_branches,switch_source_branch,run_test_profile,start_service,stop_service,configure_engine,backup_host_database,cleanup_host_cache,btc_v3_health,btc_v3_logs,btc_v3_qa_report,service_inventory,source_revision,gold_v2_entry_journal,gold_v2_qa_report,admin_capabilities,service_diagnostics,server_health,disk_usage,disk_cleanup,list_files,read_file,apply_patch,
        service_status,service_logs,restart_service,git_status,git_diff,git_commit,
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
@@ -516,6 +983,12 @@ def register(server, release_manager=None, operation_manager=None):
                 if type(minutes) is not int or not 1<=minutes<=1440:raise ValueError('invalid diagnostic window')
                 return operation_manager.inspect('diagnostics',dict(service=name,minutes=minutes))
             diagnostics.__name__='service_diagnostics';registered=diagnostics
+        if tool.__name__ == 'project_blocker_report':
+            def blocker_report():
+                return _project_blocker_report(operation_manager, release_manager)
+            blocker_report.__name__ = 'project_blocker_report'
+            blocker_report.__doc__ = project_blocker_report.__doc__
+            registered = blocker_report
         server.tool()(registered)
     if operation_manager is not None:
         from shell_tools import register as register_shell

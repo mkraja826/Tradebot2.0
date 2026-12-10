@@ -1,0 +1,18 @@
+# Admin V3 commissioning gates (review draft)
+
+Scope: administration infrastructure only; no trading engine, broker, position, order or strategy changes. The previously signed afc4ec1 candidate is superseded. Do not select it. Preserve its bytes and the currently selected signed V2 release.
+
+## Dependency order
+
+1. Complete and independently review commissioning code and migration recovery handling before rebuilding or signing. The current branch contains a local enrollment helper, static browser route and independent passkey enforcement. These do not establish live commissioning.
+2. Materialize the final signed bundle into a protected, inactive version-specific tree. Verify exact manifest and pinned release key before any imports. Keep the private staging tree private; service-readable code must be root-owned and immutable to service identities.
+3. Commission the enrollment page on the existing authenticated HTTPS origin without switching the connector pointer. Use only reviewed static assets and the existing Access ingress, with no public enrollment write API. Any temporary gateway overlay needs an explicit rollback procedure and must be removed or reconciled with the final migration. Do not patch the active bootstrap in place because the retained source-code baseline would no longer match.
+4. The operator creates a distinct WebAuthn credential through the console-assisted enrollment flow. Verify actual registration against the independent signer ledger. Never copy the main ledger credentials, approval rows, release key or sign a synthetic registration.
+5. Commission the signer using immutable version-specific code independent of the bootstrap directory being migrated. Preserve the existing independent signing key and signer policy. The existing unit template currently references the mutable bootstrap and is not sufficient for this purpose. Verify only the existing approval service identity can connect; provision narrowly scoped service socket access rather than global group changes. Confirm a real rollback passkey assertion and a valid bounded authorization against a disposable nonproduction target; never execute a trade or select a live release during that test.
+6. Fix installer boot/interruption gating: stop admission, prevent admission from restarting while the pointer and bootstrap disagree, and reconcile durable claims, on-disk journal and actual effects before any recovery. The claim-before-journal window is addressed by recover_claim_state; reboot gating, interrupted rename and terminal outcome recovery must still be commissioned. Do not treat unknown audit outcomes as success. Ensure rollback authorization is valid for the exact source and destination and survives the recovery sequence; do not issue a token via the main connector grant.
+7. Commission new QA resources separately with fixed source/destination and least privilege. An absent resource must remain explicitly unavailable; no dummy resource records.
+8. Once these implementation gates are closed, review the final candidate, run one final regression and isolated migration rehearsal, then build and sign once. The host owner must approve the exact upgrade and independent rollback transaction. Keep previous code and signed artifact for recovery. Confirm fresh connector revision, effective unit inventory, tool registration and QA availability after activation.
+
+## Current limitation
+
+This file is a commissioning review checklist, not an executable installer or approval. It does not authorize service installation, policy changes, trust-key changes, ledger mutation or release selection. The enrollment route is not live, signer is not commissioned, and full host migration is not ready.
