@@ -26,3 +26,6 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 ReadWritePaths=/var/lib/recover-rollback
 InaccessiblePaths=-/var/lib/recover-approval -/opt/recover-admin-v2/bootstrap -/etc/recover-trading -/opt/recover-gold -/opt/recover-gold-v2-execution -/opt/recover-trading
+
+[Install]
+WantedBy=multi-user.target
