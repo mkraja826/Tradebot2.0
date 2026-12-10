@@ -17,7 +17,7 @@ SYSTEMD=Path("/etc/systemd/system")
 DROPIN="99-recover-consolidated-fence.conf"
 UNITS=("recover-admin-v2.socket","recover-admin-v2-control.socket",
        "recover-admin-operations.socket","recover-admin-host.socket",
-       "recover-admin-v2-approval.service","tb2-admin-tunnel.service",
+       "tb2-admin-tunnel.service",
        "recover-admin-v2@.service","recover-admin-v2-control@.service",
        "recover-admin-operations@.service","recover-admin-host@.service")
 
