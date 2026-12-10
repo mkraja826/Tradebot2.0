@@ -123,7 +123,7 @@ def effective_units():
     rows={}
     for name in (*inventory.EXTERNAL,*inventory.PACKAGED):
         # The effective fragment and all resolved overrides must be trusted.
-        result=systemctl("show",name,"--property=FragmentPath,DropInPaths,LoadState,NeedDaemonReload")
+        result=systemctl("show",fence.inspection_unit(name),"--property=FragmentPath,DropInPaths,LoadState,NeedDaemonReload")
         fields=dict(line.split("=",1) for line in result.splitlines() if "=" in line)
         if fields.get("LoadState")!="loaded" or fields.get("NeedDaemonReload")!="no":
             raise RuntimeError("unit unavailable or pending reload: "+name)
