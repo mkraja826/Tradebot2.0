@@ -32,6 +32,7 @@ import consolidated_recovery
 import consolidated_service_inventory as inventory
 import consolidated_staging as staging
 import consolidated_migration_fence as fence
+import consolidated_approval_continuity as continuity
 import vm_release as release
 
 BASE=Path("/opt/recover-admin-v2")
@@ -167,6 +168,7 @@ def plan(commit,sequence,source,manifest_sha,recovery_sha):
     if differences:
         raise RuntimeError("packaged unit differences require explicit provisioning: "+",".join(differences))
     fence.require_commissioned(systemctl)
+    continuity.require_ready({"target":commit,"sequence":sequence,"manifest_sha256":manifest_sha},systemctl)
     if fence.inspect_marker() is not None:
         raise PermissionError("unresolved migration fence requires recovery")
     machine=release.trusted(Path("/etc/machine-id")).read_text().strip()
@@ -270,12 +272,12 @@ def require_quiet():
 
 
 def stop_admission():
-    systemctl("stop",TUNNEL,GATEWAY,*SOCKETS)
+    systemctl("stop",TUNNEL,*SOCKETS)
     require_quiet()
 
 
 def start_admission():
-    systemctl("start",*SOCKETS,GATEWAY)
+    systemctl("start",*SOCKETS)
     systemctl("start",TUNNEL)
 
 
@@ -478,6 +480,7 @@ def recover(rid,expected_plan,rollback_path=None):
             except FileNotFoundError:pass
             else:raise PermissionError("rollback approval already consumed; obtain a new independent approval")
         fence.require_commissioned(systemctl)
+        continuity.require_ready(reviewed,systemctl)
         fence.arm(rid,expected_plan)
         stop_admission()
         if release.active()!=selected or layout()!=observed:
