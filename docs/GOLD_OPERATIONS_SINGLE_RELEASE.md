@@ -65,3 +65,7 @@ For a v2 composite Gold policy without a standalone key, the registry now verifi
 ## V3 source compatibility
 
 The currently installed signed V3 source ba262737712032991e04ecac6e0eb9abd34a5d63 requires a pinned earlier bootstrap inventory for rollback verification. All other revisions retain the current required inventory. The existing migration installer can accept an exact V3 source only when the retained recovery snapshot includes the complete signed envelope and a byte-identical installed bootstrap; V2 compatibility is preserved. The approval and independent rollback requirements are unchanged. Actual V3-to-V3 installation remains uncommissioned, including the independent console and Gold backend requirements.
+
+## Fixed Gold release selector
+
+The observed active unit uses the final zzzzzz-recover-gold-project.conf override. The new selector primitive reuses only that file, validates a fixed stopped source, exact old digest, reviewed target and held maintenance guard, writes the new selector atomically, reloads systemd and verifies the resulting effective directory and argv. Forward selection explicitly supplies the release-bound entry gate arguments. Reverse selection restores the prior baseline bytes but never starts it. A selector receipt does not prove runtime health or deployment. The live maintenance guard, signed target materialization, gate provisioning and start/resume orchestration remain required. No live selector changes were attempted.
