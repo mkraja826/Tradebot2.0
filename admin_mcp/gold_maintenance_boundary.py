@@ -1,0 +1,82 @@
+"""Cooperative stopped-runtime boundary for Gold demo maintenance.
+
+This is not a stop command, broker authorization or proof against an
+uncooperative external writer. Never use a successful check as a proof of
+logical journal consistency. The existing account lock must remain held.
+"""
+import fcntl
+import os
+import re
+import stat
+import time
+from pathlib import Path
+from contextlib import contextmanager
+from gold_release_switch import unit_state,stopped,systemctl
+from gold_maintenance_checkpoint import SOURCE,JOURNALS,validate_source
+
+LOCK_ROOT=Path("/var/lib/recover-trading/gold-v2-locks")
+
+def writable_handles(source,proc=Path("/proc")):
+    ids={(s.st_dev,s.st_ino) for s in ((source/n).stat() for n in JOURNALS)}
+    for p in proc.iterdir():
+        if not p.name.isdigit():continue
+        try:
+            for fd in (p/"fd").iterdir():
+                try:
+                    s=fd.stat()
+                    if (s.st_dev,s.st_ino) not in ids:continue
+                    flags=[l.split()[1] for l in (p/"fdinfo"/fd.name).read_text().splitlines() if l.startswith("flags:")]
+                    if len(flags)!=1:raise PermissionError("unknown journal handle mode")
+                    if int(flags[0],8)&os.O_ACCMODE!=os.O_RDONLY:return True
+                except FileNotFoundError:continue
+        except FileNotFoundError:continue
+    return False
+
+def flat_evidence(raw,clock):
+    if type(raw) is not dict:return False
+    at=raw.get("observed_at")
+    return (raw.get("symbol")=="XAUTUSD" and raw.get("environment")=="demo"
+            and raw.get("journal_read_only") is True and raw.get("broker_requests")=="GET only"
+            and raw.get("operation_authorized") is False and raw.get("execution_effect")=="none"
+            and raw.get("demo_identity_verified") is True
+            and type(at) is int and 0<=int(clock())-at<=30
+            and raw.get("broker_snapshot_unchanged") is True and raw.get("active_orders_complete") is True
+            and raw.get("position_state")=="flat" and raw.get("bracket_state")=="no_orders_observed"
+            and type(raw.get("unresolved_order_count")) is int and raw["unresolved_order_count"]==0
+            and type(raw.get("pending_management_count")) is int and raw["pending_management_count"]==0
+            and type(raw.get("outstanding_episodes")) is int and raw["outstanding_episodes"]==1
+            and type(raw.get("outstanding_episodes_after_read")) is int and raw["outstanding_episodes_after_read"]==1
+            and raw.get("complete_fill_history") is True and raw.get("recovery_replay_status") in ("closed","terminal_no_fill"))
+
+@contextmanager
+def maintenance(*,account,owner,probe,source=SOURCE,locks=LOCK_ROOT,
+                call=systemctl,scan=writable_handles,clock=time.time):
+    if type(account) is not str or not re.fullmatch("[1-9][0-9]*",account):
+        raise ValueError("exact account required")
+    if type(owner) is not int or owner<0:raise ValueError("service owner required")
+    source=Path(source);locks=Path(locks)
+    if locks.resolve()!=locks:raise PermissionError("canonical lock directory required")
+    d=locks.lstat()
+    if not stat.S_ISDIR(d.st_mode) or d.st_uid!=owner or d.st_mode&0o077:
+        raise PermissionError("existing private lock directory required")
+    if not stopped(unit_state(call)):raise PermissionError("stopped service required")
+    path=locks/("gold-"+account+".lock")
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        s=os.fstat(fd)
+        if not stat.S_ISREG(s.st_mode) or s.st_uid!=owner or s.st_nlink!=1 or s.st_mode&0o022:
+            raise PermissionError("existing single-link owner lock required")
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        def recheck():
+            current=path.lstat()
+            if (current.st_dev,current.st_ino,current.st_nlink)!=(s.st_dev,s.st_ino,1):
+                raise PermissionError("owner lock inode changed")
+            if not stopped(unit_state(call)):return False
+            validate_source(source,owner)
+            if scan(source):return False
+            evidence=probe()
+            if not flat_evidence(evidence,clock):return False
+            return stopped(unit_state(call)) and not scan(source)
+        if recheck() is not True:raise PermissionError("maintenance prerequisites unverified")
+        yield recheck
+    finally:os.close(fd)

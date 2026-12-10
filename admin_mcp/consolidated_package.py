@@ -30,6 +30,19 @@ CONNECTOR_MEMBERS = frozenset({
 REQUIRED_BOOTSTRAP = frozenset({
     "vm_control.py", "vm_release.py", "vm_connector.py", "tb2_admin.py",
     "admin_operation_worker.py", "admin_operation_approval.py",
+    "host_operations.py", "gold_ops_contract.py", "gold_release_registry.py", "gold_control_client.py", "gold_runtime_gate.py", "gold_control_backend.py", "gold_readonly_probe.py", "gold_readonly_adapter.py", "gold_maintenance_checkpoint.py", "gold_package_binding.py", "gold_release_switch.py", "gold_maintenance_boundary.py", "approval-requirements.lock",
+    "operations.example.json", "host-operations.example.json",
+    "BUILD-REVISION.json", "build_vm_connector.py",
+    "gold_qa_coverage_export.py", "systemd/recover-admin-gold-qa-coverage.service",
+})
+
+
+# Exact previously deployed signed V3 source. Preserve its verification
+# contract for rollback; every other revision retains current requirements.
+PRIOR_V3_COMMIT = "ba262737712032991e04ecac6e0eb9abd34a5d63"
+PRIOR_V3_REQUIRED = frozenset({
+    "vm_control.py", "vm_release.py", "vm_connector.py", "tb2_admin.py",
+    "admin_operation_worker.py", "admin_operation_approval.py",
     "host_operations.py", "gold_ops_contract.py", "approval-requirements.lock",
     "operations.example.json", "host-operations.example.json",
     "BUILD-REVISION.json", "build_vm_connector.py",
@@ -117,7 +130,8 @@ def verified_bootstrap_payload(raw, expected_commit, *, include_inventory=False)
     manifest = _json(inventory_bytes)
     if manifest != {name: _sha(data) for name, data in files.items()}:
         raise ValueError("bootstrap inventory mismatch")
-    if not REQUIRED_BOOTSTRAP.issubset(files):
+    required = PRIOR_V3_REQUIRED if expected_commit == PRIOR_V3_COMMIT else REQUIRED_BOOTSTRAP
+    if not required.issubset(files):
         raise ValueError("required bootstrap artifact missing")
     if _json(files["BUILD-REVISION.json"]) != {"commit": _revision(expected_commit), "source": "committed_git_objects"}:
         raise ValueError("bootstrap revision mismatch")

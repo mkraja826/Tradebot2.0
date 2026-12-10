@@ -19,7 +19,7 @@ import time
 import uuid
 import approval_intent
 from admin_operation_spec import canonical,digest,check_intent
-from host_operation_spec import validate,patch_document,FIELDS,FORBIDDEN,IDENT
+from host_operation_spec import validate,patch_document,FIELDS,FORBIDDEN,IDENT,GOLD_MUTATIONS
 from vm_release import trusted
 
 CONFIG=Path('/etc/recover-admin-v2/host-operations.json')
@@ -231,8 +231,27 @@ class Host:
             fcntl.flock(fd,fcntl.LOCK_EX);yield
         finally:os.close(fd)
 
+    def gold_release_verify(self,commit_sha,manifest_sha256):
+        from gold_release_registry import Registry
+        return Registry(self.root).inspect(commit_sha,manifest_sha256)
+
+    def gold_control_observe(self,action,commit_sha,manifest_sha256):
+        from gold_control_client import Control
+        return Control().observe(action,commit_sha,manifest_sha256)
+
+    def gold_control_plan(self,operation,args):
+        from gold_control_client import Control
+        registry=self.gold_release_verify(args['commit_sha'],args['manifest_sha256'])
+        if not registry['registered']:raise PermissionError('Gold candidate not registered')
+        if operation in ('gold_release_deploy','gold_resume') and not registry['signature_verified']:
+            raise PermissionError('Gold release signature unverified')
+        return dict(registry=registry,control=Control().plan(operation,**args))
+
     def resource(self,operation,args):
         validate(operation,args)
+        if operation in GOLD_MUTATIONS:return self.gold_control_plan(operation,args)
+        if operation=='gold_release_register':
+            return self.gold_release_verify(**args)
         if operation=='shell_run':
             from shell_runtime import binding
             return binding(args,host_worker=True)
@@ -302,17 +321,22 @@ class Host:
             if ledger.exists():trusted(ledger)
             with closing(sqlite3.connect(ledger)) as db:
                 os.chmod(ledger,0o600);db.execute('PRAGMA synchronous=FULL')
-                db.execute('CREATE TABLE IF NOT EXISTS claims(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,operator TEXT NOT NULL,operation TEXT NOT NULL,claimed_at INTEGER NOT NULL,result TEXT,completed_at INTEGER)');db.commit()
+                db.execute('CREATE TABLE IF NOT EXISTS claims(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,operator TEXT NOT NULL,operation TEXT NOT NULL,claimed_at INTEGER NOT NULL,result TEXT,completed_at INTEGER,arguments_digest TEXT)');db.commit()
                 columns={row[1] for row in db.execute('PRAGMA table_info(claims)')}
                 if 'operator' not in columns:db.execute('ALTER TABLE claims ADD COLUMN operator TEXT')
                 if 'completed_at' not in columns:db.execute('ALTER TABLE claims ADD COLUMN completed_at INTEGER')
+                if 'arguments_digest' not in columns:db.execute('ALTER TABLE claims ADD COLUMN arguments_digest TEXT')
                 db.commit()
                 # Persist uncertainty BEFORE any host effect; a failed socket or
                 # process never authorizes replay of a consumed request.
-                with db:db.execute('INSERT INTO claims(request_id,fingerprint,operator,operation,claimed_at,result,completed_at) VALUES (?,?,?,?,?,NULL,NULL)',(request_id,fingerprint,self.operator,operation,int(self.clock())))
+                with db:db.execute('INSERT INTO claims(request_id,fingerprint,operator,operation,claimed_at,result,completed_at,arguments_digest) VALUES (?,?,?,?,?,NULL,NULL,?)',(request_id,fingerprint,self.operator,operation,int(self.clock()),digest(dict(operation=operation,arguments=arguments))))
                 try:
                     if operation in ('shell_run','shell_cancel'):
                         result=self.shell_effect(operation,arguments,request_id,fingerprint,plan_digest)
+                    elif operation in GOLD_MUTATIONS:
+                        from gold_control_client import Control
+                        self.gold_control_plan(operation,arguments)
+                        result=Control().execute(operation,**arguments,request_id=request_id,fingerprint=fingerprint)
                     else:result=self.effect(operation,arguments)
                 except Exception as error:
                     result=dict(status='failed',execution_effect='host_effect_unconfirmed',error_type=type(error).__name__)
@@ -346,6 +370,12 @@ class Host:
         return Jobs(self.operator).history(before,limit)
 
     def effect(self,operation,args):
+        if operation=='gold_release_register':
+            from gold_release_registry import Registry
+            registered=Registry(self.root).register(**args)
+            if registered.get('registered') is not True or registered.get('integrity_verified') is not True:
+                raise RuntimeError('Gold review registration postcondition unverified')
+            return dict(registered,review_status=registered['status'],status='succeeded',postcondition_verified=True)
         if operation=='host_service':
             before=service_state(args['service'])
             run(['/usr/bin/systemctl',args['action'],'--',args['service']],timeout=60)
@@ -406,7 +436,7 @@ def serve(channel,cfg,operator,client_uid):
     from approval_rollback_ipc import read
     try:
         request=read(channel,65536);method=request.pop('method')
-        if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history'):raise ValueError('invalid host method')
+        if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history','gold_release_verify','gold_control_observe'):raise ValueError('invalid host method')
         host=Host(cfg);host.operator=operator
         result=getattr(host,method)(**request);response={'result':result}
     except Exception as error:response={'error':'host_operation_denied_or_unconfirmed','error_type':type(error).__name__}

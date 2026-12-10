@@ -101,7 +101,7 @@ class HostTransitionTests(unittest.TestCase):
         P(h,"rollback_token",self.verify_token)
         P(h,"phase",self.phase)
         P(h.release,"verify",lambda commit:("fixture",1))
-        P(h.release,"verify_selected_backend",lambda commit:self.match({"files":{"bootstrap/code.py":hashlib.sha256(b"new").hexdigest()}},self.live))
+        P(h.release,"verify_selected_backend",self.verify_selected_fixture)
         P(h.package,"verify_signature",lambda *args:{"manifest_sha256":self.review["manifest_sha256"]})
         P(h.package,"verified_bootstrap_payload",lambda *args,**kwargs:{"code.py":b"new"})
         P(h.consolidated_recovery,"verify_snapshot",lambda *args:None)
@@ -127,6 +127,11 @@ class HostTransitionTests(unittest.TestCase):
         h.atomic_json(self.tx/"plan.json",self.review)
         h.atomic_json(self.tx/"journal.json",{"phase":"requested","request_id":self.rid,"fingerprint":self.fp,"plan_sha256":self.plan})
 
+    def verify_selected_fixture(self,commit):
+        if commit not in (self.source,self.target):raise PermissionError("unknown fixture revision")
+        self.assertEqual(h.release.active(),commit)
+        expected=b"old" if commit==self.source else b"new"
+        self.match({"files":{"bootstrap/code.py":hashlib.sha256(expected).hexdigest()}},self.live)
     def denied(self):raise PermissionError("invalid fixture directory")
     def prepare(self,p,reviewed):
         (p/"next-bootstrap").mkdir()

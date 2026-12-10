@@ -32,6 +32,8 @@ class HostTests(unittest.TestCase):
         self.host.lock=lambda:nullcontext()
         self.state=dict(LoadState='loaded',ActiveState='active',SubState='running',MainPID='100',NRestarts='0')
         self.addCleanup(patch.stopall)
+        # Use only fixture authorization; never read the host's real owner grant.
+        patch('connector_authorization.load',return_value=None).start()
         patch.object(h,'service_state',side_effect=lambda _:self.state.copy()).start()
         patch.object(h,'trusted',side_effect=Path).start();patch.object(h,'trusted_directory',side_effect=Path).start()
 
@@ -57,6 +59,31 @@ class HostTests(unittest.TestCase):
             # A repeated request must never invoke the host effect again.
             with self.assertRaises((PermissionError,sqlite3.IntegrityError)):self.host.execute(**request)
             self.assertEqual(run.call_count,1)
+
+    def test_gold_host_claim_binds_exact_arguments_before_effect(self):
+        from admin_operation_spec import digest
+        from gold_control_backend import verify_host_claim
+        args=dict(commit_sha='a'*40,manifest_sha256='b'*64,state_digest='c'*64)
+        with patch.object(self.host,'gold_control_plan',return_value={'fixture':'ready'}):
+            request=self.request('gold_entry_pause',args)
+            def effect(action,**kwargs):
+                exact={k:kwargs[k] for k in args}
+                with patch('gold_control_backend.trusted',side_effect=Path):
+                    self.assertTrue(verify_host_claim(kwargs['request_id'],kwargs['fingerprint'],action,exact,ledger=self.root/'receipts.sqlite'))
+                    self.assertFalse(verify_host_claim(kwargs['request_id'],kwargs['fingerprint'],action,dict(exact,state_digest='d'*64),ledger=self.root/'receipts.sqlite'))
+                return dict(status='succeeded',execution_effect='entry_pause_verified',postcondition_verified=True)
+            with patch('gold_control_client.Control.execute',side_effect=effect):
+                result=self.host.execute(**request)
+            self.assertTrue(result['postcondition_verified'])
+            with closing(sqlite3.connect(self.root/'receipts.sqlite')) as db:
+                self.assertEqual(db.execute('SELECT arguments_digest FROM claims').fetchone()[0],digest(dict(operation='gold_entry_pause',arguments=args)))
+
+    def test_gold_registration_host_receipt_status(self):
+        with patch('gold_release_registry.Registry.register',return_value=dict(status='registered_review',registered=True,integrity_verified=True,execution_effect='review_candidate_registered')):
+            result=self.host.effect('gold_release_register',dict(commit_sha='a'*40,manifest_sha256='b'*64))
+        self.assertEqual(result['status'],'succeeded')
+        self.assertEqual(result['review_status'],'registered_review')
+        self.assertTrue(result['postcondition_verified'])
 
     def test_registered_handler_without_public_verifier_is_not_ready(self):
         report=self.host.capabilities()
@@ -145,7 +172,7 @@ class HostTests(unittest.TestCase):
         observed=self.host.status(request['request_id'],request['fingerprint'])
         self.assertEqual(observed['status'],'legacy_receipt_unattributed');self.assertTrue(observed['root_claim_recorded'])
         with closing(sqlite3.connect(path)) as db:
-            self.assertEqual(db.execute('SELECT operator,completed_at,result FROM claims').fetchall(),[(None,None,None)])
+            self.assertEqual(db.execute('SELECT operator,completed_at,result,arguments_digest FROM claims').fetchall(),[(None,None,None,None)])
 
     @unittest.skipUnless(os.name=='posix','POSIX atomic root configuration publication')
     def test_configuration_backup_preserves_unrelated_values_without_exposure(self):
