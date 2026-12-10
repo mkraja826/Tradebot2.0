@@ -1,4 +1,4 @@
-"""Local-only coordinated V2 -> V3 bootstrap/connector migration.
+"""Local-only coordinated V2/V3 -> V3 bootstrap/connector migration.
 
 Install only from independently reviewed, protected code on the VM console.
 This is not an MCP endpoint. It does not grant approval or alter trust keys,
@@ -142,9 +142,13 @@ def plan(commit,sequence,source,manifest_sha,recovery_sha):
     commit,source=package._revision(commit),package._revision(source)
     sequence=package._sequence(sequence)
     manifest_sha,recovery_sha=map(require_digest,(manifest_sha,recovery_sha))
-    if release.active()!=source or release.release_kind(source)!="v2":
-        raise PermissionError("fixed V2 source required")
+    if release.active()!=source:
+        raise PermissionError("exact active source required")
+    source_kind=release.release_kind(source)
+    if source_kind not in ("v2","v3"):
+        raise PermissionError("supported signed source required")
     old_archive,old_sequence=release.verify(source)
+    if source_kind=="v3":release.verify_selected_backend(source)
     if sequence<=old_sequence:
         raise PermissionError("release sequence must advance")
     report=release.review_consolidated_candidate(commit,sequence,source)
@@ -154,6 +158,8 @@ def plan(commit,sequence,source,manifest_sha,recovery_sha):
     backup=RECOVERY/(source+"-"+recovery_sha[:16])
     staging._protected_directory(backup)
     recovery=consolidated_recovery.verify_snapshot(backup,source,recovery_sha,key)
+    if recovery["active_sequence"]!=old_sequence or recovery["bootstrap_signature_verified"]!=(source_kind=="v3"):
+        raise PermissionError("recovery source format or sequence mismatch")
     snapshot=state_document(backup/"RECOVERY-INVENTORY.json")
     current_code_matches(snapshot)
     bundle=release.CONSOLIDATED_CANDIDATES/commit
@@ -500,10 +506,12 @@ def recover(rid,expected_plan,rollback_path=None):
             if selected!=reviewed["source"]:select(reviewed["source"])
             journal=phase(p,journal,"source_selected")
             release.verify(reviewed["source"])
+            release.verify_selected_backend(reviewed["source"])
             def coherent_source():
                 if release.active()!=reviewed["source"]:return False
                 current_code_matches(snap)
                 release.verify(reviewed["source"])
+                release.verify_selected_backend(reviewed["source"])
                 return True
             fence.clear(rid,expected_plan,coherent_source)
             start_admission()
