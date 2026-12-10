@@ -41,3 +41,7 @@ The candidate contains a bounded root-peer backend dispatcher with strict Gold-o
 ## Exact root claim binding
 
 The root host receipt now persists a canonical digest of the operation and exact authorized arguments before any effect. Gold backend authorization compares that digest to the requested release, manifest and state, checks the operator and pending receipt, and rejects legacy unbound claims without inventing historical evidence. Registry registration receipts now use the existing host success schema while retaining review status. This is a source-level security change; no live ledger migration has run.
+
+## Authenticated read-only demo reconciliation probe
+
+The retained probe is tested against the actual Gold demo account using verified composite candidate code, GET-only broker requests, read-only SQLite connections, and the Gold service identity. Verified fresh result: account identity true; flat; no active orders; complete fill history; two historical protective legs; one authenticated reduction; recovery replay closed; zero unresolved orders and pending management; one outstanding local episode before and after the probe. The two broker snapshots agreed. Journal consistency and exclusive writer control remain unverified. This module is not yet connected to the operational backend socket and cannot authorize or execute operations. No trading journal changes or exchange mutations occurred. Actual source blob: 0b65cbfbe89dd116591c92f9995f8b7e21279f60.
