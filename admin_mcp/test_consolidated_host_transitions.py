@@ -108,6 +108,7 @@ class HostTransitionTests(unittest.TestCase):
         P(fence,"arm",lambda rid,digest: self.arm(rid,digest))
         P(fence,"clear",lambda rid,digest,verify: self.clear(rid,digest,verify))
         P(fence,"require_commissioned",lambda *args:True)
+        P(h.continuity,"require_ready",lambda *args:True)
         import vm_control
         P(vm_control,"serving_revision",lambda:h.release.active())
         # The real ledger claim recognizes only its fixed production root.
