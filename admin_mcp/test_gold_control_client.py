@@ -47,7 +47,8 @@ class Tests(unittest.TestCase):
             def fake(method,**k):
                 calls.append(method)
                 if method=="plan":return observation(k["action"])
-                return dict(k,status="succeeded",execution_effect=EFFECTS[action],postcondition_verified=True)
+                artifact={'checkpoint_manifest_sha256':'d'*64} if action=='gold_checkpoint' else {}
+                return dict(k,status="succeeded",execution_effect=EFFECTS[action],postcondition_verified=True,**artifact)
             r=Control(call=fake,clock=lambda:NOW).execute(action,C,M,S,request_id=R,fingerprint=F)
             self.assertTrue(r["postcondition_verified"]);self.assertEqual(calls,["plan","execute"])
     def test_bad_receipt(self):

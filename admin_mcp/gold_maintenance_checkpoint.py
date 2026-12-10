@@ -145,6 +145,8 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
         no_sidecars(source)
         manifest=dict(version=1,symbol="XAUTUSD",environment="demo",request_id=rid,
                       commit_sha=commit_sha,manifest_sha256=manifest_sha256,files=records,
+                      source_identity=before,
+                      checkpoint_identity={n:identity(staging/n) for n in JOURNALS},
                       source_unchanged=True,integrity_verified=True,logical_cross_database_consistency_verified=False,
                       restoration_authorized=False,deployment_authorized=False)
         raw=json.dumps(manifest,sort_keys=True,separators=(",",":")).encode()

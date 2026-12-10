@@ -18,6 +18,58 @@ from vm_release import trusted
 HOST_LEDGER=Path("/var/lib/recover-admin-host/receipts.sqlite")
 
 
+def verified_checkpoint(ledger,destination,source,commit,manifest,*,trust=trusted,require_source_match=True):
+    """Verify the last durable checkpoint receipt without re-copying its data.
+
+    The receipt pins the manifest hash; the manifest pins source and copied
+    file identities recorded after independent hashing, fsync and quick_check.
+    All retained files must still be protected and unchanged. This grants no
+    restoration authority and never treats an incomplete claim as success.
+    """
+    from gold_maintenance_checkpoint import identity,JOURNALS
+    from gold_release_registry import bounded,decode,sha
+    path=trust(Path(ledger))
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+        db.execute('PRAGMA query_only=ON')
+        row=db.execute("SELECT request_id,fingerprint,result FROM gold_control_claims WHERE action='gold_checkpoint' ORDER BY claimed_at DESC,rowid DESC LIMIT 1").fetchone()
+    if not row or row[2] is None:raise PermissionError('last checkpoint outcome unverified')
+    rid=hex_value(row[0],64);fp=hex_value(row[1],64);receipt=decode(row[2])
+    expected=dict(binding('gold_checkpoint',commit,manifest),request_id=rid,fingerprint=fp,
+                  status='succeeded',execution_effect=EFFECTS['gold_checkpoint'],postcondition_verified=True)
+    if (type(receipt) is not dict or set(receipt)!=set(expected)|{'state_digest','checkpoint_manifest_sha256'}
+            or any(type(receipt.get(k)) is not type(v) or receipt[k]!=v for k,v in expected.items())):
+        raise PermissionError('checkpoint receipt mismatch')
+    hex_value(receipt['state_digest'],64)
+    wanted=hex_value(receipt.get('checkpoint_manifest_sha256'),64)
+    root=Path(destination)/rid;raw=bounded(root/'manifest.json',65536,trust)
+    if sha(raw)!=wanted:raise PermissionError('checkpoint manifest changed')
+    doc=decode(raw)
+    scope=dict(version=1,symbol='XAUTUSD',environment='demo',request_id=rid,commit_sha=commit,
+        manifest_sha256=manifest,source_unchanged=True,integrity_verified=True,
+        restoration_authorized=False,deployment_authorized=False,
+        logical_cross_database_consistency_verified=False)
+    if type(doc) is not dict or any(type(doc.get(k)) is not type(v) or doc[k]!=v for k,v in scope.items()):
+        raise PermissionError('checkpoint scope mismatch')
+    for field in ('source_identity','checkpoint_identity'):
+        if type(doc.get(field)) is not dict or set(doc[field])!=set(JOURNALS):
+            raise ValueError('checkpoint identities unavailable')
+    files=doc.get('files')
+    if (type(files) is not list or len(files)!=len(JOURNALS) or any(type(r) is not dict for r in files)
+            or {r.get('file') for r in files}!=set(JOURNALS)):
+        raise ValueError('checkpoint inventory mismatch')
+    for item in files:
+        name=item['file'];hex_value(item.get('sha256'),64)
+        copied=trust(root/name)
+        if (type(item.get('bytes')) is not int or item['bytes']<0
+                or copied.stat().st_size!=item['bytes']
+                or list(identity(copied))!=doc['checkpoint_identity'][name]):
+            raise PermissionError('checkpoint file changed')
+    same=all(list(identity(Path(source)/n))==doc['source_identity'][n] for n in JOURNALS)
+    if require_source_match and not same:raise PermissionError('source changed after checkpoint')
+    return dict(checkpoint_request_id=rid,checkpoint_manifest_sha256=wanted,
+                source_unchanged=same,integrity_verified=True,restoration_authorized=False)
+
+
 class MaintenanceAdapter:
     """Existing stopped-runtime checkpoint path, composed into Backend.
 
@@ -109,7 +161,8 @@ class MaintenanceAdapter:
             maintenance=self.held,account=self.account,owner=self.owner,source=self.source,destination=self.destination)
         if result.get('integrity_verified') is not True or result.get('checkpoint_id')!=request_id:
             raise RuntimeError('checkpoint outcome unconfirmed')
-        return dict(execution_effect=EFFECTS['gold_checkpoint'],postcondition_verified=True)
+        return dict(execution_effect=EFFECTS['gold_checkpoint'],postcondition_verified=True,
+                    checkpoint_manifest_sha256=hex_value(result.get('checkpoint_manifest_sha256'),64))
 
 def canonical(data):
     return json.dumps(data,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
@@ -195,8 +248,12 @@ class Backend:
                 # Never retry an effect after an uncertain outcome.
                 # The adapter is responsible for actual independently checked postconditions.
                 post=self.adapter.apply(dict(expected),state_digest=state,request_id=rid,fingerprint=fp)
-                if type(post) is not dict or post!={"execution_effect":EFFECTS[action],"postcondition_verified":True}:
+                fields={'execution_effect','postcondition_verified'}
+                if action=='gold_checkpoint':fields.add('checkpoint_manifest_sha256')
+                if (type(post) is not dict or set(post)!=fields or post['execution_effect']!=EFFECTS[action]
+                        or post['postcondition_verified'] is not True):
                     raise RuntimeError("effect outcome unknown; do not replay")
+                if action=='gold_checkpoint':hex_value(post['checkpoint_manifest_sha256'],64)
                 result=dict(expected,state_digest=state,request_id=rid,fingerprint=fp,status="succeeded",**post)
                 with db:db.execute("UPDATE gold_control_claims SET result=? WHERE request_id=?",(canonical(result).decode(),rid))
                 return result

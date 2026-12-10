@@ -1,12 +1,13 @@
 """Synthetic Backend -> held maintenance -> real checkpoint integration."""
 import json
+import hashlib
 import os
 import sqlite3
 import unittest
 from contextlib import closing
 from unittest.mock import patch
 import test_gold_maintenance_boundary as boundary_fixture
-from gold_control_backend import Backend,MaintenanceAdapter
+from gold_control_backend import Backend,MaintenanceAdapter,verified_checkpoint
 from gold_control_client import Control
 from gold_maintenance_checkpoint import checkpoint as real_checkpoint
 C=boundary_fixture.C;M=boundary_fixture.M;R=boundary_fixture.R
@@ -34,6 +35,8 @@ class OperationalCheckpointTests(unittest.TestCase):
         self.copy.start();self.addCleanup(self.copy.stop)
     def state(self):return self.client.observe('gold_checkpoint',C,M)
     def execute(self,state):return self.client.execute('gold_checkpoint',C,M,state['state_digest'],request_id=R,fingerprint='f'*64)
+    def retained_checkpoint(self,**kw):
+        return verified_checkpoint(self.backend.ledger,self.fixture.dest,self.fixture.src,C,M,trust=lambda p:p,**kw)
     def test_real_checkpoint_receipt_and_duplicate_fence(self):
         state=self.state();self.assertEqual(state['status'],'observed')
         self.assertFalse(state['operation_authorized'])
@@ -41,8 +44,37 @@ class OperationalCheckpointTests(unittest.TestCase):
         self.assertEqual(result['execution_effect'],'checkpoint_verified')
         manifest=json.loads((self.fixture.dest/R/'manifest.json').read_text())
         self.assertTrue(manifest['integrity_verified']);self.assertFalse(manifest['restoration_authorized'])
+        self.assertEqual(result['checkpoint_manifest_sha256'],hashlib.sha256((self.fixture.dest/R/'manifest.json').read_bytes()).hexdigest())
+        self.assertEqual(set(manifest['source_identity']),{'episodes.sqlite','orders.sqlite','entry_qa.sqlite'})
         with self.assertRaises(sqlite3.IntegrityError):self.execute(state)
         self.assertIsNone(self.adapter.guard)
+    def test_retained_checkpoint_is_bound_to_durable_receipt(self):
+        self.execute(self.state())
+        self.assertTrue(self.retained_checkpoint()['integrity_verified'])
+        self.assertFalse(self.retained_checkpoint()['restoration_authorized'])
+        path=self.fixture.dest/R/'manifest.json'
+        doc=json.loads(path.read_text());doc['integrity_verified']=False
+        path.write_text(json.dumps(doc))
+        with self.assertRaises(PermissionError):self.retained_checkpoint()
+    def test_retained_copy_mutation_cannot_hide_by_restoring_mtime(self):
+        self.execute(self.state())
+        path=self.fixture.dest/R/'episodes.sqlite';old=path.stat()
+        with path.open('r+b') as f:
+            f.seek(-1,2);byte=f.read(1);f.seek(-1,2);f.write(bytes([byte[0]^1]));f.flush();os.fsync(f.fileno())
+        os.utime(path,ns=(old.st_atime_ns,old.st_mtime_ns))
+        with self.assertRaises(PermissionError):self.retained_checkpoint()
+    def test_changed_source_never_implicitly_authorizes_restoration(self):
+        self.execute(self.state())
+        with closing(sqlite3.connect(self.fixture.src/'orders.sqlite')) as db:
+            db.execute('INSERT INTO events VALUES(2)');db.commit()
+        with self.assertRaises(PermissionError):self.retained_checkpoint()
+        report=self.retained_checkpoint(require_source_match=False)
+        self.assertFalse(report['source_unchanged']);self.assertFalse(report['restoration_authorized'])
+    def test_unknown_newer_checkpoint_blocks_older_success(self):
+        self.execute(self.state())
+        with closing(sqlite3.connect(self.backend.ledger)) as db:
+            db.execute("INSERT INTO gold_control_claims VALUES(?,?,'gold_checkpoint','{}',?,NULL)",('d'*64,'f'*64,2**62));db.commit()
+        with self.assertRaises(PermissionError):self.retained_checkpoint()
     def test_missing_host_authority_never_copies(self):
         state=self.state();self.authorized=False
         with self.assertRaises(PermissionError):self.execute(state)

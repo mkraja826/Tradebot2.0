@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import time
 from pathlib import Path
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -16,6 +17,7 @@ STAGING_ROOT=Path("/opt/recover-gold/review-candidates")
 ADMIN_BINDING_POLICY=Path("/etc/recover-admin-v2/gold-admin-envelope-policy.json")
 DOMAIN=b"recover-gold-demo-release-review-v1\0"
 COMPOSITE_DOMAIN=b"recover-gold-demo-composite-review-v1\0"
+OPERATIONAL_REVIEW_DOMAIN=b"recover-gold-operational-review-v1\0"
 OVERLAY_PATHS={"recover_trading/gold_v2_mark_runtime.py","recover_trading/gold_runtime_gate.py","tests/test_gold_runtime_gate_integration.py"}
 PATCH_PATHS={"recover_trading/gold_v2_episode.py","recover_trading/gold_v2_recovery.py","tests/test_gold_precision_recovery.py"}
 
@@ -206,6 +208,54 @@ def admin_envelope_verified(p,*,policy_path=ADMIN_BINDING_POLICY,trust=trusted):
     if report["manifest_sha256"]!=md or bound!=p:
         raise PermissionError("Admin envelope Gold binding mismatch")
     return report["signature_verified"] is True
+
+
+def operational_review(raw,signature,key,*,commit,manifest,admin_commit,admin_manifest,base_manifest,now):
+    """Separate explicit review statement under the EXISTING Admin release key.
+
+    A valid release envelope alone is deliberately insufficient. The signer
+    must independently review the exact Gold/Admin pair and sign this distinct
+    domain. This never approves a host operation or grants order authority.
+    """
+    fields={'version','symbol','environment','gold_commit','gold_manifest_sha256',
+        'admin_commit','admin_manifest_sha256','base_manifest_sha256','review_reference',
+        'reviewed_at','expires_at','scope','deployment_authorized'}
+    doc=decode(raw)
+    expected=dict(version=1,symbol='XAUTUSD',environment='demo',
+        gold_commit=hex_value(commit,40),gold_manifest_sha256=hex_value(manifest,64),
+        admin_commit=hex_value(admin_commit,40),admin_manifest_sha256=hex_value(admin_manifest,64),
+        base_manifest_sha256=hex_value(base_manifest,64),scope='gold_demo_operational_review',
+        deployment_authorized=False)
+    if (type(doc) is not dict or set(doc)!=fields
+            or any(type(doc.get(k)) is not type(v) or doc[k]!=v for k,v in expected.items())):
+        raise PermissionError('operational review scope mismatch')
+    if (type(now) is not int or type(doc['reviewed_at']) is not int or type(doc['expires_at']) is not int
+            or not 0<=doc['reviewed_at']<=now<doc['expires_at']<=doc['reviewed_at']+30*86400):
+        raise PermissionError('operational review expired or not yet valid')
+    ref=doc['review_reference']
+    if type(ref) is not str or not re.fullmatch(r'https://github\.com/mkraja826/Tradebot2\.0/pull/[1-9][0-9]*#pullrequestreview-[1-9][0-9]*',ref):
+        raise ValueError('exact independent review reference required')
+    if type(key) is not bytes or len(key)!=32 or type(signature) is not bytes or len(signature)!=64:
+        raise ValueError('existing pinned release key and signature required')
+    Ed25519PublicKey.from_public_bytes(key).verify(signature,OPERATIONAL_REVIEW_DOMAIN+raw)
+    return dict(independent_review_verified=True,review_sha256=sha(raw),
+                review_reference=ref,deployment_authorized=False,execution_effect='none')
+
+
+class OperationalReview:
+    """Protected on-host review reader, configured by the existing provisioner."""
+    def __init__(self,commit,manifest,admin_commit,admin_manifest,*,root=STAGING_ROOT,key=None,trust=trusted,clock=time.time):
+        import vm_release
+        self.commit=hex_value(commit,40);self.manifest=hex_value(manifest,64)
+        self.admin_commit=hex_value(admin_commit,40);self.admin_manifest=hex_value(admin_manifest,64)
+        self.root=Path(root);self.key=vm_release.KEYS/'release.pub' if key is None else Path(key)
+        self.trust=trust;self.clock=clock
+    def inspect(self,base_manifest):
+        stage=self.root/self.commit
+        return operational_review(bounded(stage/'operational-review.json',8192,self.trust),
+            bounded(stage/'operational-review.sig',64,self.trust),bounded(self.key,32,self.trust),
+            commit=self.commit,manifest=self.manifest,admin_commit=self.admin_commit,
+            admin_manifest=self.admin_manifest,base_manifest=base_manifest,now=int(self.clock()))
 
 class Registry:
     def __init__(self,root,policy=POLICY,base_root=BASE_ROOT,staging_root=STAGING_ROOT,*,trust=trusted,directory=protected_directory,admin_binding_policy=ADMIN_BINDING_POLICY):

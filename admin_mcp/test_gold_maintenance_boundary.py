@@ -81,3 +81,14 @@ class MaintenanceTests(unittest.TestCase):
             self.writer=True
             self.assertFalse(check())
             self.assertIsNone(check.evidence)
+    def test_reconciled_empty_runtime_keeps_maintenance_available(self):
+        self.raw.update(outstanding_episodes=0,outstanding_episodes_after_read=0,
+                        recovery_replay_status='no_outstanding_episodes')
+        with self.boundary() as check:self.assertTrue(check())
+        self.raw['complete_fill_history']=False
+        with self.assertRaises(PermissionError):
+            with self.boundary():pass
+    def test_empty_count_does_not_replace_terminal_evidence(self):
+        self.raw.update(outstanding_episodes=0,outstanding_episodes_after_read=0)
+        with self.assertRaises(PermissionError):
+            with self.boundary():pass

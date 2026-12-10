@@ -36,6 +36,10 @@ def writable_handles(source,proc=Path("/proc")):
 def flat_evidence(raw,clock):
     if type(raw) is not dict:return False
     at=raw.get("observed_at")
+    before=raw.get('outstanding_episodes');after=raw.get('outstanding_episodes_after_read')
+    lifecycle=(type(before) is int and type(after) is int and before==after
+        and ((before==1 and raw.get('recovery_replay_status') in ('closed','terminal_no_fill'))
+             or (before==0 and raw.get('recovery_replay_status')=='no_outstanding_episodes')))
     return (raw.get("symbol")=="XAUTUSD" and raw.get("environment")=="demo"
             and raw.get("journal_read_only") is True and raw.get("broker_requests")=="GET only"
             and raw.get("operation_authorized") is False and raw.get("execution_effect")=="none"
@@ -45,9 +49,7 @@ def flat_evidence(raw,clock):
             and raw.get("position_state")=="flat" and raw.get("bracket_state")=="no_orders_observed"
             and type(raw.get("unresolved_order_count")) is int and raw["unresolved_order_count"]==0
             and type(raw.get("pending_management_count")) is int and raw["pending_management_count"]==0
-            and type(raw.get("outstanding_episodes")) is int and raw["outstanding_episodes"]==1
-            and type(raw.get("outstanding_episodes_after_read")) is int and raw["outstanding_episodes_after_read"]==1
-            and raw.get("complete_fill_history") is True and raw.get("recovery_replay_status") in ("closed","terminal_no_fill"))
+            and lifecycle and raw.get("complete_fill_history") is True)
 
 @contextmanager
 def maintenance(*,account,owner,probe,source=SOURCE,locks=LOCK_ROOT,

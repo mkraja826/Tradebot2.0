@@ -121,9 +121,12 @@ class Control:
         expected=dict(binding(action,commit_sha,manifest_sha256),state_digest=hex_value(state_digest,64),
                       request_id=hex_value(request_id,64),fingerprint=hex_value(fingerprint,64))
         raw=self.call("execute",**expected)
-        if (type(raw) is not dict or set(raw)!=set(expected)|{"status","execution_effect","postcondition_verified"}
+        fields=set(expected)|{"status","execution_effect","postcondition_verified"}
+        if action=='gold_checkpoint':fields.add('checkpoint_manifest_sha256')
+        if (type(raw) is not dict or set(raw)!=fields
                 or any(raw[k]!=v for k,v in expected.items())
                 or raw["status"]!="succeeded" or raw["execution_effect"]!=EFFECTS[action]
                 or raw["postcondition_verified"] is not True):
             raise RuntimeError("Gold execution outcome unconfirmed; do not replay")
+        if action=='gold_checkpoint':hex_value(raw['checkpoint_manifest_sha256'],64)
         return raw
