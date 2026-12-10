@@ -69,3 +69,7 @@ The currently installed signed V3 source ba262737712032991e04ecac6e0eb9abd34a5d6
 ## Fixed Gold release selector
 
 The observed active unit uses the final zzzzzz-recover-gold-project.conf override. The new selector primitive reuses only that file, validates a fixed stopped source, exact old digest, reviewed target and held maintenance guard, writes the new selector atomically, reloads systemd and verifies the resulting effective directory and argv. Forward selection explicitly supplies the release-bound entry gate arguments. Reverse selection restores the prior baseline bytes but never starts it. A selector receipt does not prove runtime health or deployment. The live maintenance guard, signed target materialization, gate provisioning and start/resume orchestration remain required. No live selector changes were attempted.
+
+## Cooperative maintenance integration
+
+The existing account owner lock is held across a stopped-service check, journal handle scan, and fresh GET-only demo evidence. Checkpoint and selector primitives share this guard. This integrates the currently observed one outstanding terminal replay case without claiming logical journal consistency or immunity to uncooperative writers. Tests use real flock and disposable journals, simulated systemd and broker evidence. The active old runtime has no entry gate; a safe initial stop/freeze and independent writer-exclusion proof remain commissioning requirements. No live stop, switch or broker mutation occurred.
