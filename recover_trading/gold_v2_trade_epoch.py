@@ -5,6 +5,7 @@ a broker checkpoint, trading authorization, or a journal migration.
 """
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 SYMBOL = "XAUTUSD"
@@ -116,7 +117,7 @@ def project_trade_epoch(rows, *, start_utc, account_id):
 def read_trade_epoch(snapshot_path, *, start_utc, account_id):
     """Read an offline SQLite snapshot without creating or modifying it."""
     path = Path(snapshot_path).resolve(strict=True)
-    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("PRAGMA query_only=ON")
         rows = db.execute("""
             SELECT e.client_id, e.seed, o.result
