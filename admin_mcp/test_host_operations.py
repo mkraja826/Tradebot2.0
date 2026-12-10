@@ -32,6 +32,8 @@ class HostTests(unittest.TestCase):
         self.host.lock=lambda:nullcontext()
         self.state=dict(LoadState='loaded',ActiveState='active',SubState='running',MainPID='100',NRestarts='0')
         self.addCleanup(patch.stopall)
+        # Use only fixture authorization; never read the host's real owner grant.
+        patch('connector_authorization.load',return_value=None).start()
         patch.object(h,'service_state',side_effect=lambda _:self.state.copy()).start()
         patch.object(h,'trusted',side_effect=Path).start();patch.object(h,'trusted_directory',side_effect=Path).start()
 
