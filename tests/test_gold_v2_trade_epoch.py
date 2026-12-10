@@ -58,6 +58,19 @@ class TradeEpochTests(unittest.TestCase):
         self.assertEqual(self.project(rows), self.project(list(reversed(rows))))
         self.assertEqual([e["trade_number"] for e in self.project(rows)["episodes"]], [1, 2])
 
+    def test_fractional_runtime_anchor(self):
+        out = self.project([row(600, "closed", anchor=899.75),
+                            row(900, "closed", anchor=900.25)])
+        self.assertEqual(out["historical_episode_count"], 1)
+        self.assertEqual(out["episodes"][0]["anchor_utc"], 900.25)
+        self.assertEqual(out["episodes"][0]["trade_number"], 1)
+
+    def test_invalid_fractional_anchor(self):
+        for anchor in (float("nan"), float("inf"), True, "900.25"):
+            with self.subTest(anchor=anchor):
+                with self.assertRaises(ValueError):
+                    self.project([row(900, "closed", anchor=anchor)])
+
     def test_wrong_account_or_duplicate_rejected(self):
         with self.assertRaises(ValueError):
             self.project([row(900, "closed", account="456")])
