@@ -29,6 +29,20 @@ def client_id(boundary):
     if type(boundary) is not int or boundary<=0 or boundary%300:raise ValueError("invalid_boundary")
     return sha256(("recover:"+sha256(f"gold-v2:{boundary}".encode()).hexdigest()).encode()).hexdigest()[:32]
 
+from fractions import Fraction
+
+def weighted_price_matches(weighted,filled,reported):
+    """Accept exact values or rounding at the exchange's 18+ decimal precision.
+    No tick-size or relative price tolerance; preserve exact position/receipt match.
+    """
+    exact=weighted/Fraction(filled)
+    actual=Fraction(reported)
+    if exact==actual:return True
+    exponent=reported.as_tuple().exponent
+    if exponent > -18:return False
+    quantum=Fraction(1,10**(-exponent))
+    return abs(exact-actual)<=quantum/2
+
 def reconcile(seed,receipt,fills,reductions,snapshot,*,now,complete):
     """Replay a complete post-anchor fill slice from trusted exchange reads.
 
@@ -81,12 +95,12 @@ def reconcile(seed,receipt,fills,reductions,snapshot,*,now,complete):
             seen.add(fid);rows.append((t,f))
         rows.sort(key=lambda x:x[0])
         if any(a[0]==b[0] for a,b in zip(rows,rows[1:])):return out("ambiguous_fill_order")
-        quantity=Decimal(0);filled=Decimal(0);weighted=Decimal(0);last_entry=None;reduced=False
+        quantity=Decimal(0);filled=Decimal(0);weighted=Fraction(0);last_entry=None;reduced=False
         for t,f in rows:
             q=d(f["size"]);p=d(f["price"]);rid=str(f["order_id"])
             if q<=0 or q!=int(q) or p<=0:return out("invalid_fill")
             if rid==oid and not reduced and f["side"]==side:
-                quantity+=sign*q;filled+=q;weighted+=q*p;last_entry=t
+                quantity+=sign*q;filled+=q;weighted+=Fraction(q)*Fraction(p);last_entry=t
             elif rid in allowed and f["side"]!=side and f["side"] in ("buy","sell"):
                 if filled!=entry_qty or q>abs(quantity):return out("invalid_reduction")
                 quantity-=sign*q;totals[rid]+=q;reduced=True
@@ -102,7 +116,7 @@ def reconcile(seed,receipt,fills,reductions,snapshot,*,now,complete):
             if v["bracket_state"]!="no_orders_observed":return out("residual_orders_unverified")
             return out("closed" if filled else "terminal_no_fill",size=0,fill_ids=sorted(seen))
         avg=d(receipt["average_fill_price"])
-        if avg<=0 or weighted/filled!=avg or d(v["entry_price"])!=avg:
+        if avg<=0 or not weighted_price_matches(weighted,filled,avg) or d(v["entry_price"])!=avg:
             return out("entry_price_unverified")
         if v["bracket_state"]!="matching_legs_observed" or len(snapshot["active_orders"])!=2:
             return out("bracket_coverage_unverified")
