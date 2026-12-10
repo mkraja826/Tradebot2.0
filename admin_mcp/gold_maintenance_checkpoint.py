@@ -95,7 +95,8 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
             raise PermissionError("maintenance state changed")
         final=destination/rid
         if os.path.lexists(final):raise FileExistsError("checkpoint already exists")
-        staging=Path(tempfile.mkdtemp(prefix=".incomplete-",dir=destination));staging.chmod(0o700)
+        # Own only this unpublished directory. After rename, cleanup is a no-op.
+        staging=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".incomplete-",dir=destination)));staging.chmod(0o700)
         records=[]
         for name in JOURNALS:
             inp=source/name;out=staging/name
