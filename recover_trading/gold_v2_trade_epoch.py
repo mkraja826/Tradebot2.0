@@ -4,6 +4,7 @@ Use a consistent, offline EpisodeJournal snapshot. A reporting cutoff is not
 a broker checkpoint, trading authorization, or a journal migration.
 """
 import json
+import math
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -74,7 +75,8 @@ def project_trade_epoch(rows, *, start_utc, account_id):
         boundary = seed.get("signal_boundary")
         anchor = seed.get("flat_observed_at")
         if (type(boundary) is not int or boundary <= 0 or boundary % 300
-                or boundary in boundaries or type(anchor) is not int
+                or boundary in boundaries or type(anchor) not in (int, float)
+                or (type(anchor) is float and not math.isfinite(anchor))
                 or anchor < boundary):
             raise ValueError("invalid_or_duplicate_episode_anchor")
         seen.add(cid)
