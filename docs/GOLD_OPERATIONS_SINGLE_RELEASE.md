@@ -49,3 +49,7 @@ The retained probe is tested against the actual Gold demo account using verified
 ## Read-only backend adapter
 
 Connects the Gold evidence probe to the backend observation contract with a provisioner-pinned release identity. It maps only fresh, scoped, consistent exchange evidence to demo identity, complete fill history and historical attribution. A closed replay is not a repaired journal; the adapter always denies claims of exclusive writer control, in-flight exclusion, deployment and resume capability. No effects are implemented. Tests verify that every mutation plan remains blocked, even if the probe includes unsupported positive flags. No operational socket or daemon has been installed.
+
+## Maintenance checkpoint copy primitive
+
+The checkpoint primitive checks fixed journal inventory, account ownership, DELETE mode, absence of SQLite sidecars, disk space and a trusted maintenance boundary. It pins read transactions on all three journals, copies to private incomplete staging, checks each copy with SQLite quick_check and verifies source identity and digests. Only then does it publish a checkpoint manifest. It does not authorize restoration or assert logical cross-database consistency. The maintenance guard is not implemented for the active Gold runtime; a real checkpoint remains blocked until actual writer exclusion, fresh flat broker state, and maintenance authority are verified. No service changes or live database backup were attempted.
