@@ -71,22 +71,47 @@ def clear(rid,plan_sha,verify_coherent,path=MARKER):
     path.unlink()
     sync_directory(path.parent)
 
-def require_commissioned(systemctl):
+def inspection_unit(name):
+    """Resolve a template through a fixed, never-started inspection instance."""
+    return name.replace("@.service","@commissioning-inspect.service")
+
+def effective_conditions(name):
+    """Read structured systemd conditions; systemctl show prints [unprintable]."""
+    import subprocess
+    def call(*args):
+        raw=subprocess.run(["/usr/bin/busctl","--system","--json=short",*args],
+            check=True,capture_output=True,text=True,timeout=10,
+            env={"PATH":"/usr/bin:/bin","LANG":"C"}).stdout
+        if len(raw)>65536:raise ValueError("oversized systemd response")
+        return json.loads(raw)
+    service="org.freedesktop.systemd1"
+    loaded=call("call",service,"/org/freedesktop/systemd1",
+                service+".Manager","LoadUnit","s",name)
+    data=loaded.get("data")
+    if loaded.get("type")!="o" or type(data) is not list or len(data)!=1 or not isinstance(data[0],str) or not re.fullmatch("/org/freedesktop/systemd1/unit/[A-Za-z0-9_]+",data[0]):
+        raise ValueError("invalid systemd unit object")
+    value=call("get-property",service,data[0],service+".Unit","Conditions")
+    if value.get("type")!="a(sbbsi)" or type(value.get("data")) is not list:
+        raise ValueError("invalid systemd condition response")
+    return value["data"]
+
+def require_commissioned(systemctl,conditions=effective_conditions):
     """Fail closed until exact protected drop-ins are actually effective."""
     from vm_release import trusted
     for name in UNITS:
         path=SYSTEMD/(name+".d")/DROPIN
         if trusted(path).read_bytes()!=dropin():
             raise PermissionError("migration fence drop-in differs: "+name)
-        result=systemctl("show",name,"--property=LoadState,NeedDaemonReload,DropInPaths,Conditions")
+        query=inspection_unit(name)
+        result=systemctl("show",query,"--property=LoadState,NeedDaemonReload,DropInPaths")
         fields=dict(line.split("=",1) for line in result.splitlines() if "=" in line)
         if fields.get("LoadState")!="loaded" or fields.get("NeedDaemonReload")!="no":
             raise RuntimeError("migration fence unit not loaded: "+name)
         if str(path) not in fields.get("DropInPaths","").split():
             raise PermissionError("migration fence drop-in not effective: "+name)
-        # ConditionPathExists must appear with negation in the effective
-        # systemd condition record, not merely in a file on disk.
-        conditions=fields.get("Conditions","")
-        if not re.search(r"ConditionPathExists[^;\n]*!"+re.escape(str(MARKER))+r"(?:[\s;}]|$)",conditions):
+        records=conditions(query)
+        matching=[row for row in records if type(row) is list and len(row)==5 and
+                  row[0]=="ConditionPathExists" and row[3]==str(MARKER)]
+        if len(matching)!=1 or matching[0][1] is not False or matching[0][2] is not True or type(matching[0][4]) is not int:
             raise PermissionError("effective negated migration fence not confirmed: "+name)
     return True
