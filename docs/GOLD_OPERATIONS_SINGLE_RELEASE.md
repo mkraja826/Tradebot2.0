@@ -21,3 +21,11 @@ All nine named interfaces are registered in the same Admin source candidate. Sev
 ## Runtime entry admission primitive
 
 The same candidate includes a protected root-owned Gold demo entry gate with exact release identity, a monotonic generation, compare-and-swap pause and a shared lock held for the entire entry dispatch. The root pause takes a nonblocking exclusive lock and refuses an in-flight entry. Missing, invalid or mismatched policy denies entry. Management must remain outside this gate. This primitive is not installed or connected to the running engine. Runtime integration, an authenticated backend that derives actual account and protection evidence, checkpoint/deployment operations and reviewed resume remain outstanding. No resume mutation is provided by the primitive.
+
+## Exact offline runtime payload and checkpoint rehearsal
+
+The tested isolated Gold runtime overlay is retained in this branch as review payload files, not an executable Admin tool. The baseline runtime Git blob is `08a9c9919803a115ad760e37cdccc64fdb761a2b`; the gated runtime payload is `e76feb6b5601143afaa9990b8aa794004f000858`, gate module `2d8f6a5567202d841be59d4d2a80e1a2b9e2bd26`, runtime integration test `ac47cf86d1b20753a6e0faac0858625fd55d915a`. The original unsigned Gold review manifest digest is `c34d0b4b4713e5c3bb2a739ca731b46176239648f906e7618de27c9947368c82`. This overlay requires a newly reviewed composite Gold manifest before registration; the existing three-file recovery registry policy cannot authorize the additional runtime changes.
+
+The disposable checkpoint rehearsal has five passing tests. It does not prove quiescence of actual writers, multi-database atomicity or operational restoration. The latest observed active Gold process held write-capable order and episode journal descriptors; separate readers were also observed. Descriptor inventory is point-in-time evidence only. A real checkpoint requires a verified coordinated writer exclusion boundary, authoritative flat/no-order state and documented protection continuity. No live database backup or service switch occurred in this step.
+
+The desired release delivery is one consolidated signing/deployment transaction after review; an Admin package signature alone is not a Gold release authorization. Do not activate this incomplete branch.
