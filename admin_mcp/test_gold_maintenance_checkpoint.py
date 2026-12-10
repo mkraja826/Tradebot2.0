@@ -1,4 +1,6 @@
 import os,sqlite3,tempfile,pathlib,unittest,json
+from unittest.mock import patch
+import gold_maintenance_checkpoint as checkpoint_module
 from contextlib import closing,contextmanager
 from gold_maintenance_checkpoint import checkpoint,JOURNALS
 C="a"*40;M="b"*64;R="c"*64
@@ -54,6 +56,24 @@ class Tests(unittest.TestCase):
             yield check
         with self.assertRaises(PermissionError):self.run_checkpoint(maintenance=guard)
         self.assertFalse((self.dest/R).exists())
+        self.assertEqual(list(self.dest.iterdir()),[])
     def test_duplicate_checkpoint_refused(self):
         self.run_checkpoint()
+        with self.assertRaises(FileExistsError):self.run_checkpoint()
+
+    def test_copy_timeout_cleans_unpublished_staging(self):
+        before={p.name:p.read_bytes() for p in self.src.iterdir()}
+        with patch.object(checkpoint_module,"digest_file",side_effect=TimeoutError("fixture timeout")):
+            with self.assertRaises(TimeoutError):self.run_checkpoint()
+        self.assertEqual(list(self.dest.iterdir()),[])
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.src.iterdir()})
+    def test_post_rename_failure_preserves_published_checkpoint(self):
+        real=checkpoint_module.fsync_dir
+        def fail_parent(p):
+            if p==self.dest:raise OSError("fixture publication durability uncertain")
+            return real(p)
+        with patch.object(checkpoint_module,"fsync_dir",side_effect=fail_parent):
+            with self.assertRaises(OSError):self.run_checkpoint()
+        self.assertTrue((self.dest/R/"manifest.json").is_file())
+        self.assertEqual([p.name for p in self.dest.iterdir()],[R])
         with self.assertRaises(FileExistsError):self.run_checkpoint()
