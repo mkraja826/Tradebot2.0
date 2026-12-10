@@ -947,8 +947,8 @@ def gold_reconcile(commit_sha: str, manifest_sha256: str):
     raise RuntimeError('Gold observation requires authenticated host and runtime backend')
 
 
-def gold_postdeploy_verify(commit_sha: str, manifest_sha256: str):
-    """Observe actual Gold runtime, account, control and journal postconditions."""
+def gold_postdeploy_verify(commit_sha: str, manifest_sha256: str, action: str = "gold_postdeploy_verify"):
+    """Observe Gold runtime postconditions or preview prerequisites for a named Gold operation."""
     raise RuntimeError('Gold observation requires authenticated host and runtime backend')
 
 
@@ -1034,16 +1034,21 @@ def register(server, release_manager=None, operation_manager=None):
                 if not re.fullmatch('[0-9a-f]{64}',manifest_sha256):raise ValueError('exact manifest digest required')
                 return operation_manager.inspect('gold_release_verify',dict(commit_sha=commit_sha,manifest_sha256=manifest_sha256))
             verify_gold.__name__='gold_release_verify';registered=verify_gold
-        if operation_manager is not None and tool.__name__ in ('gold_reconcile','gold_postdeploy_verify'):
-            def observation_handler(action):
-                def observe_gold(commit_sha:str,manifest_sha256:str):
-                    """Read authenticated Gold backend observations; never authorize a release."""
-                    ref(commit_sha)
-                    if not re.fullmatch('[0-9a-f]{64}',manifest_sha256):raise ValueError('exact manifest digest required')
-                    return operation_manager.inspect('gold_control_observe',dict(action=action,commit_sha=commit_sha,manifest_sha256=manifest_sha256))
-                observe_gold.__name__=action
-                return observe_gold
-            registered=observation_handler(tool.__name__)
+        if operation_manager is not None and tool.__name__=='gold_reconcile':
+            def reconcile_gold(commit_sha:str,manifest_sha256:str):
+                """Read authenticated historical attribution and journal observations, never mutate."""
+                ref(commit_sha)
+                if not re.fullmatch('[0-9a-f]{64}',manifest_sha256):raise ValueError('exact manifest digest required')
+                return operation_manager.inspect('gold_control_observe',dict(action='gold_reconcile',commit_sha=commit_sha,manifest_sha256=manifest_sha256))
+            reconcile_gold.__name__='gold_reconcile';registered=reconcile_gold
+        if operation_manager is not None and tool.__name__=='gold_postdeploy_verify':
+            def observe_gold(commit_sha:str,manifest_sha256:str,action:str='gold_postdeploy_verify'):
+                """Read authenticated postconditions or operation prerequisites and exact state binding."""
+                from host_operation_spec import GOLD_MUTATIONS
+                ref(commit_sha)
+                if not re.fullmatch('[0-9a-f]{64}',manifest_sha256) or action not in ('gold_postdeploy_verify',*GOLD_MUTATIONS):raise ValueError('exact Gold operation required')
+                return operation_manager.inspect('gold_control_observe',dict(action=action,commit_sha=commit_sha,manifest_sha256=manifest_sha256))
+            observe_gold.__name__='gold_postdeploy_verify';registered=observe_gold
         if tool.__name__ == 'project_blocker_report':
             def blocker_report():
                 return _project_blocker_report(operation_manager, release_manager)
