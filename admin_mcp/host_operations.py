@@ -231,8 +231,14 @@ class Host:
             fcntl.flock(fd,fcntl.LOCK_EX);yield
         finally:os.close(fd)
 
+    def gold_release_verify(self,commit_sha,manifest_sha256):
+        from gold_release_registry import Registry
+        return Registry(self.root).inspect(commit_sha,manifest_sha256)
+
     def resource(self,operation,args):
         validate(operation,args)
+        if operation=='gold_release_register':
+            return self.gold_release_verify(**args)
         if operation=='shell_run':
             from shell_runtime import binding
             return binding(args,host_worker=True)
@@ -346,6 +352,9 @@ class Host:
         return Jobs(self.operator).history(before,limit)
 
     def effect(self,operation,args):
+        if operation=='gold_release_register':
+            from gold_release_registry import Registry
+            return Registry(self.root).register(**args)
         if operation=='host_service':
             before=service_state(args['service'])
             run(['/usr/bin/systemctl',args['action'],'--',args['service']],timeout=60)
@@ -406,7 +415,7 @@ def serve(channel,cfg,operator,client_uid):
     from approval_rollback_ipc import read
     try:
         request=read(channel,65536);method=request.pop('method')
-        if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history'):raise ValueError('invalid host method')
+        if method not in ('plan','execute','options','approve','status','capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history','gold_release_verify'):raise ValueError('invalid host method')
         host=Host(cfg);host.operator=operator
         result=getattr(host,method)(**request);response={'result':result}
     except Exception as error:response={'error':'host_operation_denied_or_unconfirmed','error_type':type(error).__name__}

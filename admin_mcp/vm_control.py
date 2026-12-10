@@ -191,7 +191,7 @@ def main():
                 return worker_call(method,**fields)
             administrative = OperationManager(cfg["policy"], cfg["operator"], manager.connect, routed_worker)
             def host_inspect(method,arguments):
-                if method not in ('capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history') or type(arguments) is not dict:
+                if method not in ('capabilities','inspect_config','inspect_database','diagnostics','shell_capabilities','shell_status','shell_output','shell_history','gold_release_verify') or type(arguments) is not dict:
                     raise ValueError('invalid host inspection')
                 from operation_ipc import call
                 return call('/run/recover-admin-host.sock',0,method,**arguments)
