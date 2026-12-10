@@ -10,12 +10,103 @@ import socket
 import sqlite3
 import struct
 import time
+import os
+import re
+import stat
 from pathlib import Path
 from contextlib import closing,contextmanager
 from gold_control_client import CHECKS,MUTATIONS,EFFECTS,binding,hex_value,unique
 from vm_release import trusted
 
 HOST_LEDGER=Path("/var/lib/recover-admin-host/receipts.sqlite")
+
+
+class RuntimeObservation:
+    """Read fixed Gold runtime identity and kernel ownership; never control it.
+
+    Source signatures/review and authenticated broker reconciliation are
+    separate prerequisites. A passing observation does not prove either.
+    """
+    def __init__(self,gate,*,account,owner,source=None,releases=None,locks=None,
+                 proc=Path('/proc'),call=None,clock=time.time):
+        from gold_release_switch import RELEASES,systemctl
+        from gold_maintenance_boundary import LOCK_ROOT
+        from gold_maintenance_checkpoint import SOURCE
+        if type(account) is not str or not re.fullmatch('[1-9][0-9]*',account):raise ValueError('exact account required')
+        if type(owner) is not int or owner<0:raise ValueError('runtime owner required')
+        self.gate=gate;self.account=account;self.owner=owner
+        self.source=Path(SOURCE if source is None else source)
+        self.releases=Path(RELEASES if releases is None else releases)
+        self.locks=Path(LOCK_ROOT if locks is None else locks);self.proc=Path(proc)
+        self.call=systemctl if call is None else call;self.clock=clock
+
+    def start_ticks(self,pid):
+        raw=(self.proc/str(pid)/'stat').read_text()
+        # comm may contain spaces and parentheses; fields after its final ')'
+        # start at Linux stat field 3, with starttime at field 22.
+        tail=raw[raw.rfind(')')+1:].split()
+        if len(tail)<20 or not tail[19].isdigit():raise ValueError('runtime start identity unavailable')
+        return int(tail[19])
+
+    def inspect(self):
+        from gold_release_switch import unit_state,release_name,PYTHON,BASE_ARGS
+        before=unit_state(self.call);pid=before.get('MainPID','')
+        target=self.releases/release_name(self.gate.commit)
+        if (before.get('ActiveState')!='active' or before.get('SubState')!='running'
+                or not pid.isascii() or not pid.isdigit() or int(pid)<=0
+                or before.get('ControlPID')!='0' or before.get('NeedDaemonReload')!='no'
+                or before.get('WorkingDirectory')!=str(target)):
+            raise PermissionError('exact active Gold candidate required')
+        started=self.start_ticks(pid);process=self.proc/pid
+        if (process/'cwd').resolve(strict=True)!=target.resolve(strict=True):raise PermissionError('runtime cwd mismatch')
+        expected=[PYTHON,*BASE_ARGS,'--entry-gate-commit',self.gate.commit,'--entry-gate-manifest',self.gate.manifest]
+        args=(process/'cmdline').read_bytes().split(b'\0')
+        if args[-1:]==[b'']:args.pop()
+        if args!=[s.encode() for s in expected]:raise PermissionError('runtime argv mismatch')
+        declared=re.findall(r'argv\[\]=([^;{}]+?)\s*;',before.get('ExecStart',''))
+        if declared!=[' '.join(expected)]:raise PermissionError('runtime unit argv mismatch')
+        uids=[line.split()[1:] for line in (process/'status').read_text().splitlines() if line.startswith('Uid:')]
+        if uids!=[[str(self.owner)]*4]:raise PermissionError('runtime owner mismatch')
+        directory=self.locks.lstat();lock=self.locks/('gold-'+self.account+'.lock');info=lock.lstat()
+        if (self.locks.resolve()!=self.locks or not stat.S_ISDIR(directory.st_mode)
+                or directory.st_uid!=self.owner or directory.st_mode&0o077
+                or not stat.S_ISREG(info.st_mode) or info.st_uid!=self.owner or info.st_nlink!=1 or info.st_mode&0o022):
+            raise PermissionError('owner lock identity mismatch')
+        key=(os.major(info.st_dev),os.minor(info.st_dev),info.st_ino)
+        holders=[]
+        for line in (self.proc/'locks').read_text().splitlines():
+            row=line.split()
+            if len(row)<6 or row[1:4]!=['FLOCK','ADVISORY','WRITE']:continue
+            parts=row[5].split(':')
+            if len(parts)==3 and (int(parts[0],16),int(parts[1],16),int(parts[2]))==key:holders.append(row[4])
+        if holders!=[pid]:raise PermissionError('exclusive runtime owner lock unverified')
+        gate=self.gate.observe()
+        fd=os.open(self.source/'mark_execution_status.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as stream:
+            metadata=os.fstat(stream.fileno())
+            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid!=self.owner
+                    or metadata.st_nlink!=1 or metadata.st_mode&0o022):raise PermissionError('runtime report owner mismatch')
+            raw=stream.read(65537)
+        if len(raw)>65536:raise ValueError('runtime report too large')
+        boots=[int(line.split()[1]) for line in (self.proc/'stat').read_text().splitlines() if line.startswith('btime ')]
+        if len(boots)!=1:raise ValueError('process boot epoch unavailable')
+        # btime is truncated to seconds and starttime to clock ticks. Demand
+        # a report written AFTER the upper bound, not a fresh-looking file
+        # inherited from the preceding service process.
+        start_upper_ns=boots[0]*10**9+(started+1)*10**9//os.sysconf('SC_CLK_TCK')+10**9
+        if metadata.st_mtime_ns<=start_upper_ns:raise PermissionError('report predates this runtime')
+        report=json.loads(raw,object_pairs_hook=unique);at=report.get('timestamp')
+        controller=report.get('controller');errors=report.get('errors')
+        if (report.get('symbol')!='XAUTUSD' or report.get('mode')!='demo_mark_execution'
+                or report.get('execution_enabled') is not True or type(at) is not int or not 0<=int(self.clock())-at<=30
+                or type(controller) is not dict or type(controller.get('status')) is not str
+                or not 1<=len(controller['status'])<=128 or type(errors) is not dict or errors):
+            raise PermissionError('runtime report stale or unverified')
+        if self.start_ticks(pid)!=started or unit_state(self.call)!=before or self.gate.observe()!=gate:
+            raise PermissionError('runtime identity changed during observation')
+        return dict(process_id=int(pid),process_start_ticks=started,gate=gate,
+                    controller_status=controller['status'],runtime_identity_verified=True,
+                    signature_verified=False,reconciliation_verified=False,execution_effect='none')
 
 
 def verified_checkpoint(ledger,destination,source,commit,manifest,*,trust=trusted,require_source_match=True):
@@ -163,6 +254,112 @@ class MaintenanceAdapter:
             raise RuntimeError('checkpoint outcome unconfirmed')
         return dict(execution_effect=EFFECTS['gold_checkpoint'],postcondition_verified=True,
                     checkpoint_manifest_sha256=hex_value(result.get('checkpoint_manifest_sha256'),64))
+
+
+class RuntimeAdapter(MaintenanceAdapter):
+    """Existing Backend's live entry-pause path, preserving management.
+
+    Dependencies are root-provisioned components, never tool arguments. The
+    actual entry gate performs its final CAS under the entry-dispatch lock.
+    Release activation and resume stay denied until their integration is ready.
+    """
+    def __init__(self,*args,runtime,registry,probe,**kw):
+        super().__init__(*args,**kw)
+        self.runtime=runtime;self.registry=registry;self.probe=probe
+        self.operation=None;self.capture=None;self.operation_inode=None
+        if (runtime.account!=self.account or runtime.owner!=self.owner
+                or runtime.gate.commit!=self.commit or runtime.gate.manifest!=self.manifest):
+            raise PermissionError('runtime configuration scope mismatch')
+
+    def live_capture(self,expected):
+        from gold_maintenance_boundary import flat_evidence
+        self.scope(expected)
+        release=self.registry.inspect(self.commit,self.manifest)
+        if (type(release) is not dict or any(release.get(k) is not True for k in
+                ('integrity_verified','signature_verified','registered'))
+                or release.get('symbol')!='XAUTUSD' or release.get('environment')!='demo'
+                or release.get('commit_sha')!=self.commit or release.get('manifest_sha256')!=self.manifest):
+            raise PermissionError('signed registered Gold release required')
+        first=self.runtime.inspect();raw=self.probe()
+        wanted=dict(symbol='XAUTUSD',environment='demo',journal_read_only=True,broker_requests='GET only',
+            operation_authorized=False,execution_effect='none',demo_identity_verified=True,
+            account_identity_sha256=hashlib.sha256(self.account.encode()).hexdigest(),
+            broker_snapshot_unchanged=True,active_orders_complete=True,complete_fill_history=True)
+        if (type(raw) is not dict or any(type(raw.get(k)) is not type(v) or raw[k]!=v for k,v in wanted.items())
+                or type(raw.get('observed_at')) is not int or not 0<=int(self.clock())-raw['observed_at']<=30
+                or any(type(raw.get(k)) is not int or raw[k]!=0 for k in ('unresolved_order_count','pending_management_count'))):
+            raise PermissionError('fresh account-scoped evidence required')
+        owned=(type(raw.get('outstanding_episodes')) is int and raw['outstanding_episodes']==1
+            and type(raw.get('outstanding_episodes_after_read')) is int and raw['outstanding_episodes_after_read']==1
+            and raw.get('recovery_replay_status')=='owned_open' and raw.get('position_state') in ('long','short')
+            and raw.get('bracket_state')=='matching_legs_observed')
+        if not (flat_evidence(raw,self.clock) or owned):raise PermissionError('position management evidence unverified')
+        broker=hex_value(raw.get('broker_evidence_digest'),64)
+        after=self.runtime.inspect()
+        if any(first.get(k)!=after.get(k) for k in ('process_id','process_start_ticks','gate')):
+            raise PermissionError('runtime or gate changed during broker observation')
+        if first.get('runtime_identity_verified') is not True or after.get('runtime_identity_verified') is not True:
+            raise PermissionError('runtime identity unverified')
+        identity={k:after[k] for k in ('process_id','process_start_ticks','gate')}
+        evidence=digest(dict(runtime=identity,broker=broker,base_manifest=hex_value(release.get('base_manifest_sha256'),64),
+                             commit=self.commit,manifest=self.manifest))
+        return dict(checks={k:True for k in CHECKS['gold_entry_pause']},evidence_digest=evidence,
+                    runtime=identity)
+
+    def observe(self,expected):
+        if expected.get('action')=='gold_checkpoint':return super().observe(expected)
+        if expected.get('action')!='gold_entry_pause':raise PermissionError('effect integration incomplete')
+        capture=self.live_capture(expected)
+        raw={k:capture[k] for k in ('checks','evidence_digest')}
+        if self.operation==expected:
+            self.capture=dict(capture,state_digest=digest(dict(expected,**raw)))
+        return raw
+
+    @contextmanager
+    def exclusive(self,expected):
+        import fcntl
+        self.scope(expected)
+        if self.operation is not None or expected['action'] not in ('gold_checkpoint','gold_entry_pause'):
+            raise PermissionError('unsupported or nested operation')
+        gate=self.runtime.gate;gate.trust_root(gate.root)
+        # Provisioned alongside the existing stable entry lock. No caller can
+        # select a lock path or replace its inode through this interface.
+        fd=gate._open('operation.lock')
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            info=os.fstat(fd);self.operation_inode=(info.st_dev,info.st_ino)
+            self.operation=dict(expected)
+            if expected['action']=='gold_checkpoint':
+                with super().exclusive(expected):yield
+            else:yield
+        finally:
+            self.operation=None;self.capture=None;self.operation_inode=None;os.close(fd)
+
+    def check_operation(self,expected):
+        current=(self.runtime.gate.root/'operation.lock').lstat()
+        if (self.operation!=expected or self.operation_inode!=(current.st_dev,current.st_ino)
+                or current.st_nlink!=1):
+            raise PermissionError('stable held operation boundary required')
+
+    def apply(self,expected,*,state_digest,request_id,fingerprint):
+        self.scope(expected)
+        self.check_operation(expected)
+        if expected['action']=='gold_checkpoint':
+            result=super().apply(expected,state_digest=state_digest,request_id=request_id,fingerprint=fingerprint)
+            self.check_operation(expected)
+            return result
+        hex_value(request_id,64);hex_value(fingerprint,64);hex_value(state_digest,64)
+        if (expected['action']!='gold_entry_pause' or self.operation!=expected
+                or self.capture is None or self.capture['state_digest']!=state_digest):
+            raise PermissionError('fresh held entry-pause observation required')
+        before=self.capture['runtime']
+        result=self.runtime.gate.pause(before['gate']['state_digest'])
+        after=self.live_capture(expected)['runtime']
+        self.check_operation(expected)
+        if (result.get('paused') is not True or after['gate']['paused'] is not True
+                or any(after[k]!=before[k] for k in ('process_id','process_start_ticks'))):
+            raise RuntimeError('entry pause outcome unconfirmed; do not replay')
+        return dict(execution_effect=EFFECTS['gold_entry_pause'],postcondition_verified=True)
 
 def canonical(data):
     return json.dumps(data,sort_keys=True,separators=(",",":"),allow_nan=False).encode()

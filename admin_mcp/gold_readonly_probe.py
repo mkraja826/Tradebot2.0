@@ -63,6 +63,7 @@ def probe(env,root):
         seeds=outstanding(episodes)
         start=snapshot()
         out=dict(symbol="XAUTUSD",environment="demo",demo_identity_verified=True,
+                 account_identity_sha256=hashlib.sha256(account.encode()).hexdigest(),
                  outstanding_episodes=len(seeds),journal_read_only=True,broker_requests="GET only",
                  recovery_replay_status="not_attempted",journal_consistency_verified=False,
                  exclusive_controller_verified=False,operation_authorized=False,execution_effect="none")

@@ -1,5 +1,5 @@
 """Disposable integration of existing lock, checkpoint and release selector."""
-import os,fcntl,time,tempfile,sqlite3,unittest
+import os,fcntl,time,tempfile,sqlite3,unittest,hashlib
 from pathlib import Path
 from contextlib import closing
 from gold_maintenance_boundary import maintenance
@@ -27,6 +27,7 @@ class MaintenanceTests(unittest.TestCase):
         self.selector=self.unit/SELECTOR;self.selector.write_bytes(render(self.releases,BASELINE))
         self.current=BASELINE;self.active=False;self.writer=False
         self.raw=dict(symbol="XAUTUSD",environment="demo",journal_read_only=True,broker_requests="GET only",
+                      account_identity_sha256=hashlib.sha256(b'123').hexdigest(),
                       operation_authorized=False,execution_effect="none",demo_identity_verified=True,
                       broker_snapshot_unchanged=True,active_orders_complete=True,position_state="flat",bracket_state="no_orders_observed",
                       unresolved_order_count=0,pending_management_count=0,outstanding_episodes=1,
@@ -90,5 +91,9 @@ class MaintenanceTests(unittest.TestCase):
             with self.boundary():pass
     def test_empty_count_does_not_replace_terminal_evidence(self):
         self.raw.update(outstanding_episodes=0,outstanding_episodes_after_read=0)
+        with self.assertRaises(PermissionError):
+            with self.boundary():pass
+    def test_other_demo_account_is_not_gold_ownership(self):
+        self.raw['account_identity_sha256']=hashlib.sha256(b'456').hexdigest()
         with self.assertRaises(PermissionError):
             with self.boundary():pass

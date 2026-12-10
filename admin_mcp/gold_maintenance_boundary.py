@@ -10,6 +10,7 @@ import re
 import stat
 import time
 import json
+import hashlib
 from pathlib import Path
 from contextlib import contextmanager
 from gold_release_switch import unit_state,stopped,systemctl
@@ -83,6 +84,7 @@ def maintenance(*,account,owner,probe,source=SOURCE,locks=LOCK_ROOT,
             if local_check() is not True:return False
             evidence=probe()
             if not flat_evidence(evidence,clock):return False
+            if evidence.get('account_identity_sha256')!=hashlib.sha256(account.encode()).hexdigest():return False
             if local_check() is not True:return False
             recheck.evidence=json.loads(json.dumps(evidence,allow_nan=False))
             return True

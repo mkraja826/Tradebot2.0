@@ -64,8 +64,8 @@ class Tests(unittest.TestCase):
         for method,action,expected in (
             ("observe","gold_reconcile",60),
             ("observe","gold_postdeploy_verify",60),
-            ("observe","gold_resume",5),
-            ("plan","gold_resume",5),
+            ("observe","gold_resume",60),
+            ("plan","gold_resume",60),
             ("execute","gold_resume",120),
             ("execute","gold_checkpoint",360),
             ("plan","gold_checkpoint",60),
