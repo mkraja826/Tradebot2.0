@@ -5,6 +5,7 @@ The caller supplies the already provisioned Gold-only environment privately.
 Never treat a successful replay as a live journal repair or activation approval.
 """
 import json
+import hashlib
 import sqlite3
 import time
 from contextlib import closing
@@ -101,6 +102,14 @@ def probe(env,root):
             out.update(recovery_replay_status=result["status"],complete_fill_history=complete,
                        historical_legs=len(known),authenticated_reductions=len(reductions),
                        outstanding_episodes_after_read=len(outstanding(episodes)))
+            # Bind the actual authenticated evidence, not just summary counts.
+            # Observation wall-clock fields are checked for freshness separately
+            # and must not invalidate an otherwise identical approval binding.
+            evidence=dict(account=account,product_id=pid,seed=seed,receipt=receipt,
+                          fills=fills,reductions=reductions,positions=end["positions"],
+                          active_orders=end["active_orders"])
+            out["broker_evidence_digest"]=hashlib.sha256(json.dumps(evidence,sort_keys=True,
+                separators=(",",":"),allow_nan=False).encode()).hexdigest()
         else:end=snapshot()
         v=observe(end,"XAUTUSD",int(time.time()))
         out.update(position_state=v["position_state"],bracket_state=v["bracket_state"],

@@ -11,7 +11,11 @@ CONTROL = "/run/recover-admin-v2-control.sock"
 class ControlClient:
     def call(self, method, *args):
         with socket.socket(socket.AF_UNIX) as sock:
-            sock.settimeout(250)
+            # Execution carries an opaque, approval-bound request ID rather
+            # than an operation name. Allow the longest supported host effect
+            # to return its receipt; authorization and one-shot claims remain
+            # entirely in the controller. Other RPC deadlines are unchanged.
+            sock.settimeout(630 if method=="operation_execute" else 250)
             sock.connect(CONTROL)
             sock.sendall(json.dumps([method, args]).encode() + b"\n")
             with sock.makefile("rb") as stream:

@@ -8,9 +8,45 @@ import sys
 import tempfile
 import threading
 import unittest
+import ast
+from unittest.mock import MagicMock,patch
 import host_operations as host
 import operation_ipc
 from operation_ipc import call
+
+class ReplyBudgetTests(unittest.TestCase):
+    def test_checkpoint_budget_retains_kernel_reply_verification(self):
+        import struct
+        for method,operation,budget in [('execute','gold_checkpoint',600),('plan','gold_checkpoint',240),
+                                        ('execute','gold_resume',240),('status',None,240)]:
+            with self.subTest(method=method,operation=operation):
+                channel=MagicMock();channel.__enter__.return_value=channel
+                credentials=[(socket.SOL_SOCKET,socket.SCM_CREDENTIALS,struct.pack('3i',1,0,0))]
+                channel.recvmsg.return_value=(b'{"result":{"verified":true}}\n',credentials,0,None)
+                with patch.object(operation_ipc.socket,'socket',return_value=channel):
+                    self.assertEqual(call('/fixture',0,method,operation=operation),{'verified':True})
+                self.assertEqual([c.args for c in channel.settimeout.call_args_list],[(budget,),(budget,)])
+                channel.recvmsg.return_value=(b'{"result":{}}\n',[],0,None)
+                with patch.object(operation_ipc.socket,'socket',return_value=channel):
+                    with self.assertRaises(PermissionError):call('/fixture',0,method,operation=operation)
+
+    def test_outer_connector_covers_opaque_execution_only(self):
+        # Compile the actual dependency-free transport class without starting
+        # FastMCP or importing the connector's server registration layer.
+        path=Path(__file__).with_name('vm_connector.py')
+        tree=ast.parse(path.read_text())
+        cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='ControlClient')
+        scope={'json':json,'socket':socket}
+        scope['CONTROL']=ast.literal_eval(next(n.value for n in tree.body if isinstance(n,ast.Assign)
+            and any(isinstance(t,ast.Name) and t.id=='CONTROL' for t in n.targets)))
+        exec(compile(ast.Module(body=[cls],type_ignores=[]),str(path),'exec'),scope)
+        for method,budget in [('operation_execute',630),('operation_request',250),('operation_status',250),('execute',250)]:
+            with self.subTest(method=method):
+                channel=MagicMock();channel.__enter__.return_value=channel
+                channel.makefile.return_value.__enter__.return_value.readline.return_value=b'{"result":{"receipt":true}}\n'
+                with patch.object(socket,'socket',return_value=channel):
+                    self.assertEqual(scope['ControlClient']().call(method,'opaque-request'),{'receipt':True})
+                channel.settimeout.assert_called_once_with(budget)
 
 
 @unittest.skipUnless(os.name=='posix' and getattr(os,'geteuid',lambda:1)()==0,'real Linux root/approval UID boundary')

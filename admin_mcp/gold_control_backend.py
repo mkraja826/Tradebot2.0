@@ -11,11 +11,101 @@ import sqlite3
 import struct
 import time
 from pathlib import Path
-from contextlib import closing
+from contextlib import closing,contextmanager
 from gold_control_client import CHECKS,MUTATIONS,EFFECTS,binding,hex_value,unique
 from vm_release import trusted
 
 HOST_LEDGER=Path("/var/lib/recover-admin-host/receipts.sqlite")
+
+
+class MaintenanceAdapter:
+    """Existing stopped-runtime checkpoint path, composed into Backend.
+
+    The provisioner supplies the existing authenticated GET-only probe and
+    maintenance context. No transport input can select an account, path,
+    command or verification flag. Other effects stay denied until their
+    reviewed operational components are integrated.
+    """
+    def __init__(self,commit,manifest,*,account,owner,probe,maintenance,source=None,destination=None,clock=time.time):
+        from gold_maintenance_checkpoint import SOURCE,DESTINATION
+        self.commit=hex_value(commit,40);self.manifest=hex_value(manifest,64)
+        if type(account) is not str or not account.isascii() or not account.isdigit() or account.startswith('0'):
+            raise ValueError('exact account required')
+        if type(owner) is not int or owner<0:raise ValueError('journal owner required')
+        self.account=account;self.owner=owner;self.probe=probe;self.maintenance=maintenance
+        self.source=Path(SOURCE if source is None else source)
+        self.destination=Path(DESTINATION if destination is None else destination)
+        self.clock=clock;self.guard=None
+
+    def scope(self,expected):
+        if expected!=binding(expected.get('action'),self.commit,self.manifest):
+            raise PermissionError('unprovisioned Gold release')
+
+    def journals(self):
+        """Structural ownership/linkage; never claim an episode was repaired."""
+        from gold_maintenance_checkpoint import validate_source,identity,JOURNALS
+        validate_source(self.source,self.owner)
+        with closing(sqlite3.connect((self.source/'episodes.sqlite').as_uri()+'?mode=ro',uri=True,timeout=1)) as ep, closing(sqlite3.connect((self.source/'orders.sqlite').as_uri()+'?mode=ro',uri=True,timeout=1)) as orders:
+            for db in (ep,orders):
+                db.execute('PRAGMA query_only=ON');db.execute('BEGIN')
+                if db.execute('SELECT account_id FROM gold_v2_runtime_owner WHERE singleton=1').fetchall()!=[(self.account,)]:
+                    raise PermissionError('journal ownership mismatch')
+            if ep.execute('SELECT 1 FROM gold_v2_episode_observations o LEFT JOIN gold_v2_episodes e ON e.client_id=o.client_id WHERE e.client_id IS NULL LIMIT 1').fetchone():
+                raise ValueError('orphan episode observation')
+            rows=ep.execute('SELECT client_id,seed FROM gold_v2_episodes LIMIT 10001').fetchall()
+            if not 1<=len(rows)<=10000:raise ValueError('bounded owned history required')
+            for cid,raw in rows:
+                seed=json.loads(raw)
+                if seed.get('account_id')!=self.account or seed.get('client_id')!=cid or seed.get('symbol')!='XAUTUSD':
+                    raise PermissionError('episode scope mismatch')
+                row=orders.execute('SELECT symbol,status,detail FROM orders WHERE client_id=?',(cid,)).fetchone()
+                if not row or row[:2]!=('XAUTUSD','acknowledged') or json.loads(row[2]).get('id') is None:
+                    raise ValueError('entry journal linkage unavailable')
+        return {n:identity(self.source/n) for n in JOURNALS}
+
+    @contextmanager
+    def held(self):
+        if self.guard is not None:
+            if self.guard() is not True:raise PermissionError('maintenance changed')
+            yield self.guard
+        else:
+            with self.maintenance() as guard:
+                if guard() is not True:raise PermissionError('maintenance unavailable')
+                yield guard
+
+    def observe(self,expected):
+        from gold_maintenance_boundary import flat_evidence
+        self.scope(expected)
+        if expected['action']!='gold_checkpoint':raise PermissionError('effect integration incomplete')
+        with self.held() as guard:
+            before=self.journals();raw=self.probe()
+            if not flat_evidence(raw,self.clock):raise PermissionError('authenticated terminal evidence required')
+            evidence=hex_value(raw.get('broker_evidence_digest'),64)
+            if before!=self.journals() or guard() is not True:raise PermissionError('journal state changed')
+            return dict(checks={k:True for k in CHECKS['gold_checkpoint']},
+                        evidence_digest=digest(dict(journals=before,broker_evidence=evidence,
+                            account=self.account,commit=self.commit,manifest=self.manifest)))
+
+    @contextmanager
+    def exclusive(self,expected):
+        self.scope(expected)
+        if expected['action']!='gold_checkpoint' or self.guard is not None:
+            raise PermissionError('unsupported or nested effect')
+        with self.maintenance() as guard:
+            self.guard=guard
+            try:yield
+            finally:self.guard=None
+
+    def apply(self,expected,*,state_digest,request_id,fingerprint):
+        from gold_maintenance_checkpoint import checkpoint
+        self.scope(expected);hex_value(state_digest,64);hex_value(fingerprint,64)
+        if expected['action']!='gold_checkpoint' or self.guard is None:
+            raise PermissionError('held checkpoint boundary required')
+        result=checkpoint(request_id=request_id,commit_sha=self.commit,manifest_sha256=self.manifest,
+            maintenance=self.held,account=self.account,owner=self.owner,source=self.source,destination=self.destination)
+        if result.get('integrity_verified') is not True or result.get('checkpoint_id')!=request_id:
+            raise RuntimeError('checkpoint outcome unconfirmed')
+        return dict(execution_effect=EFFECTS['gold_checkpoint'],postcondition_verified=True)
 
 def canonical(data):
     return json.dumps(data,sort_keys=True,separators=(",",":"),allow_nan=False).encode()

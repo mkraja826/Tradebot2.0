@@ -66,6 +66,8 @@ class Tests(unittest.TestCase):
             ("observe","gold_resume",5),
             ("plan","gold_resume",5),
             ("execute","gold_resume",120),
+            ("execute","gold_checkpoint",360),
+            ("plan","gold_checkpoint",5),
         ):
             with self.subTest(method=method,action=action):
                 sock=MagicMock()
