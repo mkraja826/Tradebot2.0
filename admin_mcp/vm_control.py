@@ -21,7 +21,9 @@ import vm_release as release
 def serving_revision():
     """Open a fresh session through the same socket as the tunnel."""
     with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(8)
+        # A fresh socket-activated connector must verify and import its signed
+        # bundle before answering initialize. Live cold starts took >8 seconds.
+        sock.settimeout(45)
         sock.connect("/run/recover-admin-v2.sock")
         with sock.makefile("rwb", buffering=0) as stream:
             def rpc(method, params, number=None):
@@ -36,6 +38,7 @@ def serving_revision():
                     return reply["result"]
             rpc("initialize", {"protocolVersion":"2024-11-05", "capabilities":{},
                                "clientInfo":{"name":"release-check","version":"1"}}, 1)
+            sock.settimeout(8)
             rpc("notifications/initialized", {})
             result = rpc("tools/call", {"name":"connector_revision","arguments":{}}, 2)
             return json.loads(result["content"][0]["text"])["commit"]
