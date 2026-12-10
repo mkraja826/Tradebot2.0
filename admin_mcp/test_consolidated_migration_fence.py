@@ -52,13 +52,20 @@ class FenceTests(unittest.TestCase):
     def test_commissioning_checks_effective_conditions(self):
         class File:
             def read_bytes(self):return dropin()
+        queried=[]
         def show(*args):
             name=args[1]
-            path="/etc/systemd/system/"+name+".d/"+DROPIN
-            return "LoadState=loaded\nNeedDaemonReload=no\nDropInPaths="+path+"\nConditions=ConditionPathExists=!"+str(MARKER)+" (unresolved)\n"
+            queried.append(name)
+            path="/etc/systemd/system/"+name.replace("@commissioning-inspect.service","@.service")+".d/"+DROPIN
+            return "LoadState=loaded\nNeedDaemonReload=no\nDropInPaths="+path+"\n"
+        valid=lambda name:[["ConditionPathExists",False,True,str(MARKER),0]]
         with patch("vm_release.trusted",return_value=File()):
-            self.assertTrue(require_commissioned(show))
-            with self.assertRaises(PermissionError):
-                require_commissioned(lambda *args:show(*args).replace("ConditionPathExists=!","ConditionPathExists="))
+            self.assertTrue(require_commissioned(show,valid))
+            self.assertIn("recover-admin-v2@commissioning-inspect.service",queried)
+            for invalid in ([],[["ConditionPathExists",False,False,str(MARKER),0]],
+                            [["ConditionPathExists",True,True,str(MARKER),0]],
+                            [["ConditionPathExists",False,True,str(MARKER),0]]*2):
+                with self.assertRaises(PermissionError):
+                    require_commissioned(show,lambda name:invalid)
             with self.assertRaises(RuntimeError):
-                require_commissioned(lambda *args:show(*args).replace("NeedDaemonReload=no","NeedDaemonReload=yes"))
+                require_commissioned(lambda *args:show(*args).replace("NeedDaemonReload=no","NeedDaemonReload=yes"),valid)
