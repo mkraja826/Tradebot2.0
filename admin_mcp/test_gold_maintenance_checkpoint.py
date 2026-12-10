@@ -93,6 +93,33 @@ class Tests(unittest.TestCase):
     def test_duplicate_checkpoint_refused(self):
         self.run_checkpoint()
         with self.assertRaises(FileExistsError):self.run_checkpoint()
+    def test_slow_preflight_does_not_spend_copy_budget(self):
+        clock=[0.0]
+        @contextmanager
+        def guard():
+            calls=0
+            def check():
+                nonlocal calls
+                calls+=1
+                if calls<=2:clock[0]+=100
+                return True
+            yield check
+        with patch.object(checkpoint_module.time,'monotonic',side_effect=lambda:clock[0]):
+            self.assertTrue(self.run_checkpoint(maintenance=guard)['integrity_verified'])
+    def test_final_probe_cannot_exceed_copy_budget_and_publish(self):
+        clock=[0.0]
+        @contextmanager
+        def guard():
+            calls=0
+            def check():
+                nonlocal calls
+                calls+=1
+                if calls==3:clock[0]=20.0
+                return True
+            yield check
+        with patch.object(checkpoint_module.time,'monotonic',side_effect=lambda:clock[0]):
+            with self.assertRaises(PermissionError):self.run_checkpoint(maintenance=guard)
+        self.assertEqual(list(self.dest.iterdir()),[])
 
     def test_copy_timeout_cleans_unpublished_staging(self):
         before={p.name:p.read_bytes() for p in self.src.iterdir()}

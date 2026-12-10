@@ -61,7 +61,8 @@ def transport(method,**fields):
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
         # Authenticated broker history can take longer than the short control timeout.
         # Extend only read-only observation calls; never change mutation deadlines.
-        timeout = (360 if fields.get("action")=="gold_checkpoint" else 120) if method=="execute" else (60 if method=="observe" and fields.get("action") in READS else 5)
+        if fields.get("action")=="gold_checkpoint":timeout=360 if method=="execute" else 60
+        else:timeout=120 if method=="execute" else (60 if method=="observe" and fields.get("action") in READS else 5)
         sock.settimeout(timeout)
         sock.connect(str(SOCKET))
         peer=sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize("3i"))

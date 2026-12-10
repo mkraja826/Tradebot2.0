@@ -79,7 +79,6 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
     if source==destination or source in destination.parents or destination in source.parents:
         raise ValueError("separate checkpoint storage required")
     trust_destination(destination)
-    deadline=time.monotonic()+seconds
     with maintenance() as recheck, ExitStack() as stack:
         if recheck() is not True:raise PermissionError("maintenance state unverified")
         validate_source(source,owner)
@@ -104,6 +103,10 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
             raise PermissionError("maintenance state changed")
         final=destination/rid
         if os.path.lexists(final):raise FileExistsError("checkpoint already exists")
+        # The bounded copy/verification budget begins after authenticated
+        # maintenance acquisition and preflight. Those are bounded by the
+        # enclosing operational transport, not charged twice to the I/O limit.
+        deadline=time.monotonic()+seconds
         # Own only this unpublished directory. After rename, cleanup is a no-op.
         staging=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".incomplete-",dir=destination)));staging.chmod(0o700)
         records=[]
@@ -137,7 +140,8 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
         with measured(profile,"source_identity_seconds"):
             validate_source(source,owner)
             if before!={name:identity(source/name) for name in JOURNALS}:raise PermissionError("source identity changed")
-        if time.monotonic()>deadline or recheck() is not True:raise PermissionError("final maintenance check failed")
+        if time.monotonic()>deadline or recheck() is not True or time.monotonic()>deadline:
+            raise PermissionError("final maintenance check failed")
         no_sidecars(source)
         manifest=dict(version=1,symbol="XAUTUSD",environment="demo",request_id=rid,
                       commit_sha=commit_sha,manifest_sha256=manifest_sha256,files=records,

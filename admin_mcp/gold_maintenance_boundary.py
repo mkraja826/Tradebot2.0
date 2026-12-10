@@ -9,6 +9,7 @@ import os
 import re
 import stat
 import time
+import json
 from pathlib import Path
 from contextlib import contextmanager
 from gold_release_switch import unit_state,stopped,systemctl
@@ -67,16 +68,24 @@ def maintenance(*,account,owner,probe,source=SOURCE,locks=LOCK_ROOT,
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=owner or s.st_nlink!=1 or s.st_mode&0o022:
             raise PermissionError("existing single-link owner lock required")
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        def recheck():
+        def local_check():
             current=path.lstat()
             if (current.st_dev,current.st_ino,current.st_nlink)!=(s.st_dev,s.st_ino,1):
                 raise PermissionError("owner lock inode changed")
             if not stopped(unit_state(call)):return False
             validate_source(source,owner)
             if scan(source):return False
+            return True
+        def recheck():
+            recheck.evidence=None
+            if local_check() is not True:return False
             evidence=probe()
             if not flat_evidence(evidence,clock):return False
-            return stopped(unit_state(call)) and not scan(source)
+            if local_check() is not True:return False
+            recheck.evidence=json.loads(json.dumps(evidence,allow_nan=False))
+            return True
+        recheck.local_check=local_check
+        recheck.evidence=None
         if recheck() is not True:raise PermissionError("maintenance prerequisites unverified")
         yield recheck
     finally:os.close(fd)

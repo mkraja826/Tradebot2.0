@@ -74,3 +74,10 @@ class MaintenanceTests(unittest.TestCase):
         with self.boundary() as check:
             self.lock.unlink();self.lock.touch(mode=0o600)
             with self.assertRaises(PermissionError):check()
+    def test_verified_evidence_cleared_on_failed_recheck(self):
+        with self.boundary() as check:
+            self.assertEqual(check.evidence['position_state'],'flat')
+            self.assertTrue(check.local_check())
+            self.writer=True
+            self.assertFalse(check())
+            self.assertIsNone(check.evidence)

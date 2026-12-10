@@ -26,13 +26,13 @@ class MaintenanceAdapter:
     command or verification flag. Other effects stay denied until their
     reviewed operational components are integrated.
     """
-    def __init__(self,commit,manifest,*,account,owner,probe,maintenance,source=None,destination=None,clock=time.time):
+    def __init__(self,commit,manifest,*,account,owner,maintenance,source=None,destination=None,clock=time.time):
         from gold_maintenance_checkpoint import SOURCE,DESTINATION
         self.commit=hex_value(commit,40);self.manifest=hex_value(manifest,64)
         if type(account) is not str or not account.isascii() or not account.isdigit() or account.startswith('0'):
             raise ValueError('exact account required')
         if type(owner) is not int or owner<0:raise ValueError('journal owner required')
-        self.account=account;self.owner=owner;self.probe=probe;self.maintenance=maintenance
+        self.account=account;self.owner=owner;self.maintenance=maintenance
         self.source=Path(SOURCE if source is None else source)
         self.destination=Path(DESTINATION if destination is None else destination)
         self.clock=clock;self.guard=None
@@ -66,11 +66,9 @@ class MaintenanceAdapter:
     @contextmanager
     def held(self):
         if self.guard is not None:
-            if self.guard() is not True:raise PermissionError('maintenance changed')
             yield self.guard
         else:
             with self.maintenance() as guard:
-                if guard() is not True:raise PermissionError('maintenance unavailable')
                 yield guard
 
     def observe(self,expected):
@@ -78,10 +76,16 @@ class MaintenanceAdapter:
         self.scope(expected)
         if expected['action']!='gold_checkpoint':raise PermissionError('effect integration incomplete')
         with self.held() as guard:
-            before=self.journals();raw=self.probe()
+            # The maintenance context already obtained a fresh authenticated
+            # observation while holding the real owner lock. Reuse that exact
+            # proof for this observation, not a second/fourth history fetch.
+            before=self.journals();raw=getattr(guard,'evidence',None)
             if not flat_evidence(raw,self.clock):raise PermissionError('authenticated terminal evidence required')
             evidence=hex_value(raw.get('broker_evidence_digest'),64)
-            if before!=self.journals() or guard() is not True:raise PermissionError('journal state changed')
+            local=getattr(guard,'local_check',None)
+            if (before!=self.journals() or not callable(local) or local() is not True
+                    or not flat_evidence(raw,self.clock)):
+                raise PermissionError('journal state changed')
             return dict(checks={k:True for k in CHECKS['gold_checkpoint']},
                         evidence_digest=digest(dict(journals=before,broker_evidence=evidence,
                             account=self.account,commit=self.commit,manifest=self.manifest)))

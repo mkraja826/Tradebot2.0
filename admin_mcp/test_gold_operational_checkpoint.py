@@ -23,7 +23,7 @@ class OperationalCheckpointTests(unittest.TestCase):
         with closing(sqlite3.connect(f.src/'orders.sqlite')) as db:
             db.execute('CREATE TABLE orders(client_id TEXT PRIMARY KEY,symbol TEXT,status TEXT,detail TEXT)')
             db.execute('INSERT INTO orders VALUES (?,?,?,?)',('entry','XAUTUSD','acknowledged','{"id":1}'));db.commit()
-        self.adapter=MaintenanceAdapter(C,M,account='123',owner=os.geteuid(),probe=f.probe,maintenance=f.boundary,source=f.src,destination=f.dest)
+        self.adapter=MaintenanceAdapter(C,M,account='123',owner=os.geteuid(),maintenance=f.boundary,source=f.src,destination=f.dest)
         self.authorized=True
         self.backend=Backend(self.adapter,f.root/'control.sqlite',claim=lambda *a:self.authorized)
         self.backend.initialize()
@@ -47,6 +47,10 @@ class OperationalCheckpointTests(unittest.TestCase):
         state=self.state();self.authorized=False
         with self.assertRaises(PermissionError):self.execute(state)
         self.assertEqual(list(self.fixture.dest.iterdir()),[])
+    def test_preflight_uses_one_authenticated_probe(self):
+        with patch.object(self.fixture,'probe',wraps=self.fixture.probe) as probe:
+            self.assertEqual(self.state()['status'],'observed')
+        self.assertEqual(probe.call_count,1)
     def test_changed_broker_evidence_rejects_bound_request(self):
         state=self.state();self.fixture.raw['broker_evidence_digest']='d'*64
         with self.assertRaises(PermissionError):self.execute(state)
