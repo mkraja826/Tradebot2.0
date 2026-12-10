@@ -30,7 +30,7 @@ CONNECTOR_MEMBERS = frozenset({
 REQUIRED_BOOTSTRAP = frozenset({
     "vm_control.py", "vm_release.py", "vm_connector.py", "tb2_admin.py",
     "admin_operation_worker.py", "admin_operation_approval.py",
-    "host_operations.py", "gold_ops_contract.py", "gold_release_registry.py", "gold_control_client.py", "gold_runtime_gate.py", "gold_control_backend.py", "approval-requirements.lock",
+    "host_operations.py", "gold_ops_contract.py", "gold_release_registry.py", "gold_control_client.py", "gold_runtime_gate.py", "gold_control_backend.py", "gold_readonly_probe.py", "gold_readonly_adapter.py", "approval-requirements.lock",
     "operations.example.json", "host-operations.example.json",
     "BUILD-REVISION.json", "build_vm_connector.py",
     "gold_qa_coverage_export.py", "systemd/recover-admin-gold-qa-coverage.service",

@@ -45,3 +45,7 @@ The root host receipt now persists a canonical digest of the operation and exact
 ## Authenticated read-only demo reconciliation probe
 
 The retained probe is tested against the actual Gold demo account using verified composite candidate code, GET-only broker requests, read-only SQLite connections, and the Gold service identity. Verified fresh result: account identity true; flat; no active orders; complete fill history; two historical protective legs; one authenticated reduction; recovery replay closed; zero unresolved orders and pending management; one outstanding local episode before and after the probe. The two broker snapshots agreed. Journal consistency and exclusive writer control remain unverified. This module is not yet connected to the operational backend socket and cannot authorize or execute operations. No trading journal changes or exchange mutations occurred. Actual source blob: 0b65cbfbe89dd116591c92f9995f8b7e21279f60.
+
+## Read-only backend adapter
+
+Connects the Gold evidence probe to the backend observation contract with a provisioner-pinned release identity. It maps only fresh, scoped, consistent exchange evidence to demo identity, complete fill history and historical attribution. A closed replay is not a repaired journal; the adapter always denies claims of exclusive writer control, in-flight exclusion, deployment and resume capability. No effects are implemented. Tests verify that every mutation plan remains blocked, even if the probe includes unsupported positive flags. No operational socket or daemon has been installed.
