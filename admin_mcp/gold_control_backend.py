@@ -20,6 +20,15 @@ from vm_release import trusted
 
 HOST_LEDGER=Path("/var/lib/recover-admin-host/receipts.sqlite")
 
+def flock_writers(info,proc=Path('/proc')):
+    key=(os.major(info.st_dev),os.minor(info.st_dev),info.st_ino);holders=[]
+    for line in (Path(proc)/'locks').read_text().splitlines():
+        row=line.split()
+        if len(row)<6 or row[1:4]!=['FLOCK','ADVISORY','WRITE']:continue
+        parts=row[5].split(':')
+        if len(parts)==3 and (int(parts[0],16),int(parts[1],16),int(parts[2]))==key:holders.append(row[4])
+    return holders
+
 
 class RuntimeObservation:
     """Read fixed Gold runtime identity and kernel ownership; never control it.
@@ -48,7 +57,34 @@ class RuntimeObservation:
         if len(tail)<20 or not tail[19].isdigit():raise ValueError('runtime start identity unavailable')
         return int(tail[19])
 
-    def inspect(self):
+    def locked_gate(self):
+        """Read gate policy only with this process's actual exclusive flock."""
+        fd=self.gate._open('entry.lock')
+        try:
+            if flock_writers(os.fstat(fd))!=[str(os.getpid())]:
+                raise PermissionError('exclusive entry gate is not held')
+            policy=self.gate._read()
+            return dict(paused=policy['paused'],generation=policy['generation'],state_digest=digest(policy))
+        finally:os.close(fd)
+
+    def inspect(self):return self._inspect(self.gate.observe)
+    def inspect_locked(self):return self._inspect(self.locked_gate)
+
+    def operating_window(self):
+        """Reuse existing calendar after Registry verification by the adapter.
+
+        Compile read-only bytes rather than SourceFileLoader, which would let
+        this privileged observer create unlisted __pycache__ release files.
+        """
+        from gold_release_switch import release_name
+        path=self.releases/release_name(self.gate.commit)/'recover_trading/gold_v2_entry_hours.py'
+        raw=path.read_bytes()
+        if len(raw)>65536:raise ValueError('bounded entry calendar required')
+        namespace={'__name__':'_recover_gold_entry_hours','__file__':str(path)}
+        exec(compile(raw,str(path),'exec'),namespace)
+        return namespace['entry_pause_reason'](int(self.clock())) is None
+
+    def _inspect(self,gate_reader):
         from gold_release_switch import unit_state,release_name,PYTHON,BASE_ARGS
         before=unit_state(self.call);pid=before.get('MainPID','')
         target=self.releases/release_name(self.gate.commit)
@@ -72,15 +108,8 @@ class RuntimeObservation:
                 or directory.st_uid!=self.owner or directory.st_mode&0o077
                 or not stat.S_ISREG(info.st_mode) or info.st_uid!=self.owner or info.st_nlink!=1 or info.st_mode&0o022):
             raise PermissionError('owner lock identity mismatch')
-        key=(os.major(info.st_dev),os.minor(info.st_dev),info.st_ino)
-        holders=[]
-        for line in (self.proc/'locks').read_text().splitlines():
-            row=line.split()
-            if len(row)<6 or row[1:4]!=['FLOCK','ADVISORY','WRITE']:continue
-            parts=row[5].split(':')
-            if len(parts)==3 and (int(parts[0],16),int(parts[1],16),int(parts[2]))==key:holders.append(row[4])
-        if holders!=[pid]:raise PermissionError('exclusive runtime owner lock unverified')
-        gate=self.gate.observe()
+        if flock_writers(info,self.proc)!=[pid]:raise PermissionError('exclusive runtime owner lock unverified')
+        gate=gate_reader()
         fd=os.open(self.source/'mark_execution_status.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,'rb') as stream:
             metadata=os.fstat(stream.fileno())
@@ -102,7 +131,7 @@ class RuntimeObservation:
                 or type(controller) is not dict or type(controller.get('status')) is not str
                 or not 1<=len(controller['status'])<=128 or type(errors) is not dict or errors):
             raise PermissionError('runtime report stale or unverified')
-        if self.start_ticks(pid)!=started or unit_state(self.call)!=before or self.gate.observe()!=gate:
+        if self.start_ticks(pid)!=started or unit_state(self.call)!=before or gate_reader()!=gate:
             raise PermissionError('runtime identity changed during observation')
         return dict(process_id=int(pid),process_start_ticks=started,gate=gate,
                     controller_status=controller['status'],runtime_identity_verified=True,
@@ -257,21 +286,23 @@ class MaintenanceAdapter:
 
 
 class RuntimeAdapter(MaintenanceAdapter):
-    """Existing Backend's live entry-pause path, preserving management.
+    """Existing Backend's live entry gate controls, preserving management.
 
     Dependencies are root-provisioned components, never tool arguments. The
     actual entry gate performs its final CAS under the entry-dispatch lock.
-    Release activation and resume stay denied until their integration is ready.
+    Resume additionally requires the protected review/reporting providers.
+    Release activation stays denied until its integration is ready.
     """
-    def __init__(self,*args,runtime,registry,probe,**kw):
+    def __init__(self,*args,runtime,registry,probe,review=None,reporting=None,**kw):
         super().__init__(*args,**kw)
         self.runtime=runtime;self.registry=registry;self.probe=probe
+        self.review=review;self.reporting=reporting
         self.operation=None;self.capture=None;self.operation_inode=None
         if (runtime.account!=self.account or runtime.owner!=self.owner
                 or runtime.gate.commit!=self.commit or runtime.gate.manifest!=self.manifest):
             raise PermissionError('runtime configuration scope mismatch')
 
-    def live_capture(self,expected):
+    def live_capture(self,expected,*,inspector=None):
         from gold_maintenance_boundary import flat_evidence
         self.scope(expected)
         release=self.registry.inspect(self.commit,self.manifest)
@@ -280,7 +311,8 @@ class RuntimeAdapter(MaintenanceAdapter):
                 or release.get('symbol')!='XAUTUSD' or release.get('environment')!='demo'
                 or release.get('commit_sha')!=self.commit or release.get('manifest_sha256')!=self.manifest):
             raise PermissionError('signed registered Gold release required')
-        first=self.runtime.inspect();raw=self.probe()
+        inspect=self.runtime.inspect if inspector is None else inspector
+        first=inspect();raw=self.probe()
         wanted=dict(symbol='XAUTUSD',environment='demo',journal_read_only=True,broker_requests='GET only',
             operation_authorized=False,execution_effect='none',demo_identity_verified=True,
             account_identity_sha256=hashlib.sha256(self.account.encode()).hexdigest(),
@@ -295,20 +327,40 @@ class RuntimeAdapter(MaintenanceAdapter):
             and raw.get('bracket_state')=='matching_legs_observed')
         if not (flat_evidence(raw,self.clock) or owned):raise PermissionError('position management evidence unverified')
         broker=hex_value(raw.get('broker_evidence_digest'),64)
-        after=self.runtime.inspect()
+        after=inspect()
         if any(first.get(k)!=after.get(k) for k in ('process_id','process_start_ticks','gate')):
             raise PermissionError('runtime or gate changed during broker observation')
         if first.get('runtime_identity_verified') is not True or after.get('runtime_identity_verified') is not True:
             raise PermissionError('runtime identity unverified')
+        base=hex_value(release.get('base_manifest_sha256'),64);review_digest=None;reporting_digest=None
+        if expected['action']=='gold_resume':
+            if (raw['outstanding_episodes']!=0 or not flat_evidence(raw,self.clock)
+                    or after['gate']['paused'] is not True or after.get('controller_status') not in
+                    ('entry_scanning_paused','entry_boundary_already_observed','no_candidate')
+                    or self.review is None or self.reporting is None):
+                raise PermissionError('reconciled paused runtime and reviewed reporting session required')
+            review=self.review.inspect(base)
+            if (review.get('independent_review_verified') is not True or review.get('deployment_authorized') is not False
+                    or review.get('execution_effect')!='none'):
+                raise PermissionError('independent operational review unverified')
+            review_digest=hex_value(review.get('review_sha256'),64)
+            session=self.reporting.inspect()
+            wanted_session=dict(initialized=True,symbol='XAUTUSD',environment='demo',commit_sha=self.commit,
+                manifest_sha256=self.manifest,account_identity_sha256=wanted['account_identity_sha256'],
+                trading_authorized=False,execution_effect='none')
+            if type(session) is not dict or any(type(session.get(k)) is not type(v) or session[k]!=v for k,v in wanted_session.items()):
+                raise PermissionError('protected reporting session unverified')
+            reporting_digest=hex_value(session.get('reporting_digest'),64)
+            if self.runtime.operating_window() is not True:raise PermissionError('existing entry calendar does not allow resume')
         identity={k:after[k] for k in ('process_id','process_start_ticks','gate')}
-        evidence=digest(dict(runtime=identity,broker=broker,base_manifest=hex_value(release.get('base_manifest_sha256'),64),
-                             commit=self.commit,manifest=self.manifest))
-        return dict(checks={k:True for k in CHECKS['gold_entry_pause']},evidence_digest=evidence,
+        evidence=digest(dict(runtime=identity,broker=broker,base_manifest=base,review=review_digest,
+                             reporting=reporting_digest,commit=self.commit,manifest=self.manifest))
+        return dict(checks={k:True for k in CHECKS[expected['action']]},evidence_digest=evidence,
                     runtime=identity)
 
     def observe(self,expected):
         if expected.get('action')=='gold_checkpoint':return super().observe(expected)
-        if expected.get('action')!='gold_entry_pause':raise PermissionError('effect integration incomplete')
+        if expected.get('action') not in ('gold_entry_pause','gold_resume'):raise PermissionError('effect integration incomplete')
         capture=self.live_capture(expected)
         raw={k:capture[k] for k in ('checks','evidence_digest')}
         if self.operation==expected:
@@ -319,7 +371,7 @@ class RuntimeAdapter(MaintenanceAdapter):
     def exclusive(self,expected):
         import fcntl
         self.scope(expected)
-        if self.operation is not None or expected['action'] not in ('gold_checkpoint','gold_entry_pause'):
+        if self.operation is not None or expected['action'] not in ('gold_checkpoint','gold_entry_pause','gold_resume'):
             raise PermissionError('unsupported or nested operation')
         gate=self.runtime.gate;gate.trust_root(gate.root)
         # Provisioned alongside the existing stable entry lock. No caller can
@@ -349,10 +401,32 @@ class RuntimeAdapter(MaintenanceAdapter):
             self.check_operation(expected)
             return result
         hex_value(request_id,64);hex_value(fingerprint,64);hex_value(state_digest,64)
-        if (expected['action']!='gold_entry_pause' or self.operation!=expected
+        if (expected['action'] not in ('gold_entry_pause','gold_resume') or self.operation!=expected
                 or self.capture is None or self.capture['state_digest']!=state_digest):
-            raise PermissionError('fresh held entry-pause observation required')
+            raise PermissionError('fresh held gate observation required')
         before=self.capture['runtime']
+        if expected['action']=='gold_resume':
+            from gold_release_switch import resume_gate
+            def ready():
+                capture=self.live_capture(expected,inspector=self.runtime.inspect_locked)
+                raw={k:capture[k] for k in ('checks','evidence_digest')}
+                self.check_operation(expected)
+                return digest(dict(expected,**raw))==state_digest
+            result=resume_gate(self.runtime.gate,before['gate']['state_digest'],verify_ready=ready)
+            try:
+                after=self.runtime.inspect();self.check_operation(expected)
+                if (result.get('paused') is not False or after['gate']['paused'] is not False
+                        or any(after[k]!=before[k] for k in ('process_id','process_start_ticks'))):
+                    raise RuntimeError('entry resume outcome unconfirmed; do not replay')
+            except Exception:
+                # Compensate only by denying NEW entries. Never retry resume,
+                # touch protective orders or claim that compensation succeeded.
+                try:
+                    current=self.runtime.gate.observe()
+                    self.runtime.gate.pause(current['state_digest'])
+                except Exception:pass
+                raise
+            return dict(execution_effect=EFFECTS['gold_resume'],postcondition_verified=True)
         result=self.runtime.gate.pause(before['gate']['state_digest'])
         after=self.live_capture(expected)['runtime']
         self.check_operation(expected)

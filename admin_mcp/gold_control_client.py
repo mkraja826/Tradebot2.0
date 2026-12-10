@@ -22,7 +22,7 @@ CHECKS={
     "gold_checkpoint":BASE+("entry_paused","safe_checkpoint","journal_consistency"),
     "gold_release_deploy":BASE+("entry_paused","protective_management","complete_checkpoint","independent_review","rollback_ready","release_verified"),
     "gold_release_rollback":BASE+("entry_paused","protective_management","journal_compatibility","prior_release_verified","rollback_ready","independent_review"),
-    "gold_resume":BASE+("entry_paused","protective_management","journal_consistency","reconciled","release_verified","independent_review","operating_window"),
+    "gold_resume":BASE+("entry_paused","protective_management","journal_consistency","reconciled","release_verified","independent_review","operating_window","reporting_session"),
     "gold_reconcile":("demo_account","state_fresh","complete_exchange_history","historical_attribution","journal_consistency"),
     "gold_postdeploy_verify":BASE+("runtime_release_verified","protective_management","entry_control","journal_consistency","reconciled"),
 }

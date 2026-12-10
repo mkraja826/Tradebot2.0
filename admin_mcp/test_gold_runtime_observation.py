@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+import fcntl
 from unittest.mock import patch
 from gold_control_backend import RuntimeObservation
 from gold_runtime_gate import EntryGate
@@ -72,5 +73,18 @@ class RuntimeObservationTests(unittest.TestCase):
     def test_wrong_service_state_is_rejected(self):
         self.state['ControlPID']='7'
         with self.assertRaises(PermissionError):self.observer.inspect()
+    def test_locked_observation_requires_real_exclusive_kernel_lock(self):
+        with self.assertRaises(PermissionError):self.observer.inspect_locked()
+        with self.gate._locked(fcntl.LOCK_SH):
+            with self.assertRaises(PermissionError):self.observer.inspect_locked()
+        with self.gate._locked(fcntl.LOCK_EX):
+            self.assertTrue(self.observer.inspect_locked()['runtime_identity_verified'])
+    def test_calendar_reuses_policy_without_creating_release_cache(self):
+        module=self.target/'recover_trading';module.mkdir()
+        path=module/'gold_v2_entry_hours.py';path.write_text('def entry_pause_reason(timestamp):\n    return None\n')
+        self.assertTrue(self.observer.operating_window())
+        self.assertEqual([p.name for p in module.iterdir()],['gold_v2_entry_hours.py'])
+        path.write_text("def entry_pause_reason(timestamp):\n    return 'calendar_update_required'\n")
+        self.assertFalse(self.observer.operating_window())
 
 if __name__=='__main__':unittest.main()

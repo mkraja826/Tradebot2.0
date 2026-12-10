@@ -83,7 +83,7 @@ class RuntimePauseTests(unittest.TestCase):
         self.fail_after_pause=False
         with self.assertRaises(sqlite3.IntegrityError):self.execute(self.state())
         self.assertEqual(self.gate.observe()['generation'],1)
-    def test_unintegrated_resume_stays_denied(self):
+    def test_resume_without_review_and_reporting_is_denied(self):
         self.assertEqual(self.client.observe('gold_resume',C,M)['status'],'backend_unavailable_or_unverified')
     def test_operation_lock_replacement_prevents_gate_change(self):
         original=self.adapter.probe;replaced=[False]
