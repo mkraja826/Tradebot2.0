@@ -57,3 +57,7 @@ The checkpoint primitive checks fixed journal inventory, account ownership, DELE
 ## Single Admin envelope / Gold package binding
 
 The exact 165-file Gold composite review is pinned by GOLD-REVIEW-BINDING.json inside the committed Admin bootstrap. Its complete manifest digest, baseline, recovery and runtime overlay digests are included in the existing Admin envelope hash chain. The new verifier checks the Admin envelope with the existing trusted Admin key, then verifies the external Gold package against the bound policy. A second independent Gold signing key is not required for this review binding. The legacy registry's standalone signature path and the operational installer are not yet converted to this trust model. No real signing or activation occurs. Review-only Python payloads and the disposable checkpoint fixture are excluded from both bootstrap build modes.
+
+## Registry verification through the Admin envelope
+
+For a v2 composite Gold policy without a standalone key, the registry now verifies a locally provisioned exact Admin commit, sequence and manifest digest under the existing Admin release public key. The embedded Gold policy must exactly equal the independently provisioned Gold policy. Both the external Gold inventory and envelope are checked. Missing Admin policy leaves the review unsigned; configured mismatches fail closed. Legacy detached signature verification is preserved. Registration still cannot authorize deployment. No real policy, key or signature was created or installed.

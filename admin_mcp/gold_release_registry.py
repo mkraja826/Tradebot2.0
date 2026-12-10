@@ -13,6 +13,7 @@ from vm_release import trusted
 POLICY=Path("/etc/recover-admin-v2/gold-release-policy.json")
 BASE_ROOT=Path("/opt/recover-gold/releases")
 STAGING_ROOT=Path("/opt/recover-gold/review-candidates")
+ADMIN_BINDING_POLICY=Path("/etc/recover-admin-v2/gold-admin-envelope-policy.json")
 DOMAIN=b"recover-gold-demo-release-review-v1\0"
 COMPOSITE_DOMAIN=b"recover-gold-demo-composite-review-v1\0"
 OVERLAY_PATHS={"recover_trading/gold_v2_mark_runtime.py","recover_trading/gold_runtime_gate.py","tests/test_gold_runtime_gate_integration.py"}
@@ -176,10 +177,40 @@ def signature_verified(raw,signature,key,p):
     except (InvalidSignature,ValueError,TypeError):
         return False
 
+def admin_envelope_verified(p,*,policy_path=ADMIN_BINDING_POLICY,trust=trusted):
+    """Require exact locally provisioned envelope identity and the existing Admin key.
+
+    A missing policy leaves a review unsigned. Invalid or mismatched configured
+    evidence fails closed. This does not treat a signed Admin release as a
+    reviewed Gold deployment authorization.
+    """
+    import vm_release
+    import consolidated_package as package
+    from gold_package_binding import bound_policy
+    try:
+        raw=bounded(Path(policy_path),4096,trust)
+    except FileNotFoundError:
+        return False
+    q=decode(raw)
+    if (type(q) is not dict or set(q)!={"version","admin_commit","sequence","admin_manifest_sha256"}
+            or type(q["version"]) is not int or q["version"]!=1):
+        raise ValueError("invalid Admin envelope policy")
+    commit=hex_value(q["admin_commit"],40)
+    md=hex_value(q["admin_manifest_sha256"],64)
+    seq=package._sequence(q["sequence"])
+    directory=vm_release.CONSOLIDATED_CANDIDATES/commit
+    for name in (*package.ARTIFACTS,package.ENVELOPE,package.SIGNATURE):
+        trust(directory/name)
+    key=bounded(vm_release.KEYS/"release.pub",8192,trust)
+    report,bound=bound_policy(directory,commit,seq,public_key=key)
+    if report["manifest_sha256"]!=md or bound!=p:
+        raise PermissionError("Admin envelope Gold binding mismatch")
+    return report["signature_verified"] is True
+
 class Registry:
-    def __init__(self,root,policy=POLICY,base_root=BASE_ROOT,staging_root=STAGING_ROOT,*,trust=trusted,directory=protected_directory):
+    def __init__(self,root,policy=POLICY,base_root=BASE_ROOT,staging_root=STAGING_ROOT,*,trust=trusted,directory=protected_directory,admin_binding_policy=ADMIN_BINDING_POLICY):
         self.root=Path(root);self.policy=Path(policy);self.base_root=Path(base_root);self.staging_root=Path(staging_root)
-        self.trust=trust;self.directory=directory
+        self.trust=trust;self.directory=directory;self.admin_binding_policy=Path(admin_binding_policy)
 
     def inspect(self,commit_sha,manifest_sha256):
         commit=hex_value(commit_sha,40);md=hex_value(manifest_sha256,64)
@@ -199,6 +230,8 @@ class Registry:
                 signed=signature_verified(raw,bounded(stage/signature_name,64,self.trust),
                     bounded(self.policy.parent/"gold-release-review.pub",8192,self.trust),p)
             except FileNotFoundError:pass
+        elif p['version']==2:
+            signed=admin_envelope_verified(p,policy_path=self.admin_binding_policy,trust=self.trust)
         registry=self.directory(self.root/"gold-release-registry")
         record=registry/(commit+".json")
         registered=False
