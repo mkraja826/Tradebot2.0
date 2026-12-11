@@ -247,8 +247,14 @@ class MaintenanceAdapter:
             with self.maintenance() as guard:
                 yield guard
 
+    def maintenance_evidence(self,raw):
+        from gold_maintenance_boundary import flat_evidence,current_flat_evidence
+        from gold_release_registry import FLAT_HISTORY_REVIEW_POLICY
+        if getattr(self,'amendment_policy',None)==FLAT_HISTORY_REVIEW_POLICY:
+            return current_flat_evidence(raw,self.clock)
+        return flat_evidence(raw,self.clock)
+
     def observe(self,expected):
-        from gold_maintenance_boundary import flat_evidence
         self.scope(expected)
         if expected['action']!='gold_checkpoint':raise PermissionError('effect integration incomplete')
         with self.held() as guard:
@@ -256,11 +262,11 @@ class MaintenanceAdapter:
             # observation while holding the real owner lock. Reuse that exact
             # proof for this observation, not a second/fourth history fetch.
             before=self.journals();raw=getattr(guard,'evidence',None)
-            if not flat_evidence(raw,self.clock):raise PermissionError('authenticated terminal evidence required')
+            if not self.maintenance_evidence(raw):raise PermissionError('authenticated maintenance evidence required')
             evidence=hex_value(raw.get('broker_evidence_digest'),64)
             local=getattr(guard,'local_check',None)
             if (before!=self.journals() or not callable(local) or local() is not True
-                    or not flat_evidence(raw,self.clock)):
+                    or not self.maintenance_evidence(raw)):
                 raise PermissionError('journal state changed')
             return dict(checks={k:True for k in CHECKS['gold_checkpoint']},
                         evidence_digest=digest(dict(journals=before,broker_evidence=evidence,
@@ -527,7 +533,7 @@ class RuntimeAdapter(MaintenanceAdapter):
             selected_target=name==release_name(target[0])
             gate_scope=target if selected_target else source
             raw=getattr(guard,'evidence',None)
-            if not flat_evidence(raw,self.clock):
+            if not self.maintenance_evidence(raw):
                 raise PermissionError('fresh authenticated flat evidence required')
             broker=hex_value(raw.get('broker_evidence_digest'),64)
             pair=self.amendment_pair_preflight(policy)
@@ -542,11 +548,13 @@ class RuntimeAdapter(MaintenanceAdapter):
             observed=old_gate.observe()
             if observed['paused'] is not True:
                 raise PermissionError('source entry gate must be paused')
+            from gold_reporting_session import reporting_origin
             session=self.reporting.inspect()
+            origin=reporting_origin(policy)
             wanted=dict(initialized=True,symbol='XAUTUSD',environment='demo',
                 commit_sha=self.commit,manifest_sha256=self.manifest,
                 account_identity_sha256=hashlib.sha256(self.account.encode()).hexdigest(),
-                epoch_origin_commit=prior[0],epoch_origin_manifest=prior[1],
+                epoch_origin_commit=origin[0],epoch_origin_manifest=origin[1],
                 epoch_preserved=True,trading_authorized=False,execution_effect='none')
             if (type(session) is not dict or
                 any(type(session.get(k)) is not type(v) or session[k]!=v for k,v in wanted.items())):
@@ -557,7 +565,7 @@ class RuntimeAdapter(MaintenanceAdapter):
                 raise PermissionError('reporting epoch cutoff unverified')
             if (before!=self.journals() or guard.local_check() is not True or
                 self.selector_state()!=(state,name,selector) or old_gate.observe()!=observed or
-                self.reporting.inspect()!=session or not flat_evidence(raw,self.clock)):
+                self.reporting.inspect()!=session or not self.maintenance_evidence(raw)):
                 raise PermissionError('amendment preflight state changed')
             mode='target_selected' if selected_target else 'switch_pair'
             evidence=digest(dict(source=before,broker=broker,selector=selector,unit=state,gate=observed,mode=mode,
