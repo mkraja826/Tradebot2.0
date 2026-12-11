@@ -10,6 +10,7 @@ import pwd
 import socket
 import json
 import subprocess
+import time
 import sys
 
 # Root read-only imports must not create files in the signed Gold tree.
@@ -90,8 +91,10 @@ def providers():
     adapter=RuntimeAdapter(p['commit'],p['manifest_sha256'],account=account,owner=owner,
         maintenance=boundary,runtime=runtime,registry=registry,probe=evidence,review=review,reporting=reporting)
     readonly=ReadOnlyAdapter(p['commit'],p['manifest_sha256'],evidence)
-    return Backend(RoutedAdapter(adapter,readonly,lambda:unit_state().get('WorkingDirectory')==str(BASE_ROOT/BASELINE)),
+    backend=Backend(RoutedAdapter(adapter,readonly,lambda:unit_state().get('WorkingDirectory')==str(BASE_ROOT/BASELINE)),
                    gate.root/'receipts.sqlite')
+    backend.reporting=reporting
+    return backend
 
 class RoutedAdapter:
     """Pre-cutover replay stays observation-only; mutations use existing adapter."""
@@ -135,10 +138,23 @@ def main():
         db.execute('SELECT request_id,fingerprint,action,binding,claimed_at,result FROM gold_control_claims LIMIT 0')
     with activated_socket() as listener:
         backend=providers()
-        while True:
-            client,_=listener.accept()
-            with client:
-                try:serve_one(client,backend)
-                except (BrokenPipeError,ConnectionResetError,TimeoutError):pass
+        serve_loop(listener,backend)
+
+def serve_loop(listener,backend,*,clock=time.monotonic):
+    from gold_control_backend import serve_one
+    from gold_reporting_snapshot import publish
+    due=0
+    while True:
+        if clock()>=due:
+            try:publish(backend.reporting)
+            except FileNotFoundError:pass # No epoch before an approved deployment.
+            except Exception:print('Gold reporting refresh unavailable',file=sys.stderr)
+            due=clock()+60
+        listener.settimeout(max(.1,min(60,due-clock())))
+        try:client,_=listener.accept()
+        except socket.timeout:continue
+        with client:
+            try:serve_one(client,backend)
+            except (BrokenPipeError,ConnectionResetError,TimeoutError):pass
 
 if __name__=='__main__':main()

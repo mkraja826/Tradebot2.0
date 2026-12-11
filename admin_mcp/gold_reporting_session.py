@@ -133,6 +133,7 @@ class ReportingSession:
     def projection(self):
         doc,digest=self.document()
         result=project_trade_epoch(self.rows(),start_utc=doc['start_utc'],account_id=self.account)
-        empty=(result['numbered_trade_count']==0 and not result['episodes'] and result['numbering_complete'])
-        return dict(result,reporting_digest=digest,next_trade_number=result['numbered_trade_count']+1 if result['numbering_complete'] else None,
+        ready=result['numbering_complete'] and result['historical_unresolved_count']==0
+        empty=(result['numbered_trade_count']==0 and not result['episodes'] and ready and result['current_unresolved_outcome_count']==0)
+        return dict(result,reporting_digest=digest,next_trade_number=result['numbered_trade_count']+1 if ready else None,
             session_pnl='0' if empty else None,pnl_basis='verified_empty_session' if empty else 'use_existing_trade_accounting')

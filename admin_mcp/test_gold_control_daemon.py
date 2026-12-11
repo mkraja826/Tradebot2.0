@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock,patch
 from contextlib import ExitStack
-from gold_control_daemon import RoutedAdapter,activated_socket,evidence_process,providers
+from gold_control_daemon import RoutedAdapter,activated_socket,evidence_process,providers,serve_loop
 from gold_control_client import binding
 
 C='a'*40;M='b'*64
@@ -44,6 +44,18 @@ class DaemonTests(unittest.TestCase):
         sock.getsockname.return_value='/run/recover-gold-ops/control.sock';sock.getsockopt.return_value=1
         with patch('os.geteuid',return_value=0),patch.dict(os.environ,{'LISTEN_PID':str(os.getpid()),'LISTEN_FDS':'1'},clear=True),patch('gold_control_client.protected_socket'),patch('socket.socket',return_value=sock) as create:
             self.assertIs(activated_socket(),sock);create.assert_called_once_with(fileno=3)
+    def test_existing_daemon_refreshes_reporting_every_sixty_seconds(self):
+        now=[0];calls=[0];listener=Mock();backend=SimpleNamespace(reporting=Mock())
+        def accept():
+            calls[0]+=1
+            if calls[0]==1:now[0]=30;raise socket.timeout()
+            if calls[0]==2:now[0]=60;raise socket.timeout()
+            raise StopIteration()
+        listener.accept.side_effect=accept
+        with patch('gold_reporting_snapshot.publish') as publish:
+            with self.assertRaises(StopIteration):serve_loop(listener,backend,clock=lambda:now[0])
+            self.assertEqual(publish.call_count,2)
+            self.assertTrue(all(call.args==(backend.reporting,) for call in publish.call_args_list))
     def test_service_uses_existing_venv_and_gold_only_environment(self):
         root=Path(__file__).parent
         unit=(root/'systemd/recover-gold-control.service').read_text()

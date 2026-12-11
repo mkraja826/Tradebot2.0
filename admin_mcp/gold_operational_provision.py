@@ -26,6 +26,10 @@ import vm_release as release
 
 UNITS=('recover-gold-control.service','recover-gold-control.socket')
 SYSTEMD=Path('/etc/systemd/system')
+DASHBOARD=Path('/opt/recover-dashboard/releases/recover-gold-dashboard-01/backend/src/tradebot/dashboard_export_adapter.py')
+DASHBOARD_ALIAS=Path('/opt/recover-dashboard/nexustrade-current/backend/src/tradebot/dashboard_export_adapter.py')
+DASHBOARD_BASE_SHA='bad8fd9ed66d5478b3aefebc9cf7ae7dc4bb72925876db1dbf758d952927363e'
+DASHBOARD_UNIT='nexustrade-dashboard.service'
 
 def root_console():
     from consolidated_host_installer import root_console as require_console
@@ -69,7 +73,19 @@ def inputs(commit,sequence,manifest):
     binding=dict(version=1,admin_commit=commit,sequence=sequence,admin_manifest_sha256=manifest)
     files={POLICY:canonical(policy),ADMIN_BINDING_POLICY:canonical(binding)}
     files.update({SYSTEMD/name:payload['systemd/'+name] for name in UNITS})
+    files.update(dashboard_files(payload))
     return policy,review,files
+
+def dashboard_files(payload):
+    """Exact reviewed reader overlay; never replace arbitrary dashboard code."""
+    if DASHBOARD_ALIAS.resolve(strict=True)!=DASHBOARD:raise PermissionError('reviewed dashboard release required')
+    adapter=payload['gold_dashboard_adapter_payload.py'];helper=payload['gold_reporting_snapshot.py']
+    old=file_state(DASHBOARD)
+    if old is None or old['sha256'] not in (DASHBOARD_BASE_SHA,package._sha(adapter)):
+        raise PermissionError('dashboard reporting adapter differs from reviewed baseline')
+    helper_path=DASHBOARD.with_name('gold_reporting_snapshot.py');previous=file_state(helper_path)
+    if previous is not None and previous['sha256']!=package._sha(helper):raise PermissionError('unexpected dashboard reporting helper')
+    return {DASHBOARD:adapter,helper_path:helper}
 
 def plan(commit,sequence,manifest):
     policy,review,files=inputs(commit,sequence,manifest)
@@ -84,11 +100,16 @@ def plan(commit,sequence,manifest):
         raise PermissionError('operational backend must be inactive while provisioning')
     target=BASE_ROOT/release_name(policy['commit'])
     if os.path.lexists(target):verify_target(target,policy)
+    dashboard=unit_state(DASHBOARD_UNIT)
+    if (dashboard.get('LoadState')!='loaded' or dashboard.get('ControlPID')!='0'
+            or Path(dashboard.get('WorkingDirectory','')).resolve(strict=True)!=DASHBOARD.parents[2]):
+        raise PermissionError('recognized stable dashboard reader required')
     return dict(version=1,admin_commit=commit,sequence=sequence,admin_manifest_sha256=manifest,
         gold_commit=policy['commit'],gold_manifest_sha256=policy['manifest_sha256'],
         review_sha256=review['review_sha256'],gold_service=gold,control_units=controls,
         target_present=target.exists(),files={str(path):dict(before=file_state(path),after_sha256=package._sha(raw)) for path,raw in files.items()},
-        scope='gold_demo_operational_providers_only',trading_authorized=False)
+        scope='gold_demo_operational_and_reporting_providers_only',trading_authorized=False,
+        dashboard_service=dashboard)
 
 def verify_target(target,policy):
     stage=STAGING_ROOT/policy['commit']
@@ -160,8 +181,12 @@ def apply(commit,sequence,manifest,expected_plan):
             else:
                 try:os.fsync(fd)
                 finally:os.close(fd)
-        for name in ('checkpoints','gold-release-registry'):
-            path=ROOT/name;path.mkdir(mode=0o700,exist_ok=True);protected_directory(path)
+        for name,mode in (('checkpoints',0o700),('gold-release-registry',0o700),('reporting-snapshots',0o755)):
+            path=ROOT/name
+            if not path.exists():path.mkdir(mode=mode);path.chmod(mode)
+            protected_directory(path)
+            if name=='reporting-snapshots' and stat.S_IMODE(path.stat().st_mode)!=mode:
+                raise PermissionError('reviewed reporting directory permissions required')
         ledger=ROOT/'receipts.sqlite'
         if not os.path.lexists(ledger):
             from gold_control_backend import Backend
@@ -176,8 +201,9 @@ def apply(commit,sequence,manifest,expected_plan):
         for path,raw in files.items():
             if bounded(path,262144)!=raw:raise RuntimeError('provisioned file outcome unconfirmed')
         if unit_state(UNIT)!=reviewed['gold_service']:raise RuntimeError('Gold runtime changed; retain backups and investigate')
+        if unit_state(DASHBOARD_UNIT)!=reviewed['dashboard_service']:raise RuntimeError('dashboard process changed during provisioning')
         result=dict(status='files_provisioned',plan_sha256=expected_plan,engine_changed=False,
-            daemon_started=False,trading_authorized=False,execution_effect='configuration_files_only')
+            daemon_started=False,dashboard_restarted=False,trading_authorized=False,execution_effect='operational_and_reporting_files_only')
         _private_write(record/'result.json',canonical(result));_sync_dir(record)
         return result
 

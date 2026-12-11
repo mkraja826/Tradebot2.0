@@ -25,11 +25,14 @@ class ProvisionTests(unittest.TestCase):
         self.gold=dict(LoadState='loaded',ActiveState='active',SubState='running',MainPID='123',NRestarts='0',
             ControlPID='0',WorkingDirectory=str(self.releases/provision.BASELINE),NeedDaemonReload='no')
         self.other=dict(LoadState='not-found',ActiveState='inactive',MainPID='0',ControlPID='0')
+        dashboard=self.root/'dashboard';(dashboard/'src/tradebot').mkdir(parents=True)
+        self.dashboard=dict(LoadState='loaded',ActiveState='active',MainPID='456',ControlPID='0',WorkingDirectory=str(dashboard))
         self.inputs=Mock(return_value=(self.policy,dict(review_sha256='e'*64),self.files))
         self.materialize=Mock();self.register=Mock()
         replacements=dict(ROOT=self.control,BASE_ROOT=self.releases,STAGING_ROOT=self.stage,SYSTEMD=self.units,
             inputs=self.inputs,materialize=self.materialize,trusted=lambda p:p,protected_directory=lambda p:p,
-            unit_state=lambda name:dict(self.gold if name==provision.UNIT else self.other),
+            unit_state=lambda name:dict(self.gold if name==provision.UNIT else self.dashboard if name==provision.DASHBOARD_UNIT else self.other),
+            DASHBOARD=dashboard/'src/tradebot/dashboard_export_adapter.py',
             Registry=Mock(return_value=Mock(register=self.register)))
         for name,value in replacements.items():
             p=patch.object(provision,name,value);p.start();self.addCleanup(p.stop)
@@ -43,7 +46,7 @@ class ProvisionTests(unittest.TestCase):
         return provision.apply(C,7,M,provision.package._sha(canonical(plan)))
     def test_backups_precede_publication_and_gold_is_unchanged(self):
         gold=dict(self.gold);result=self.apply()
-        self.assertEqual(result['execution_effect'],'configuration_files_only')
+        self.assertEqual(result['execution_effect'],'operational_and_reporting_files_only')
         self.assertFalse(result['daemon_started']);self.assertFalse(result['trading_authorized'])
         record=self.control/'provisioning'/result['plan_sha256']
         inventory=json.loads((record/'backups.json').read_bytes())
@@ -78,6 +81,7 @@ class ProvisionTests(unittest.TestCase):
     def test_inactive_socket_does_not_require_service_only_pid_properties(self):
         def state(name):
             if name==provision.UNIT:return dict(self.gold)
+            if name==provision.DASHBOARD_UNIT:return dict(self.dashboard)
             if name.endswith('.socket'):return dict(LoadState='not-found',ActiveState='inactive',SubState='dead')
             return dict(self.other)
         with patch.object(provision,'unit_state',side_effect=state):
@@ -85,6 +89,20 @@ class ProvisionTests(unittest.TestCase):
     def test_moving_gold_is_not_a_stable_plan(self):
         self.gold['ControlPID']='456'
         with self.assertRaises(PermissionError):self.plan()
+    def test_moving_or_unrecognized_dashboard_is_not_a_stable_plan(self):
+        self.dashboard['ControlPID']='987'
+        with self.assertRaises(PermissionError):self.plan()
+        self.dashboard.update(ControlPID='0',WorkingDirectory=str(self.root))
+        with self.assertRaises(PermissionError):self.plan()
+    def test_dashboard_overlay_requires_exact_baseline_or_identical_signed_payload(self):
+        path=provision.DASHBOARD;path.write_bytes(b'prior-adapter')
+        payload={'gold_dashboard_adapter_payload.py':b'reviewed-adapter','gold_reporting_snapshot.py':b'reviewed-helper'}
+        with patch.object(provision,'DASHBOARD_ALIAS',path),patch.object(provision,'DASHBOARD_BASE_SHA',provision.package._sha(b'prior-adapter')):
+            overlay=provision.dashboard_files(payload);self.assertEqual(overlay[path],b'reviewed-adapter')
+            path.write_bytes(b'unreviewed-owner-change')
+            with self.assertRaises(PermissionError):provision.dashboard_files(payload)
+            path.write_bytes(b'reviewed-adapter');helper=path.with_name('gold_reporting_snapshot.py');helper.write_bytes(b'unreviewed-helper')
+            with self.assertRaises(PermissionError):provision.dashboard_files(payload)
     def test_postcondition_pid_change_is_not_a_success_receipt(self):
         self.register.side_effect=lambda *a:self.gold.update(MainPID='999')
         with self.assertRaises(RuntimeError):self.apply()
