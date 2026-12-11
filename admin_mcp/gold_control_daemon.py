@@ -50,7 +50,8 @@ def providers():
     from gold_maintenance_boundary import maintenance
     from gold_reporting_session import ReportingSession
     from gold_readonly_adapter import ReadOnlyAdapter
-    from gold_release_switch import unit_state,BASELINE
+    from gold_release_switch import unit_state,BASELINE,release_name
+    from gold_operational_provision import verify_target
     from gold_maintenance_checkpoint import SOURCE
     if os.geteuid()!=0:raise PermissionError('root service required')
     p=decode(bounded(POLICY,65536));q=decode(bounded(ADMIN_BINDING_POLICY,4096))
@@ -79,7 +80,11 @@ def providers():
         report=registry.inspect(p['commit'],p['manifest_sha256'])
         if any(report.get(k) is not True for k in ('integrity_verified','signature_verified','registered')):
             raise PermissionError('Gold evidence source no longer verified')
-        return evidence_process(STAGING_ROOT/p['commit']/'package',SOURCE,env,owner,service.pw_gid)
+        # The staging envelope may remain private to root. Use the separately
+        # verified, read-only materialized code that Gold's UID can traverse.
+        target=BASE_ROOT/release_name(p['commit'])
+        verify_target(target,p)
+        return evidence_process(target,SOURCE,env,owner,service.pw_gid)
     def boundary():return maintenance(account=account,owner=owner,probe=evidence)
     reporting=ReportingSession(runtime,evidence)
     adapter=RuntimeAdapter(p['commit'],p['manifest_sha256'],account=account,owner=owner,

@@ -6,7 +6,8 @@ import pwd
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock,patch
-from gold_control_daemon import RoutedAdapter,activated_socket,evidence_process
+from contextlib import ExitStack
+from gold_control_daemon import RoutedAdapter,activated_socket,evidence_process,providers
 from gold_control_client import binding
 
 C='a'*40;M='b'*64
@@ -63,6 +64,38 @@ class DaemonTests(unittest.TestCase):
             with self.subTest(status=status,size=len(raw)),patch('gold_control_daemon.subprocess.run',return_value=SimpleNamespace(returncode=status,stdout=raw,stderr=b'private fixture diagnostic')):
                 with self.assertRaisesRegex(RuntimeError,'^Gold service-identity evidence unavailable$'):
                     evidence_process(Path('/verified/package'),Path('/owned/journals'),{},999,998)
+    def test_provider_assembly_verifies_materialized_code_before_service_identity_probe(self):
+        import json
+        import gold_release_registry as registry
+        from gold_release_switch import release_name
+        policy=dict(commit=C,manifest_sha256=M,base_manifest_sha256='c'*64)
+        envelope=dict(admin_commit='d'*40,admin_manifest_sha256='e'*64)
+        release=dict(integrity_verified=True,signature_verified=True,registered=True)
+        def read(path,limit):
+            doc=policy if path==registry.POLICY else envelope if path==registry.ADMIN_BINDING_POLICY else dict(commit=envelope['admin_commit'],source='committed_git_objects')
+            return json.dumps(doc).encode()
+        with ExitStack() as stack:
+            for name,value in {
+                'os.geteuid':lambda:0,'pwd.getpwnam':lambda name:SimpleNamespace(pw_uid=999,pw_gid=998),
+                'gold_release_registry.bounded':read,
+                'gold_release_registry.Registry':Mock(return_value=Mock(inspect=Mock(return_value=release))),
+                'gold_release_registry.OperationalReview':Mock(return_value=Mock(inspect=Mock(return_value={}))),
+                'gold_runtime_gate.EntryGate':Mock(return_value=SimpleNamespace(root=Path('/fixture-control'))),
+                'gold_control_backend.RuntimeObservation':Mock(return_value=Mock()),
+                'gold_control_backend.RuntimeAdapter':lambda *a,**kw:SimpleNamespace(probe=kw['probe']),
+                'gold_reporting_session.ReportingSession':Mock(),
+            }.items():stack.enter_context(patch(name,value))
+            stack.enter_context(patch.dict(os.environ,{'RECOVER_GOLD_V2_ACCOUNT':'123'},clear=True))
+            verify=stack.enter_context(patch('gold_operational_provision.verify_target'))
+            child=stack.enter_context(patch('gold_control_daemon.evidence_process',return_value={'execution_effect':'none'}))
+            backend=providers();self.assertEqual(backend.adapter.runtime.probe(),{'execution_effect':'none'})
+            target=registry.BASE_ROOT/release_name(C)
+            verify.assert_called_once_with(target,policy)
+            self.assertEqual(child.call_args.args[0],target)
+            self.assertEqual(child.call_args.args[-2:],(999,998))
+            child.reset_mock();verify.side_effect=PermissionError('fixture mutation')
+            with self.assertRaises(PermissionError):backend.adapter.runtime.probe()
+            child.assert_not_called()
     @unittest.skipUnless(os.geteuid()==0,'disposable root identity-drop acceptance required')
     def test_actual_child_uid_drop_without_exchange_or_credentials(self):
         try:service=pwd.getpwnam('recover-approval')
