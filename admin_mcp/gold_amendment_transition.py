@@ -50,7 +50,6 @@ def verify_pair(*,root,policy,report,trust,directory):
     The report must come from the existing signature-verifying registry.
     This does not grant operational authority or alter either release.
     """
-    import ast
     from gold_release_registry import validate_policy,verify_amendment_package,bounded
     p=validate_policy(policy,policy["commit"],policy["manifest_sha256"])
     if p["version"]!=3:raise ValueError("amendment policy required")
@@ -64,14 +63,33 @@ def verify_pair(*,root,policy,report,trust,directory):
     base=directory(root/p["base_release"])
     candidate=directory(root/release_name(p["commit"]))
     raw,nold,nnew=verify_amendment_package(base,candidate,p,trust=trust)
-    classes=[]
-    for location in (base,candidate):
-        tree=ast.parse(bounded(location/"recover_trading/gold_v2_episode.py",2097152,trust))
-        nodes=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=="EpisodeJournal"]
-        if len(nodes)!=1:raise ValueError("exact episode journal class required")
-        classes.append(ast.dump(nodes[0],include_attributes=False))
-    if classes[0]!=classes[1]:raise PermissionError("journal compatibility unverified")
+    verify_journal_classes(*(bounded(location/"recover_trading/gold_v2_episode.py",2097152,trust)
+                             for location in (base,candidate)),policy=p)
     return dict(status="offline_pair_verified",baseline_files=nold,candidate_files=nnew,
         base_manifest_sha256=p["base_manifest_sha256"],candidate_manifest_sha256=sha(raw),
         prior_release=p["base_release"],candidate_release=release_name(p["commit"]),
         journal_compatible=True,deployment_authorized=False,execution_effect="none")
+
+
+def verify_journal_classes(prior,candidate,*,policy):
+    """Permit only identical classes or the exact reviewed additive warning pair.
+
+    Full signed release inventories are verified by verify_pair before this
+    check. The pinned pair preserves schema, reserve/conflict guards and SQL
+    writes; it adds the reviewed diagnostic terminal state, never verified P&L.
+    Class source hashes avoid Python-version-specific AST serialization pins.
+    """
+    import ast
+    from gold_release_registry import COMBINED_REVIEW_POLICY
+    classes=[];hashes=[]
+    for raw in (prior,candidate):
+        source=raw.decode('utf-8');tree=ast.parse(source)
+        nodes=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='EpisodeJournal']
+        if len(nodes)!=1:raise ValueError('exact episode journal class required')
+        node=nodes[0];classes.append(ast.dump(node,include_attributes=False))
+        hashes.append(sha('\n'.join(source.splitlines()[node.lineno-1:node.end_lineno]).encode()))
+    if classes[0]==classes[1]:return
+    reviewed=('eb9f98ec705354a6486087cb53cc5fdb725f76fcbf9783f0b03f9f8083facbcc',
+              'd0609854ef9ec9edbf3c932fa4c365ce67e5bafd9ec27941d5beaed22772479a')
+    if policy!=COMBINED_REVIEW_POLICY or tuple(hashes)!=reviewed:
+        raise PermissionError('journal compatibility unverified')

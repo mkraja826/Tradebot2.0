@@ -14,7 +14,8 @@ import time
 import tempfile
 from contextlib import closing
 from gold_runtime_gate import canonical,unique,hex_value
-from gold_trade_epoch import project_trade_epoch
+from gold_trade_epoch import project_trade_epoch as legacy_project_trade_epoch
+from gold_flat_history_reporting import project_trade_epoch
 from vm_release import trusted
 
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -67,9 +68,17 @@ class ReportingSession:
             db.execute('PRAGMA query_only=ON');db.execute('BEGIN')
             if db.execute('SELECT account_id FROM gold_v2_runtime_owner WHERE singleton=1').fetchall()!=[(self.account,)]:
                 raise PermissionError('reporting account ownership mismatch')
-            rows=db.execute('''SELECT e.client_id,e.seed,
-                (SELECT result FROM gold_v2_episode_observations o WHERE o.client_id=e.client_id ORDER BY observed_at DESC LIMIT 1)
-                FROM gold_v2_episodes e LIMIT 10001''').fetchall()
+            columns={row[1] for row in db.execute('PRAGMA table_info(gold_v2_episode_observations)')}
+            # Older reporting journals have no evidence column. Such a row
+            # cannot prove a flat-history warning; keep it unresolved.
+            evidence_sql=("CASE WHEN json_extract(o.result,'$.status')='flat_attribution_unverified' "
+                          "THEN o.evidence ELSE NULL END" if 'evidence' in columns else 'NULL')
+            rows=db.execute('''SELECT e.client_id,e.seed,o.result, '''+evidence_sql+'''
+                FROM gold_v2_episodes e LEFT JOIN gold_v2_episode_observations o
+                  ON o.client_id=e.client_id AND o.observed_at=(
+                    SELECT MAX(x.observed_at) FROM gold_v2_episode_observations x
+                    WHERE x.client_id=e.client_id)
+                LIMIT 10001''').fetchall()
         if len(rows)>10000:raise ValueError('bounded reporting history required')
         return rows
 
@@ -125,7 +134,8 @@ class ReportingSession:
         if any(after[k]!=actor[k] for k in ('process_id','process_start_ticks','gate')):
             raise PermissionError('runtime changed during reporting preflight')
         if os.path.lexists(self.path):return self.inspect()
-        start=int(self.clock());projection=project_trade_epoch(self.rows(),start_utc=start,account_id=self.account)
+        start=int(self.clock());projection=legacy_project_trade_epoch(
+            [row[:3] for row in self.rows()],start_utc=start,account_id=self.account)
         if (projection['historical_unresolved_count'] or projection['episodes'] or projection['numbered_trade_count']
                 or projection['current_unresolved_outcome_count'] or projection['numbering_complete'] is not True):
             raise PermissionError('empty reconciled reporting cutoff required')
@@ -154,4 +164,7 @@ class ReportingSession:
         ready=result['numbering_complete'] and result['historical_unresolved_count']==0
         empty=(result['numbered_trade_count']==0 and not result['episodes'] and ready and result['current_unresolved_outcome_count']==0)
         return dict(result,reporting_digest=digest,next_trade_number=result['numbered_trade_count']+1 if ready else None,
-            session_pnl='0' if empty else None,pnl_basis='verified_empty_session' if empty else 'use_existing_trade_accounting')
+            session_pnl='0' if empty else None,
+            pnl_basis=('verified_empty_session' if empty else
+                       'attribution_warning_unverified' if result.get('current_attribution_warning_count')
+                       else 'use_existing_trade_accounting'))

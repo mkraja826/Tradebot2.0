@@ -8,6 +8,17 @@ import zipfile
 from pathlib import Path
 
 
+def git_read(repo, *arguments, text=False):
+    """Read the explicitly selected repository, including an authorized reader UID.
+
+    Match the Admin preflight's scoped ownership exception. Never write global
+    Git configuration or trust other repositories through a wildcard.
+    """
+    root = Path(repo).resolve(strict=True)
+    return subprocess.check_output(
+        ['git', '-c', 'safe.directory='+str(root), '-C', str(root), *arguments], text=text)
+
+
 def build(repo, revision, sequence, dest):
     if not re.fullmatch("[0-9a-f]{40}", revision) or sequence < 1:
         raise ValueError("exact Git commit and positive release sequence required")
@@ -22,10 +33,8 @@ def build(repo, revision, sequence, dest):
                              ("build_vm_connector.py", "build_vm_connector.py"),
                              ("build_release_package.py", "build_release_package.py"),
                              ("consolidated_package.py", "consolidated_package.py")):
-        sources[member] = subprocess.check_output(
-            ["git", "-C", str(repo), "show", f"{revision}:admin_mcp/{filename}"])
-    sources['host_operation_spec.py']=subprocess.check_output(
-        ['git','-C',str(repo),'show',f'{revision}:admin_mcp/host_operation_spec.py'])
+        sources[member] = git_read(repo, 'show', f'{revision}:admin_mcp/{filename}')
+    sources['host_operation_spec.py']=git_read(repo,'show',f'{revision}:admin_mcp/host_operation_spec.py')
     dest.mkdir(mode=0o755, exist_ok=False)
     archive = dest / "connector.pyz"
     with zipfile.ZipFile(archive, "x") as output:
