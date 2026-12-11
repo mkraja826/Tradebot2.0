@@ -87,11 +87,13 @@ def providers():
         verify_target(target,p)
         return evidence_process(target,SOURCE,env,owner,service.pw_gid)
     def boundary():return maintenance(account=account,owner=owner,probe=evidence)
-    reporting=ReportingSession(runtime,evidence)
+    amendment=p if p.get('version')==3 else None
+    reporting=ReportingSession(runtime,evidence,amendment_policy=amendment)
     adapter=RuntimeAdapter(p['commit'],p['manifest_sha256'],account=account,owner=owner,
-        maintenance=boundary,runtime=runtime,registry=registry,probe=evidence,review=review,reporting=reporting)
+        maintenance=boundary,runtime=runtime,registry=registry,probe=evidence,review=review,reporting=reporting,amendment_policy=amendment)
     readonly=ReadOnlyAdapter(p['commit'],p['manifest_sha256'],evidence)
-    backend=Backend(RoutedAdapter(adapter,readonly,lambda:unit_state().get('WorkingDirectory')==str(BASE_ROOT/BASELINE)),
+    baseline=BASELINE if amendment is None else amendment['base_release']
+    backend=Backend(RoutedAdapter(adapter,readonly,lambda:unit_state().get('WorkingDirectory')==str(BASE_ROOT/baseline)),
                    gate.root/'receipts.sqlite')
     backend.reporting=reporting
     return backend

@@ -20,16 +20,26 @@ from vm_release import trusted
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 
 class ReportingSession:
-    def __init__(self,runtime,probe,*,ledger=None,trust=trusted,clock=time.time):
+    def __init__(self,runtime,probe,*,ledger=None,trust=trusted,clock=time.time,amendment_policy=None):
         self.runtime=runtime;self.gate=runtime.gate;self.account=runtime.account;self.owner=runtime.owner
         self.source=Path(runtime.source);self.probe=probe;self.trust=trust;self.clock=clock
         self.ledger=self.gate.root/'receipts.sqlite' if ledger is None else Path(ledger)
         self.path=self.gate.root/'reporting-session.json'
+        self.origin=(self.gate.commit,self.gate.manifest)
+        self.amendment=amendment_policy is not None
+        if self.amendment:
+            from gold_release_registry import validate_policy
+            policy=validate_policy(amendment_policy,self.gate.commit,self.gate.manifest)
+            if policy['version']!=3:raise PermissionError('amendment policy required')
+            self.origin=(hex_value(policy['base_composite_commit'],40),
+                         hex_value(policy['base_manifest_sha256'],64))
 
-    def claim(self,rid,fp,state,*,created=None,pending=False):
+    def claim(self,rid,fp,state,*,created=None,pending=False,origin=False):
         from gold_control_client import binding
         for value in (rid,fp,state):hex_value(value,64)
-        request=dict(binding('gold_release_deploy',self.gate.commit,self.gate.manifest),method='execute',
+        if origin and pending:raise PermissionError('historical claim cannot authorize initialization')
+        commit,manifest=self.origin if origin else (self.gate.commit,self.gate.manifest)
+        request=dict(binding('gold_release_deploy',commit,manifest),method='execute',
                      request_id=rid,fingerprint=fp,state_digest=state)
         path=self.trust(self.ledger)
         with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
@@ -40,9 +50,11 @@ class ReportingSession:
         at=int(self.clock()) if created is None else created
         if type(at) is not int or not row[3]<=at<=row[3]+600:raise PermissionError('deployment claim age invalid')
         if pending and row[4] is not None:raise PermissionError('fresh pending deployment required')
+        if origin and self.amendment and row[4] is None:
+            raise PermissionError('completed historical deployment required')
         if row[4] is not None:
             result=json.loads(row[4],object_pairs_hook=unique)
-            wanted=dict(request_id=rid,fingerprint=fp,commit_sha=self.gate.commit,manifest_sha256=self.gate.manifest,
+            wanted=dict(request_id=rid,fingerprint=fp,commit_sha=commit,manifest_sha256=manifest,
                         action='gold_release_deploy',status='succeeded',execution_effect='release_switch_verified',postcondition_verified=True)
             if type(result) is not dict or any(type(result.get(k)) is not type(v) or result[k]!=v for k,v in wanted.items()):
                 raise PermissionError('deployment receipt scope mismatch')
@@ -65,8 +77,8 @@ class ReportingSession:
         path=self.trust(self.path);info=path.lstat()
         if info.st_nlink!=1 or info.st_size>65536:raise PermissionError('bounded single-link epoch required')
         raw=path.read_bytes();doc=json.loads(raw,object_pairs_hook=unique)
-        expected=dict(version=1,symbol='XAUTUSD',environment='demo',commit_sha=self.gate.commit,
-            manifest_sha256=self.gate.manifest,account_identity_sha256=sha(self.account.encode()),
+        expected=dict(version=1,symbol='XAUTUSD',environment='demo',commit_sha=self.origin[0],
+            manifest_sha256=self.origin[1],account_identity_sha256=sha(self.account.encode()),
             initial_numbered_trade_count=0,initial_session_pnl='0',trading_authorized=False,execution_effect='none')
         fields=set(expected)|{'created_utc','start_utc','request_id','fingerprint','state_digest',
             'checkpoint_manifest_sha256','initial_projection_sha256','initial_historical_episode_count'}
@@ -77,16 +89,22 @@ class ReportingSession:
                 or type(doc['initial_historical_episode_count']) is not int or doc['initial_historical_episode_count']<0):
             raise PermissionError('reporting epoch clock or history invalid')
         for field in ('checkpoint_manifest_sha256','initial_projection_sha256'):hex_value(doc[field],64)
-        self.claim(doc['request_id'],doc['fingerprint'],doc['state_digest'],created=doc['created_utc'])
+        self.claim(doc['request_id'],doc['fingerprint'],doc['state_digest'],created=doc['created_utc'],origin=True)
         return doc,sha(raw)
 
     def inspect(self):
         doc,digest=self.document()
-        return dict(initialized=True,symbol='XAUTUSD',environment='demo',commit_sha=self.gate.commit,
+        report=dict(initialized=True,symbol='XAUTUSD',environment='demo',commit_sha=self.gate.commit,
             manifest_sha256=self.gate.manifest,account_identity_sha256=doc['account_identity_sha256'],
             reporting_digest=digest,trading_authorized=False,execution_effect='none')
+        if self.amendment:
+            report.update(epoch_origin_commit=self.origin[0],epoch_origin_manifest=self.origin[1],
+                          reporting_start_utc=doc['start_utc'],epoch_preserved=True)
+        return report
 
     def initialize(self,*,request_id,fingerprint,state_digest,checkpoint_manifest_sha256):
+        if self.amendment:
+            raise PermissionError('amendments must preserve the existing reporting epoch')
         from gold_control_backend import flock_writers
         from gold_maintenance_boundary import flat_evidence
         self.claim(request_id,fingerprint,state_digest,pending=True)

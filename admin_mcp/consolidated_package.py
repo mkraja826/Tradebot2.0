@@ -28,6 +28,7 @@ CONNECTOR_MEMBERS = frozenset({
     "build_release_package.py", "consolidated_package.py",
 })
 REQUIRED_BOOTSTRAP = frozenset({
+    "gold_amendment_transition.py",
     "gold_control_daemon.py", "gold_reporting_session.py", "gold_trade_epoch.py", "gold_operational_provision.py",
     "gold_reporting_snapshot.py", "gold_dashboard_adapter_payload.py",
     "systemd/recover-gold-control.service", "systemd/recover-gold-control.socket",
@@ -148,7 +149,9 @@ def verified_bootstrap_payload(raw, expected_commit, *, include_inventory=False)
     manifest = _json(inventory_bytes)
     if manifest != {name: _sha(data) for name, data in files.items()}:
         raise ValueError("bootstrap inventory mismatch")
-    required = {PRIOR_V3_COMMIT:PRIOR_V3_REQUIRED,PRIOR_GOLD_ADMIN_COMMIT:PRIOR_GOLD_ADMIN_REQUIRED}.get(expected_commit,REQUIRED_BOOTSTRAP)
+    required = {PRIOR_V3_COMMIT:PRIOR_V3_REQUIRED,PRIOR_GOLD_ADMIN_COMMIT:PRIOR_GOLD_ADMIN_REQUIRED,
+        '77208fedee71dfd3f52160b188ea52e8adc4a316':REQUIRED_BOOTSTRAP-{'gold_amendment_transition.py'},
+        '339eda6f959c6838ac3376d61159005563d2826c':REQUIRED_BOOTSTRAP-{'gold_amendment_transition.py'}}.get(expected_commit,REQUIRED_BOOTSTRAP)
     if not required.issubset(files):
         raise ValueError("required bootstrap artifact missing")
     if _json(files["BUILD-REVISION.json"]) != {"commit": _revision(expected_commit), "source": "committed_git_objects"}:
