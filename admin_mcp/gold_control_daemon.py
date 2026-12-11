@@ -20,10 +20,10 @@ PROBE_CODE="""import sys,json,os
 sys.path.insert(0,sys.argv[1])
 sys.path.insert(1,sys.argv[2])
 from gold_readonly_probe import probe
-print(json.dumps(probe(dict(os.environ),sys.argv[3]),sort_keys=True,allow_nan=False))
+print(json.dumps(probe(dict(os.environ),sys.argv[3],current_flat_only=sys.argv[4]=="current"),sort_keys=True,allow_nan=False))
 """
 
-def evidence_process(package_dir,source,env,owner,group):
+def evidence_process(package_dir,source,env,owner,group,*,current_flat_only=False):
     """GET-only evidence uses the existing Gold interpreter and service UID.
 
     Root control never imports engine dependencies or instantiates a broker.
@@ -33,7 +33,7 @@ def evidence_process(package_dir,source,env,owner,group):
     from gold_runtime_gate import unique
     try:
         result=subprocess.run(['/usr/bin/python3','-I','-B','-c',PROBE_CODE,str(package_dir),
-            str(Path(__file__).absolute().parent),str(source)],
+            str(Path(__file__).absolute().parent),str(source),'current' if current_flat_only else 'historical'],
             env=dict(env,PATH='/usr/bin:/bin',LANG='C'),user=owner,group=group,extra_groups=[],
             capture_output=True,timeout=50,check=False)
         if result.returncode or len(result.stdout)>32768:raise ValueError('invalid child result')
@@ -45,10 +45,10 @@ def evidence_process(package_dir,source,env,owner,group):
 
 def providers():
     from gold_release_registry import (Registry,OperationalReview,POLICY,BASE_ROOT,
-        STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode)
+        STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode,FLAT_HISTORY_REVIEW_POLICY)
     from gold_runtime_gate import EntryGate,ROOT
     from gold_control_backend import Backend,RuntimeAdapter,RuntimeObservation
-    from gold_maintenance_boundary import maintenance
+    from gold_maintenance_boundary import maintenance,current_flat_evidence,flat_evidence
     from gold_reporting_session import ReportingSession
     from gold_readonly_adapter import ReadOnlyAdapter
     from gold_release_switch import unit_state,BASELINE,release_name
@@ -76,7 +76,7 @@ def providers():
     service=pwd.getpwnam('recovertrading');owner=service.pw_uid
     gate=EntryGate(p['commit'],p['manifest_sha256'])
     runtime=RuntimeObservation(gate,account=account,owner=owner)
-    def evidence():
+    def evidence(*,current_flat_only=False):
         # Refuse a changed on-disk package even when Python cached its modules.
         report=registry.inspect(p['commit'],p['manifest_sha256'])
         if any(report.get(k) is not True for k in ('integrity_verified','signature_verified','registered')):
@@ -85,12 +85,17 @@ def providers():
         # verified, read-only materialized code that Gold's UID can traverse.
         target=BASE_ROOT/release_name(p['commit'])
         verify_target(target,p)
-        return evidence_process(target,SOURCE,env,owner,service.pw_gid)
-    def boundary():return maintenance(account=account,owner=owner,probe=evidence)
+        return evidence_process(target,SOURCE,env,owner,service.pw_gid,current_flat_only=current_flat_only)
+    current_only=p==FLAT_HISTORY_REVIEW_POLICY
+    def boundary():
+        return maintenance(account=account,owner=owner,
+            probe=lambda:evidence(current_flat_only=current_only),
+            evidence_check=current_flat_evidence if current_only else flat_evidence)
     amendment=p if p.get('version')==3 else None
     reporting=ReportingSession(runtime,evidence,amendment_policy=amendment)
     adapter=RuntimeAdapter(p['commit'],p['manifest_sha256'],account=account,owner=owner,
-        maintenance=boundary,runtime=runtime,registry=registry,probe=evidence,review=review,reporting=reporting,amendment_policy=amendment)
+        maintenance=boundary,runtime=runtime,registry=registry,probe=evidence,review=review,reporting=reporting,amendment_policy=amendment,
+        current_probe=(lambda:evidence(current_flat_only=True)) if current_only else None)
     readonly=ReadOnlyAdapter(p['commit'],p['manifest_sha256'],evidence)
     baseline=BASELINE if amendment is None else amendment['base_release']
     backend=Backend(RoutedAdapter(adapter,readonly,lambda:unit_state().get('WorkingDirectory')==str(BASE_ROOT/baseline)),

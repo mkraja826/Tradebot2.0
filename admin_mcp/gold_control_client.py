@@ -30,6 +30,21 @@ EFFECTS={"gold_entry_pause":"entry_pause_verified","gold_checkpoint":"checkpoint
          "gold_release_deploy":"release_switch_verified","gold_release_rollback":"rollback_verified",
          "gold_resume":"entry_resume_verified"}
 
+# Exact reviewed Gold demo amendment only. Never accept alternate identities.
+FLAT_HISTORY_SCOPE=("f6950d60adebae02bc16f08b37afb90bc3046d1c",
+    "2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb")
+
+def checks_for(expected):
+    action=expected["action"]
+    checks=CHECKS[action]
+    if (expected.get("commit_sha"),expected.get("manifest_sha256"))!=FLAT_HISTORY_SCOPE:
+        return checks
+    if action=="gold_resume":
+        return tuple(k for k in checks if k not in ("journal_consistency","reconciled"))+("current_flat_verified",)
+    if action=="gold_postdeploy_verify":
+        return tuple(k for k in checks if k not in ("journal_consistency","reconciled"))+("current_exposure_verified",)
+    return checks
+
 def hex_value(v,n):
     if type(v) is not str or not re.fullmatch("[0-9a-f]{"+str(n)+"}",v):raise ValueError("invalid digest")
     return v
@@ -88,7 +103,7 @@ def checked_observation(raw,expected,*,now):
     if type(at) is not int or not 0<=now-at<=30:raise ValueError("stale backend observation")
     hex_value(raw["state_digest"],64)
     checks=raw["checks"]
-    if type(checks) is not dict or set(checks)!=set(CHECKS[expected["action"]]) or any(type(v) is not bool for v in checks.values()):
+    if type(checks) is not dict or set(checks)!=set(checks_for(expected)) or any(type(v) is not bool for v in checks.values()):
         raise ValueError("invalid backend checks")
     return raw
 

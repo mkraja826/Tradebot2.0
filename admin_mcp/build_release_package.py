@@ -7,6 +7,7 @@ import io
 import re
 import subprocess
 from pathlib import Path
+from build_vm_connector import git_read
 
 # Review payloads are retained in Git, never imported into the Admin bootstrap.
 REVIEW_ONLY={'gold_mark_runtime_payload.py','gold_mark_runtime_payload_test.py','gold_checkpoint_fixture.py','gold_amendment_fixture.py'}
@@ -16,9 +17,9 @@ def build(output,*,repo=None,revision=None):
     if (repo is None)!=(revision is None):raise ValueError('repository and exact revision required together')
     if repo is not None:
         if not isinstance(revision,str) or not re.fullmatch('[0-9a-f]{40}',revision):raise ValueError('exact commit required')
-        actual=subprocess.check_output(['git','-C',str(repo),'rev-parse','--verify',revision+'^{commit}'],text=True).strip()
+        actual=git_read(repo,'rev-parse','--verify',revision+'^{commit}',text=True).strip()
         if actual!=revision:raise ValueError('commit object mismatch')
-        listing=subprocess.check_output(['git','-C',str(repo),'ls-tree','-r','-z',revision,'--','admin_mcp']).split(b'\0')
+        listing=git_read(repo,'ls-tree','-r','-z',revision,'--','admin_mcp').split(b'\0')
         selected=[]
         fixed={'approval-requirements.lock','recover-release-isolated.service','ISOLATED_APPLICATION_CONTRACT.md',
                'approval.html','approval_page.js','operations.example.json','host-operations.example.json',GOLD_BINDING}
@@ -33,7 +34,7 @@ def build(output,*,repo=None,revision=None):
                 selected.append((name,relative.as_posix()))
         if not {'vm_control.py','vm_connector.py','approval_page.js','approval-requirements.lock'}.issubset({name for _,name in selected}):
             raise ValueError('complete committed Admin bootstrap required')
-        files={relative:subprocess.check_output(['git','-C',str(repo),'show',revision+':'+name]) for name,relative in selected}
+        files={relative:git_read(repo,'show',revision+':'+name) for name,relative in selected}
         files['BUILD-REVISION.json']=json.dumps(dict(commit=revision,source='committed_git_objects'),sort_keys=True).encode()
         return archive(output,files)
     root=Path(__file__).resolve().parent

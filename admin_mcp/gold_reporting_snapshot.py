@@ -35,7 +35,8 @@ def validate(doc,now):
         'start_utc','generated','numbered_trade_count','next_trade_number','numbering_complete',
         'historical_episode_count','historical_unresolved_count','current_unresolved_outcome_count',
         'episodes','session_pnl','pnl_basis','basis','trading_authorized','execution_effect'}
-    if (type(doc) is not dict or set(doc)!=fields or type(doc.get('version')) is not int or doc['version']!=1
+    warning_fields={'historical_attribution_warning_count','current_attribution_warning_count'}
+    if (type(doc) is not dict or set(doc) not in (fields,fields|warning_fields) or type(doc.get('version')) is not int or doc['version']!=1
             or doc['symbol']!='XAUTUSD' or doc['environment']!='demo' or doc['basis']!='local_journal_snapshot_only'
             or doc['trading_authorized'] is not False or doc['execution_effect']!='none'):
         raise ValueError('invalid reporting scope')
@@ -48,9 +49,23 @@ def validate(doc,now):
         if type(doc[key]) is not int or not 0<=doc[key]<=10000:raise ValueError('invalid reporting count')
     if type(doc['numbering_complete']) is not bool or type(doc['episodes']) is not list or len(doc['episodes'])>10000:
         raise ValueError('bounded journal projection required')
-    numbers=[];identities=set()
+    historical_warnings=doc.get('historical_attribution_warning_count',0)
+    current_warnings=doc.get('current_attribution_warning_count',0)
+    if (type(historical_warnings) is not int or type(current_warnings) is not int
+            or not 0<=historical_warnings<=doc['historical_episode_count']
+            or not 0<=current_warnings<=len(doc['episodes'])
+            or (warning_fields.issubset(doc) and not (historical_warnings or current_warnings))):
+        raise ValueError('invalid attribution warning counts')
+    numbers=[];identities=set();observed_warnings=0
     for row in doc['episodes']:
-        if type(row) is not dict or set(row)!={'trade_ref','anchor_utc','journal_status','trade_number'}:raise ValueError('invalid reporting row')
+        base_row={'trade_ref','anchor_utc','journal_status','trade_number'}
+        if type(row) is not dict:raise ValueError('invalid reporting row')
+        warning=row.get('journal_status')=='flat_attribution_unverified'
+        if warning:
+            if set(row)!=base_row|{'pnl_attribution_verified'} or row['pnl_attribution_verified'] is not False:
+                raise ValueError('unverified warning P&L must be explicit')
+            observed_warnings+=1
+        elif set(row)!=base_row:raise ValueError('invalid reporting row')
         if type(row['trade_ref']) is not str or not re.fullmatch('[0-9a-f]{64}',row['trade_ref']) or row['trade_ref'] in identities:
             raise ValueError('invalid duplicate reporting identity')
         identities.add(row['trade_ref'])
@@ -60,9 +75,10 @@ def validate(doc,now):
             raise ValueError('invalid reporting row evidence')
         number=row['trade_number']
         if number is not None:
-            if type(number) is not int or number<=0 or row['journal_status'] not in ('closed','owned_open'):
+            if type(number) is not int or number<=0 or row['journal_status'] not in ('closed','owned_open','flat_attribution_unverified'):
                 raise ValueError('filled journal evidence required for numbering')
             numbers.append(number)
+    if observed_warnings!=current_warnings:raise ValueError('attribution warning count mismatch')
     count=doc['numbered_trade_count']
     if sorted(numbers)!=list(range(1,count+1)):raise ValueError('journal number sequence mismatch')
     ready=doc['numbering_complete'] and doc['historical_unresolved_count']==0
@@ -70,7 +86,8 @@ def validate(doc,now):
         raise ValueError('invalid next journal number')
     empty=ready and count==0 and not doc['episodes'] and doc['current_unresolved_outcome_count']==0
     if (doc['session_pnl']!=('0' if empty else None)
-            or doc['pnl_basis']!=('verified_empty_session' if empty else 'use_existing_trade_accounting')):
+            or doc['pnl_basis']!=('verified_empty_session' if empty else
+                                 'attribution_warning_unverified' if current_warnings else 'use_existing_trade_accounting')):
         raise ValueError('unverified P&L must remain unknown')
     return doc
 
@@ -80,7 +97,8 @@ def publish(session,*,now=None,directory=DIRECTORY):
     doc=dict(projection,version=1,environment='demo',commit_sha=session.gate.commit,
         manifest_sha256=session.gate.manifest,generated=now)
     doc['episodes']=[dict(trade_ref=hashlib.sha256(row['client_id'].encode()).hexdigest(),
-        **{k:row[k] for k in ('anchor_utc','journal_status','trade_number')}) for row in projection['episodes']]
+        **{k:row[k] for k in ('anchor_utc','journal_status','trade_number','pnl_attribution_verified') if k in row})
+        for row in projection['episodes']]
     validate(doc,now)
     raw=json.dumps(doc,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
     if len(raw)>2*1024*1024:raise ValueError('bounded public reporting snapshot required')

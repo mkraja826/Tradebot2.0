@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "state": "offline_validation_evidence_not_approval",
+  "source_review_commit": "bfb51cca0349ed4739e640957e09fbd35f5791a4",
+  "integrated_test_commit": "7f4630ddf414f1e37eaa4d066289e93ea758de63",
+  "ci_run": 48804545014,
+  "tests": {
+    "candidate": 429,
+    "repository": 391,
+    "admin_passed": 1005,
+    "admin_skipped": 9,
+    "baseline_gold": 426,
+    "browser": "passed"
+  },
+  "historical_replay": {
+    "job_id": "91ac374036bd4976a7161b5e68cefcd9",
+    "prior_episode": "closed",
+    "latest_episode": "flat_attribution_unverified",
+    "journal_writes": false
+  },
+  "independent_final_review_verified": false,
+  "signature_verified": false,
+  "deployment_authorized": false,
+  "execution_effect": "none"
+}

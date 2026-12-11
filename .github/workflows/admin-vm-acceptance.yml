@@ -1,7 +1,7 @@
 name: Admin VM connector acceptance
 on:
   pull_request:
-    branches: [admin-v2-transaction-approval, admin-v2-secure-enrollment, codex/recover-admin-integration, codex/admin-owner-shell, feature/gold-operations-single-release, review/gold-checkpoint-failure-cleanup]
+    branches: [admin-v2-transaction-approval, admin-v2-secure-enrollment, codex/recover-admin-integration, codex/admin-owner-shell, feature/gold-operations-single-release, review/gold-checkpoint-failure-cleanup, review/gold-management-short-window-20261211]
 permissions:
   contents: read
 jobs:
