@@ -1,0 +1,117 @@
+"""Disposable configuration publication; signing/console/service reads are fixtures."""
+from contextlib import nullcontext
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock,patch
+import gold_operational_provision as provision
+import test_gold_composite_registry as registry_fixture
+from gold_release_registry import verify_composite_package
+from gold_runtime_gate import canonical
+
+C='a'*40;M='b'*64;G='c'*40;GM='d'*64
+class ProvisionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name);self.control=self.root/'control';self.releases=self.root/'releases'
+        self.stage=self.root/'stage';self.units=self.root/'units';self.etc=self.root/'etc'
+        for path in (self.releases,self.stage,self.units,self.etc):path.mkdir()
+        self.policy=dict(commit=G,manifest_sha256=GM,base_release=provision.BASELINE)
+        self.files={self.etc/'policy.json':b'new-policy',self.etc/'admin.json':b'new-admin',
+            self.units/provision.UNITS[0]:b'new-service',self.units/provision.UNITS[1]:b'new-socket'}
+        self.old=next(iter(self.files));self.old.write_bytes(b'prior-policy');self.old.chmod(0o600)
+        self.gold=dict(LoadState='loaded',ActiveState='active',SubState='running',MainPID='123',NRestarts='0',
+            ControlPID='0',WorkingDirectory=str(self.releases/provision.BASELINE),NeedDaemonReload='no')
+        self.other=dict(LoadState='not-found',ActiveState='inactive',MainPID='0',ControlPID='0')
+        self.inputs=Mock(return_value=(self.policy,dict(review_sha256='e'*64),self.files))
+        self.materialize=Mock();self.register=Mock()
+        replacements=dict(ROOT=self.control,BASE_ROOT=self.releases,STAGING_ROOT=self.stage,SYSTEMD=self.units,
+            inputs=self.inputs,materialize=self.materialize,trusted=lambda p:p,protected_directory=lambda p:p,
+            unit_state=lambda name:dict(self.gold if name==provision.UNIT else self.other),
+            Registry=Mock(return_value=Mock(register=self.register)))
+        for name,value in replacements.items():
+            p=patch.object(provision,name,value);p.start();self.addCleanup(p.stop)
+        for name,value in (('root_console',Mock()),('activation_lock',lambda:nullcontext())):
+            p=patch.object(provision,name,value);p.start();self.addCleanup(p.stop)
+        self.bounded=patch.object(provision,'bounded',side_effect=lambda path,limit:path.read_bytes())
+        self.bounded.start();self.addCleanup(self.bounded.stop)
+    def plan(self):return provision.plan(C,7,M)
+    def apply(self,plan=None):
+        plan=self.plan() if plan is None else plan
+        return provision.apply(C,7,M,provision.package._sha(canonical(plan)))
+    def test_backups_precede_publication_and_gold_is_unchanged(self):
+        gold=dict(self.gold);result=self.apply()
+        self.assertEqual(result['execution_effect'],'configuration_files_only')
+        self.assertFalse(result['daemon_started']);self.assertFalse(result['trading_authorized'])
+        record=self.control/'provisioning'/result['plan_sha256']
+        inventory=json.loads((record/'backups.json').read_bytes())
+        old=inventory[str(self.old)]
+        self.assertEqual((record/old['file']).read_bytes(),b'prior-policy');self.assertEqual(old['metadata']['mode'],0o600)
+        for path,raw in self.files.items():self.assertEqual(path.read_bytes(),raw)
+        self.assertEqual(self.gold,gold);self.register.assert_called_once_with(G,GM)
+        self.assertEqual((self.control/'receipts.sqlite').stat().st_mode&0o777,0o600)
+    def test_importing_apply_does_not_bypass_console_requirement(self):
+        provision.root_console.side_effect=PermissionError('real console required')
+        with self.assertRaises(PermissionError):self.apply()
+        self.assertEqual(self.old.read_bytes(),b'prior-policy');self.assertFalse(self.control.exists())
+    def test_changed_plan_never_publishes(self):
+        plan=self.plan();self.old.write_bytes(b'changed outside provisioning')
+        with self.assertRaises(PermissionError):self.apply(plan)
+        self.assertFalse(self.control.exists());self.materialize.assert_not_called()
+    def test_backups_retained_and_uncertain_claim_cannot_replay(self):
+        def fail_after_backup(policy):
+            records=list((self.control/'provisioning').iterdir())
+            self.assertEqual(len(records),1)
+            self.assertTrue((records[0]/'backups.json').exists())
+            raise OSError('synthetic copy failure')
+        self.materialize.side_effect=fail_after_backup
+        plan=self.plan()
+        with self.assertRaises(OSError):self.apply(plan)
+        with self.assertRaises(FileExistsError):self.apply(plan)
+        self.materialize.assert_called_once();self.assertEqual(self.old.read_bytes(),b'prior-policy')
+    def test_active_backend_is_not_reconfigured(self):
+        self.other.update(ActiveState='active',MainPID='456')
+        with self.assertRaises(PermissionError):self.plan()
+        self.materialize.assert_not_called()
+    def test_moving_gold_is_not_a_stable_plan(self):
+        self.gold['ControlPID']='456'
+        with self.assertRaises(PermissionError):self.plan()
+    def test_postcondition_pid_change_is_not_a_success_receipt(self):
+        self.register.side_effect=lambda *a:self.gold.update(MainPID='999')
+        with self.assertRaises(RuntimeError):self.apply()
+        record=next((self.control/'provisioning').iterdir())
+        self.assertTrue((record/'backups.json').exists());self.assertFalse((record/'result.json').exists())
+
+class MaterializeTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture=registry_fixture.CompositeRegistryTests();self.fixture.setUp();self.addCleanup(self.fixture.tearDown)
+        f=self.fixture
+        for name,value in dict(BASE_ROOT=f.base.parent,STAGING_ROOT=f.stage.parent,protected_directory=lambda p:p,
+                bounded=lambda path,limit:path.read_bytes()).items():
+            p=patch.object(provision,name,value);p.start();self.addCleanup(p.stop)
+        self.original=provision.materialize
+        def verify(target,policy):
+            return verify_composite_package(f.base,target,f.recovery_file,policy,trust=lambda p:p)
+        p=patch.object(provision,'verify_target',side_effect=verify);p.start();self.addCleanup(p.stop)
+        self.target=f.base.parent/provision.release_name(f.p['commit'])
+    def test_actual_source_copy_preserves_full_manifest_and_reuses_without_replacement(self):
+        f=self.fixture;self.original(f.p)
+        before={p.relative_to(self.target).as_posix():(p.stat().st_ino,p.read_bytes()) for p in self.target.rglob('*') if p.is_file()}
+        self.original(f.p)
+        after={p.relative_to(self.target).as_posix():(p.stat().st_ino,p.read_bytes()) for p in self.target.rglob('*') if p.is_file()}
+        self.assertEqual(before,after)
+        self.assertEqual({name:raw for name,(_,raw) in before.items()},
+            {p.relative_to(f.c).as_posix():p.read_bytes() for p in f.c.rglob('*') if p.is_file()})
+        self.assertTrue(all(p.stat().st_mode&0o777==0o644 for p in self.target.rglob('*') if p.is_file()))
+    def test_tampered_source_cannot_be_published_and_staging_is_cleaned(self):
+        f=self.fixture;(f.c/'recover_trading/other.py').write_bytes(b'corrupt')
+        with self.assertRaises(ValueError):self.original(f.p)
+        self.assertFalse(self.target.exists());self.assertEqual(list(f.base.parent.glob('.gold-provision-*')),[])
+    def test_existing_corrupt_target_is_retained_and_rejected(self):
+        f=self.fixture;self.original(f.p);path=self.target/'recover_trading/other.py';path.write_bytes(b'corrupt')
+        with self.assertRaises(ValueError):self.original(f.p)
+        self.assertEqual(path.read_bytes(),b'corrupt')
+
+if __name__=='__main__':unittest.main()

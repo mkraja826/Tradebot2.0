@@ -28,7 +28,7 @@ CONNECTOR_MEMBERS = frozenset({
     "build_release_package.py", "consolidated_package.py",
 })
 REQUIRED_BOOTSTRAP = frozenset({
-    "gold_control_daemon.py", "gold_reporting_session.py", "gold_trade_epoch.py",
+    "gold_control_daemon.py", "gold_reporting_session.py", "gold_trade_epoch.py", "gold_operational_provision.py",
     "systemd/recover-gold-control.service", "systemd/recover-gold-control.socket",
     "vm_control.py", "vm_release.py", "vm_connector.py", "tb2_admin.py",
     "admin_operation_worker.py", "admin_operation_approval.py",
