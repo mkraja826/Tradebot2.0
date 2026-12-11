@@ -3,7 +3,8 @@ import copy
 import json
 import unittest
 from datetime import datetime, timezone
-from gold_trade_epoch import project_trade_epoch
+from gold_flat_history_reporting import project_trade_epoch
+from gold_reporting_snapshot import validate
 
 B = 3600000
 
@@ -71,3 +72,28 @@ class FlatHistoryReportingTests(unittest.TestCase):
         cid,seed,result,_=row(B,"closed")
         p=project_trade_epoch([(cid,json.dumps(seed),json.dumps(result))],start_utc=B,account_id="123")
         self.assertEqual(p["numbered_trade_count"],1)
+
+    def test_missing_evidence_preserves_unresolved_state(self):
+        cid,seed,result,_=row(B)
+        p=project_trade_epoch([(cid,json.dumps(seed),json.dumps(result))],start_utc=B,account_id="123")
+        self.assertFalse(p["numbering_complete"])
+        self.assertEqual(p["current_unresolved_outcome_count"],1)
+
+    def test_public_warning_schema_cannot_claim_pnl_or_hide_warning(self):
+        p=project(row(B),row(B+300,"closed"))
+        p.update(version=1,environment="demo",commit_sha="a"*40,manifest_sha256="b"*64,
+                 reporting_digest="c"*64,generated=B+600,next_trade_number=3,
+                 session_pnl=None,pnl_basis="attribution_warning_unverified")
+        for i,e in enumerate(p["episodes"]):
+            del e["client_id"]
+            e["trade_ref"]=str(i+1)*64
+        self.assertEqual(validate(p,B+600),p)
+        for variant in ("pnl","basis","marker","count","unknown_field"):
+            with self.subTest(variant=variant):
+                bad=copy.deepcopy(p)
+                if variant=="pnl":bad["session_pnl"]="10"
+                if variant=="basis":bad["pnl_basis"]="use_existing_trade_accounting"
+                if variant=="marker":bad["episodes"][0]["pnl_attribution_verified"]=True
+                if variant=="count":bad["current_attribution_warning_count"]=0
+                if variant=="unknown_field":bad["extra"]=True
+                with self.assertRaises(ValueError):validate(bad,B+600)
