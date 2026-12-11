@@ -2,6 +2,8 @@
 from contextlib import nullcontext
 import json
 import os
+import stat
+from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
@@ -103,11 +105,57 @@ class ProvisionTests(unittest.TestCase):
             with self.assertRaises(PermissionError):provision.dashboard_files(payload)
             path.write_bytes(b'reviewed-adapter');helper=path.with_name('gold_reporting_snapshot.py');helper.write_bytes(b'unreviewed-helper')
             with self.assertRaises(PermissionError):provision.dashboard_files(payload)
+    def test_helper_migration_accepts_only_absent_pinned_prior_or_signed_current(self):
+        path=provision.DASHBOARD;path.write_bytes(b'reviewed-adapter')
+        helper=path.with_name('gold_reporting_snapshot.py')
+        payload={'gold_dashboard_adapter_payload.py':b'reviewed-adapter','gold_reporting_snapshot.py':b'reviewed-helper'}
+        with patch.object(provision,'DASHBOARD_ALIAS',path),patch.object(provision,'DASHBOARD_HELPER_BASE_SHA',provision.package._sha(b'prior-signed-helper')):
+            for content in (None,b'prior-signed-helper',b'reviewed-helper'):
+                with self.subTest(content=content):
+                    if content is not None:helper.write_bytes(content)
+                    self.assertEqual(provision.dashboard_files(payload)[helper],b'reviewed-helper')
+            for content in (b'prior-signed-helper modified',b'unexpected'):
+                helper.write_bytes(content)
+                with self.assertRaisesRegex(PermissionError,'unexpected dashboard reporting helper'):
+                    provision.dashboard_files(payload)
+    def test_helper_migration_preserves_trust_and_hardlink_checks(self):
+        path=provision.DASHBOARD;path.write_bytes(b'adapter');helper=path.with_name('gold_reporting_snapshot.py');helper.write_bytes(b'prior')
+        payload={'gold_dashboard_adapter_payload.py':b'adapter','gold_reporting_snapshot.py':b'new'}
+        with patch.object(provision,'DASHBOARD_ALIAS',path),patch.object(provision,'DASHBOARD_HELPER_BASE_SHA',provision.package._sha(b'prior')):
+            def trust(candidate):
+                if candidate==helper:raise PermissionError('unsafe owner, mode or symlink')
+                return candidate
+            with patch.object(provision,'trusted',side_effect=trust):
+                with self.assertRaises(PermissionError):provision.dashboard_files(payload)
+            os.link(helper,self.root/'linked-helper')
+            with self.assertRaisesRegex(PermissionError,'protected bounded configuration required'):
+                provision.dashboard_files(payload)
     def test_postcondition_pid_change_is_not_a_success_receipt(self):
         self.register.side_effect=lambda *a:self.gold.update(MainPID='999')
         with self.assertRaises(RuntimeError):self.apply()
         record=next((self.control/'provisioning').iterdir())
         self.assertTrue((record/'backups.json').exists());self.assertFalse((record/'result.json').exists())
+
+class ProtectedHelperTests(unittest.TestCase):
+    def test_actual_trust_guard_rejects_unsafe_helper_metadata_and_ancestors(self):
+        helper=Path('/protected/dashboard/gold_reporting_snapshot.py')
+        directory=dict(st_uid=0,st_gid=0,st_mode=stat.S_IFDIR|0o755,st_nlink=1,st_size=0)
+        regular=dict(st_uid=0,st_gid=0,st_mode=stat.S_IFREG|0o644,st_nlink=1,st_size=5)
+        cases=(('owner',helper,dict(st_uid=1000)),
+               ('group-write',helper,dict(st_mode=stat.S_IFREG|0o664)),
+               ('world-write',helper,dict(st_mode=stat.S_IFREG|0o646)),
+               ('symlink',helper,dict(st_mode=stat.S_IFLNK|0o777)),
+               ('ancestor-owner',helper.parent,dict(st_uid=1000)),
+               ('ancestor-write',helper.parent,dict(st_mode=stat.S_IFDIR|0o775)))
+        for name,target,change in cases:
+            with self.subTest(name=name):
+                def metadata(path):
+                    values=dict(regular if path==helper else directory)
+                    if path==target:values.update(change)
+                    return SimpleNamespace(**values)
+                with patch.object(Path,'lstat',metadata),patch.object(provision,'bounded') as read:
+                    with self.assertRaises(PermissionError):provision.file_state(helper)
+                    read.assert_not_called()
 
 class MaterializeTests(unittest.TestCase):
     def setUp(self):

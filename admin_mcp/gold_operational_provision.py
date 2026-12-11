@@ -29,6 +29,8 @@ SYSTEMD=Path('/etc/systemd/system')
 DASHBOARD=Path('/opt/recover-dashboard/releases/recover-gold-dashboard-01/backend/src/tradebot/dashboard_export_adapter.py')
 DASHBOARD_ALIAS=Path('/opt/recover-dashboard/nexustrade-current/backend/src/tradebot/dashboard_export_adapter.py')
 DASHBOARD_BASE_SHA='bad8fd9ed66d5478b3aefebc9cf7ae7dc4bb72925876db1dbf758d952927363e'
+# Exact predecessor retained in the verified a0c57a8 signed recovery inventory.
+DASHBOARD_HELPER_BASE_SHA='ba18b3baee8d8614a42aaeb9ba37f1d9d8d559358a32e56d31a4054bde6abe79'
 DASHBOARD_UNIT='nexustrade-dashboard.service'
 
 def root_console():
@@ -84,7 +86,7 @@ def dashboard_files(payload):
     if old is None or old['sha256'] not in (DASHBOARD_BASE_SHA,package._sha(adapter)):
         raise PermissionError('dashboard reporting adapter differs from reviewed baseline')
     helper_path=DASHBOARD.with_name('gold_reporting_snapshot.py');previous=file_state(helper_path)
-    if previous is not None and previous['sha256']!=package._sha(helper):raise PermissionError('unexpected dashboard reporting helper')
+    if previous is not None and previous['sha256'] not in (DASHBOARD_HELPER_BASE_SHA,package._sha(helper)):raise PermissionError('unexpected dashboard reporting helper')
     return {DASHBOARD:adapter,helper_path:helper}
 
 def plan(commit,sequence,manifest):
