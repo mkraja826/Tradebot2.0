@@ -52,9 +52,28 @@ def flat_evidence(raw,clock):
             and type(raw.get("pending_management_count")) is int and raw["pending_management_count"]==0
             and lifecycle and raw.get("complete_fill_history") is True)
 
+def current_flat_evidence(raw,clock):
+    """Current authenticated exposure only; never asserts historical reconciliation."""
+    if type(raw) is not dict:return False
+    at=raw.get("observed_at")
+    before=raw.get("outstanding_episodes");after=raw.get("outstanding_episodes_after_read")
+    return (raw.get("symbol")=="XAUTUSD" and raw.get("environment")=="demo"
+            and raw.get("journal_read_only") is True and raw.get("broker_requests")=="GET only"
+            and raw.get("operation_authorized") is False and raw.get("execution_effect")=="none"
+            and raw.get("demo_identity_verified") is True
+            and type(at) is int and 0<=int(clock())-at<=30
+            and raw.get("broker_snapshot_unchanged") is True and raw.get("active_orders_complete") is True
+            and raw.get("position_state")=="flat" and raw.get("bracket_state")=="no_orders_observed"
+            and type(raw.get("unresolved_order_count")) is int and raw["unresolved_order_count"]==0
+            and type(raw.get("pending_management_count")) is int and raw["pending_management_count"]==0
+            and type(before) is int and type(after) is int and before==after and 0<=before<=1
+            and raw.get("historical_replay_skipped") is True
+            and raw.get("journal_reconciliation_verified") is False
+            and raw.get("complete_fill_history") is False)
+
 @contextmanager
 def maintenance(*,account,owner,probe,source=SOURCE,locks=LOCK_ROOT,
-                call=systemctl,scan=writable_handles,clock=time.time):
+                call=systemctl,scan=writable_handles,clock=time.time,evidence_check=flat_evidence):
     if type(account) is not str or not re.fullmatch("[1-9][0-9]*",account):
         raise ValueError("exact account required")
     if type(owner) is not int or owner<0:raise ValueError("service owner required")
@@ -87,8 +106,8 @@ def maintenance(*,account,owner,probe,source=SOURCE,locks=LOCK_ROOT,
             # stopped-owner-lock context. Never reuse across acquisition or
             # skip the local writer/service/inode checks. Final callers can
             # explicitly require a new independent broker observation.
-            evidence=previous if not force and flat_evidence(previous,clock) else probe()
-            if not flat_evidence(evidence,clock):return False
+            evidence=previous if not force and evidence_check(previous,clock) else probe()
+            if not evidence_check(evidence,clock):return False
             if evidence.get('account_identity_sha256')!=hashlib.sha256(account.encode()).hexdigest():return False
             if local_check() is not True:return False
             recheck.evidence=json.loads(json.dumps(evidence,allow_nan=False))
