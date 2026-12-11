@@ -655,10 +655,12 @@ class RuntimeAdapter(MaintenanceAdapter):
             releases=r.releases,locks=r.locks,proc=r.proc,call=r.call,clock=r.clock)
 
     def amendment_reporting(self):
+        from gold_reporting_session import reporting_origin
         p=self.amendment_policy;session=self.reporting.inspect()
+        origin=reporting_origin(p)
         wanted=dict(initialized=True,symbol='XAUTUSD',environment='demo',commit_sha=self.commit,
             manifest_sha256=self.manifest,account_identity_sha256=hashlib.sha256(self.account.encode()).hexdigest(),
-            epoch_origin_commit=p['base_composite_commit'],epoch_origin_manifest=p['base_manifest_sha256'],
+            epoch_origin_commit=origin[0],epoch_origin_manifest=origin[1],
             epoch_preserved=True,trading_authorized=False,execution_effect='none')
         if (type(session) is not dict or any(type(session.get(k)) is not type(v) or session[k]!=v for k,v in wanted.items())
                 or type(session.get('reporting_start_utc')) is not int or not 0<session['reporting_start_utc']<=int(self.clock())):
