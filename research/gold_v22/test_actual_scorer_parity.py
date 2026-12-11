@@ -8,12 +8,12 @@ import unittest
 from policy_preview import preview, RETAINED, NEW, EXCLUDED
 
 BASELINE_BLOB = "6921d9db228bc3ceac46c521b1be9b304958563d"
-DEFAULT = Path(__file__).resolve().parents[2] / "releases/gold-management-amendment/source/recover_trading/gold_v21_scoring.py"
+DEFAULT = Path(__file__).resolve().parents[2] / "releases/gold-v22/source/recover_trading/gold_v21_scoring.py"
 
 
 def load_scorer():
     path = Path(os.environ.get("GOLD_V21_SCORER_FILE", str(DEFAULT)))
-    data = path.read_bytes()
+    data = path.read_bytes().replace(b"\r\n",b"\n")
     digest = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     if digest != BASELINE_BLOB:
         raise AssertionError("baseline scorer blob mismatch")

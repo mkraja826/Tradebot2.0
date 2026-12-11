@@ -26,7 +26,7 @@ def amount(value):
     return n
 
 
-def report(episodes, events, *, account, start, end, expected_net=None):
+def report(episodes, events, *, account, start, end, expected_net=None, mode="executed"):
     """UTC epoch interval [start,end); report closed demo episodes only.
 
     Complete means normalized, verified closure and all cash flows including
@@ -34,7 +34,7 @@ def report(episodes, events, *, account, start, end, expected_net=None):
     missing records. Unique event IDs are account-scoped across all episodes.
     Expected net, if supplied, must use the identical closed-episode cohort.
     """
-    if not isinstance(account, str) or not account or type(start) is not int or type(end) is not int or start >= end:
+    if not isinstance(account, str) or not account or type(start) is not int or type(end) is not int or start >= end or mode not in ("executed", "shadow"):
         raise ValueError("invalid_report_scope")
     warnings = []
     by_id = {}
@@ -43,7 +43,7 @@ def report(episodes, events, *, account, start, end, expected_net=None):
         if not isinstance(row, dict):
             warnings.append("invalid_episode")
             continue
-        if row.get("account") != account or row.get("symbol") != "XAUTUSD" or row.get("environment") != "demo" or row.get("mode") != "executed":
+        if row.get("account") != account or row.get("symbol") != "XAUTUSD" or row.get("environment") != "demo" or row.get("mode") != mode:
             continue
         eid = row.get("episode_id")
         if not isinstance(eid, str) or not eid:
@@ -60,7 +60,7 @@ def report(episodes, events, *, account, start, end, expected_net=None):
         if not isinstance(row, dict):
             warnings.append("invalid_event")
             continue
-        if row.get("account") != account or row.get("symbol") != "XAUTUSD" or row.get("environment") != "demo" or row.get("mode") != "executed":
+        if row.get("account") != account or row.get("symbol") != "XAUTUSD" or row.get("environment") != "demo" or row.get("mode") != mode:
             continue
         eid, fid = row.get("episode_id"), row.get("event_id")
         if not isinstance(eid, str) or not eid:
@@ -91,7 +91,7 @@ def report(episodes, events, *, account, start, end, expected_net=None):
     groups = {key: [] for key in (*FAMILIES, "historical_or_unknown")}
     with localcontext() as ctx:
         ctx.prec = 60
-        for eid, row in by_id.items():
+        for eid, row in sorted(by_id.items(), key=lambda item: (item[1].get("closed_at") if type(item[1].get("closed_at")) is int else -1, item[0])):
             if row.get("state") != "closed":
                 continue
             closed = row.get("closed_at")
@@ -108,20 +108,38 @@ def report(episodes, events, *, account, start, end, expected_net=None):
                 warnings.append("financial_evidence_incomplete:" + eid)
                 groups[family].append(None)
                 continue
-            groups[family].append(sum((n for _, n in cash[eid]), Decimal(0)))
+            parts = {kind:sum((n for k,n in cash[eid] if k==kind),Decimal(0)) for kind in KINDS}
+            groups[family].append(dict(net=sum(parts.values(),Decimal(0)), **parts))
         metrics = {}
         all_values = []
         for family, values in groups.items():
-            known = [n for n in values if n is not None]
+            trades = [n for n in values if n is not None]
+            known = [row["net"] for row in trades]
             all_values.extend(known)
             wins = sum(n > 0 for n in known)
             losses = sum(n < 0 for n in known)
             net = sum(known, Decimal(0))
+            profit = sum((n for n in known if n>0),Decimal(0))
+            loss = -sum((n for n in known if n<0),Decimal(0))
+            equity = peak = drawdown = Decimal(0)
+            for n in known:
+                equity += n
+                peak = max(peak,equity)
+                drawdown = max(drawdown,peak-equity)
             metrics[family] = dict(closed_episodes=len(values), verified=len(known),
                 unknown=len(values)-len(known), wins=wins, losses=losses,
                 breakeven=len(known)-wins-losses,
                 verified_net_pnl=str(net) if known else None,
-                win_rate=str(Decimal(wins)/len(known)) if known else None)
+                win_rate=str(Decimal(wins)/len(known)) if known else None,
+                gross_pnl=str(sum((t["realized_pnl"] for t in trades),Decimal(0))) if known else None,
+                fees=str(sum((t["fee"] for t in trades),Decimal(0))) if known else None,
+                funding=str(sum((t["funding"] for t in trades),Decimal(0))) if known else None,
+                profit_factor=str(profit/loss) if loss else None,
+                profit_factor_status="defined" if loss else "no_losses" if known else "unavailable",
+                expectancy=str(net/len(known)) if known else None,
+                maximum_drawdown=str(drawdown) if known else None,
+                statistics_basis="verified_closed_episodes",
+                last_signal=None)
         total = sum(all_values, Decimal(0))
         if expected_net is not None:
             try:
@@ -130,7 +148,7 @@ def report(episodes, events, *, account, start, end, expected_net=None):
             except ValueError:
                 warnings.append("invalid_comparison_total")
         return dict(symbol="XAUTUSD", environment="demo", currency="USD",
-            start=start, end=end, strategies=metrics,
+            start=start, end=end, mode=mode, strategies=metrics,
             verified_net_pnl=str(total) if all_values else None,
             warnings=sorted(set(warnings)), severity="warning" if warnings else "none",
             execution_effect="none")

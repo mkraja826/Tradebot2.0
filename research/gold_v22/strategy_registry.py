@@ -4,6 +4,7 @@ Authenticated owner identity must be supplied by a future trusted API.
 No promotion path for new strategies exists in this prototype.
 """
 import sqlite3
+from pathlib import Path
 from contextlib import contextmanager
 from types import MappingProxyType
 
@@ -33,8 +34,11 @@ class Registry:
         self.path = path
 
     @contextmanager
-    def transaction(self, write=False):
-        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+    def transaction(self, write=False, create=False):
+        # Only explicit commissioning may create a database. An unavailable
+        # dashboard read or edit must not leave an empty authoritative policy.
+        uri = Path(self.path).absolute().as_uri() + ("?mode=rwc" if create else "?mode=rw" if write else "?mode=ro")
+        db = sqlite3.connect(uri, uri=True, timeout=5, isolation_level=None)
         try:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
@@ -47,7 +51,7 @@ class Registry:
 
     def initialize(self):
         """Explicit offline setup only; never recreate a corrupt policy."""
-        with self.transaction(write=True) as db:
+        with self.transaction(write=True, create=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS policy (id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL, revision INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS mode (family TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS audit (revision INTEGER PRIMARY KEY, actor TEXT NOT NULL, family TEXT NOT NULL, previous TEXT NOT NULL, current TEXT NOT NULL, changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
@@ -98,7 +102,12 @@ class Registry:
                        (revision,actor,family,old,mode))
             return self._read(db)
 
-    def history(self):
+    def history(self, *, limit=100, before_revision=None):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise PolicyInvalid("invalid_history_limit")
+        if before_revision is not None and (type(before_revision) is not int or before_revision < 1):
+            raise PolicyInvalid("invalid_history_revision")
         with self.transaction() as db:
             self._read(db)
-            return db.execute("SELECT revision,actor,family,previous,current,changed_at FROM audit ORDER BY revision").fetchall()
+            return db.execute("SELECT * FROM (SELECT revision,actor,family,previous,current,changed_at FROM audit WHERE (? IS NULL OR revision < ?) ORDER BY revision DESC LIMIT ?) ORDER BY revision",
+                              (before_revision,before_revision,limit)).fetchall()

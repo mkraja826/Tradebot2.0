@@ -1,4 +1,6 @@
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,6 +64,7 @@ class RegistryTests(unittest.TestCase):
     def test_corruption_not_reset(self):
         with sqlite3.connect(self.path) as db:
             db.execute("DELETE FROM mode WHERE family='mark_trend_pullback'")
+        db.close()
         with self.assertRaises(PolicyInvalid):
             self.registry.snapshot()
         with self.assertRaises(PolicyInvalid):
@@ -78,6 +81,14 @@ class RegistryTests(unittest.TestCase):
             outcomes = list(pool.map(edit, ["mark_trend_pullback","mark_structure_breakout"]))
         self.assertCountEqual(outcomes,["ok","stale"])
         self.assertEqual(len(self.registry.history()),1)
+
+    def test_interrupted_writer_rolls_back_without_resetting_policy(self):
+        script="import sqlite3,sys,os; db=sqlite3.connect(sys.argv[1]); db.execute('BEGIN IMMEDIATE'); db.execute(\"UPDATE mode SET value='paused' WHERE family='mark_trend_pullback'\"); db.execute('UPDATE policy SET revision=1'); os._exit(71)"
+        result=subprocess.run([sys.executable,'-B','-c',script,str(self.path)],check=False)
+        self.assertEqual(result.returncode,71)
+        self.assertEqual(self.registry.snapshot()['revision'],0)
+        self.assertEqual(self.registry.snapshot()['modes']['mark_trend_pullback'],'enabled')
+        self.assertEqual(self.registry.history(),[])
 
 
 if __name__ == "__main__":

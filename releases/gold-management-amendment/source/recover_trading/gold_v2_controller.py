@@ -12,7 +12,7 @@ from .management_executor import ManagementExecutor
 from .management_shadow import ManagementShadow
 from .management_lifecycle import plan as validate_plan
 from .gold_v2_entry_adapter import prepare,select
-from .gold_v2_episode import client_id, timestamp, d, FLAT_ATTRIBUTION_WARNING
+from .gold_v2_episode import client_id, timestamp, d
 from .gold_v2_management_adapter import evaluate_episode
 from .position_preview import observe
 from .lifecycle import pages,normalize_fill
@@ -20,8 +20,7 @@ from .gold_v2_recovery import numeric_receipt,known_brackets,protective_receipts
 
 VERSION="gold-v2-controller.2"
 SYMBOL="XAUTUSD"
-# Runtime disposition only: a verified-flat attribution warning is NOT a verified trade close.
-TERMINAL=("closed","terminal_no_fill","terminal_no_submission",FLAT_ATTRIBUTION_WARNING)
+TERMINAL=("closed","terminal_no_fill","terminal_no_submission")
 
 def status(name,**kwargs):
     return {"version":VERSION,"symbol":SYMBOL,"status":name,**kwargs}

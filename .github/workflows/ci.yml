@@ -20,10 +20,15 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r admin_mcp/approval-requirements.lock
           python -m pip check
       - run: python -m unittest discover -s tests -v
+      - name: Gold V2.2 controls, analytics and research regression
+        run: python -B -m unittest discover -s research/gold_v22 -p 'test_*.py' -v
       - run: python -m unittest discover -s admin_mcp -v
       - name: Exact Gold release regression
         working-directory: releases/gold-management-amendment/source
-        run: PYTHONPATH=. python -B -m unittest discover -s tests -v
+        run: PYTHONPATH=.:../../.. python -B -m unittest discover -s tests -v
+      - name: Gold V2.2 integrated engine regression
+        working-directory: releases/gold-v22/source
+        run: PYTHONPATH=.:../../.. python -B -m unittest discover -s tests -v
       - run: python -m compileall -q recover_trading tradebot admin_mcp
       - run: node --check recover_trading/dashboard_static/app.js
 
@@ -44,6 +49,10 @@ jobs:
       - run: python tests/browser_dashboard_smoke.py
         env:
           PYTHONPATH: .
+      - name: Build existing dashboard with Gold strategy controls
+        run: npm ci --prefix dashboard-next --ignore-scripts && npm run build --prefix dashboard-next
+      - name: Gold strategy mobile and confirmed-update acceptance
+        run: python tests/browser_gold_v22.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

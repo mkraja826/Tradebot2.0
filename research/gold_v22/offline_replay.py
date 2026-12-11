@@ -26,6 +26,24 @@ class Quote:
     ask: Decimal
 
 
+def shadow_signals(observation):
+    """Read the existing worker's persisted v22_shadow evidence for replay."""
+    if (not isinstance(observation,dict) or observation.get('symbol')!='XAUTUSD'
+            or observation.get('environment')!='demo' or observation.get('mode')!='shadow'
+            or observation.get('execution_eligible') is not False
+            or observation.get('execution_effect')!='none'):
+        raise ValueError('invalid_shadow_observation')
+    out=[]
+    for row in observation['signals']:
+        if row.get('status')!='candidate' or row.get('mode')=='paused':continue
+        if (row.get('family') not in FAMILIES or row.get('direction') not in ('LONG','SHORT')
+                or type(row.get('closed_at')) is not int or row['closed_at']%300
+                or row.get('execution_eligible') is not False):
+            raise ValueError('invalid_shadow_signal')
+        out.append(Signal(row['family'],row['direction'],row['closed_at']))
+    return out
+
+
 def replay(signals, quotes, *, start, end, horizon, max_lag, fee_bps,
            slippage_bps, funding_cost_bps, inputs_verified=False):
     """One independent diagnostic per family/bar; window [start, end).

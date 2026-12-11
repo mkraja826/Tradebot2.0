@@ -1,0 +1,94 @@
+# Gold V2.2 consolidated development review
+
+Development only. Nothing in this branch installs a service, changes a running
+strategy, submits an order or activates a new strategy.
+
+## Actual deployment baseline observed on 2026-12-12 IST
+
+- Gold `f6950d60adebae02bc16f08b37afb90bc3046d1c`, manifest
+  `2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb`.
+- Admin `220f455abd864d2b39ef9bad0e804865b2f255e6`, manifest
+  `5e4b232589054712a40adf167aa80a060b3ca7cbf66c75e9db61caf5c5ca7da1`.
+- Gold PID 2314497, restart count 0; dashboard PID 2022448, restart count 0.
+- Existing protected reporting-session SHA256 remains
+  `156bd7641bcd5b4ca2327f1e689179cc91c7076cd8cb0be1d55a369c6ff10dc5`.
+  The dashboard's independent since-launch reporting scope remains December 1,
+  2026 at midnight IST (`1796063400`). Neither epoch is reset or rewritten.
+
+The request's bfb51cca / 1f8ff55 versions were predecessors. The V2.2 candidate
+in `releases/gold-v22/source` preserves the three exact f6950d60 correction files
+from `releases/gold-live-flat-entry-review/source`. Existing management,
+intelligence, 20x leverage, allocation tiers and protective execution stay intact.
+Historical signed release source in `gold-management-amendment` stays immutable.
+
+## Integrated changes
+
+- The existing Nexus entrypoint is reused as a small release overlay at
+  `releases/gold-v22-dashboard/source`. Its starting SHA256 was verified against
+  the VM: `70db852d98c7b898a900850457b496fb93505069f36381c9c15fc2f76a1955e3`.
+- `research/gold_v22/dashboard/backend.py` mounts only `/api/gold/strategies`,
+  `/policy`, `/history` and `/analytics` into the existing HTTP handler.
+  Storage owner/origin/CSRF verification is reused unchanged. Signed Access
+  assertions use existing `enrollment_ingress.protect` and the provisioned
+  `enrollment_key_cache.load_keys`; forwarded email alone is insufficient.
+- Production opt-in requires the existing owner identity, verified dashboard
+  Access audience and root-provisioned `/etc/recover-dashboard/gold-v22-access.json`.
+  No writable strategy route is mounted without explicit configuration.
+- Registry updates persist transactionally with expected revision and audit.
+  Confirmed readback is required. Reads/edits cannot recreate a missing policy.
+  The engine reads the local registry; dashboard HTTP and analytics are absent
+  from its entry/management interfaces.
+- The existing React application contains a Strategies page, six cards, all
+  requested metrics, date filters, separate executed/shadow views, confirmed
+  mode updates and audit history. Unknown financial amounts stay unknown.
+- V2.2 runtime opt-in wires the existing `--strategy-policy` reader. Individual
+  pause affects future entry selection; management routing remains independent.
+- Existing research worker supports `--mark-study --v22-shadow`, optionally
+  using the same local policy. It calls the three existing prototypes, publishes
+  their observations through existing `hybrid_status.json`, and never adds them
+  to the live execution candidate list.
+
+## Accounting and input limits
+
+Metrics use verified closed-episode net results. Gross P&L, signed fees/funding,
+net P&L, win/loss/breakeven counts, profit factor, expectancy and cumulative
+closed-trade USD drawdown are calculated independently for executed and shadow
+records. Breakeven is included in the verified win-rate denominator. Missing
+cash flows/attribution create warnings and unknown values, never trading gates.
+The API consumes bounded sanitized episode/cash-flow exports, not private
+trading databases or credentials. A genuine production export with complete
+funding/attribution still needs verification; fixtures are not live P&L evidence.
+
+VWAP collects ordinary XAUTUSD traded candles, never MARK volume or zero-filled
+replacement volume. It is a typical-price candle approximation, not trade-tape
+VWAP. Actual demo volume coverage and historical sample sufficiency remain
+unverified. New families remain shadow-only; enabling them is deliberately
+unsupported until validation and separately approved activation are complete.
+
+ORB uses the documented [NYSE cash-session calendar](https://www.nyse.com/trade/hours-calendars)
+as an explicit research anchor, with DST, holidays and published early closes.
+This is not Delta's trading calendar and does not change existing global hours.
+
+## Acceptance and rollback
+
+Run research tests from the repository root, historical Gold tests from
+`releases/gold-management-amendment/source`, V2.2 engine tests from
+`releases/gold-v22/source` with repository root also on PYTHONPATH, and the
+existing dashboard `npm ci && npm run build`. CI runs real HTTP signed-auth
+tests and 375/768/1440-pixel frontend fixture acceptance. Financial fixtures
+and sampled shadow returns are not profitability evidence.
+
+Use the existing independently reviewed, signed installation/checkpoint/release
+controls for any future cutover. The installed Admin profile currently binds
+f6950d60 and exact runtime arguments; V2.2 compatibility must be reviewed within
+that infrastructure before deployment. This branch does not modify deployed
+Admin or bypass its selector/authorization checks.
+
+Rollback is code/configuration only through the existing authorized workflow:
+retain f6950d60 and its exact prior unit/reader configuration; preserve the stable
+policy database, both reporting epochs, all orders and journals. Never restore
+a stale trading database. Reverify current exposure/protection before resume.
+
+Owner deployment approval, exact signing and independent review apply to the
+final executable package. New-strategy activation is separate. None is claimed
+complete by local unit tests or this document.

@@ -9,14 +9,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-BLOB = '4deebe63461c087f0a258c03dd3c0bd653e72862'
-DEFAULT = Path(__file__).resolve().parents[2] / 'releases/gold-management-amendment/source/recover_trading/gold_v2_mark_controller.py' if len(Path(__file__).resolve().parents) > 2 else Path('gold_v2_mark_controller.py')
+# Existing integration commit 28261cc; the cycle method remains the original
+# management route while opt-in entry-policy handling lives in entry_cycle.
+BLOB = 'ed1e99f73c33b989e11ea99c50ea30d480606dee'
+DEFAULT = Path(__file__).resolve().parents[2] / 'releases/gold-v22/source/recover_trading/gold_v2_mark_controller.py' if len(Path(__file__).resolve().parents) > 2 else Path('gold_v2_mark_controller.py')
 SOURCE = 'corroborated_production_mark'
 
 
 def load_cycle(ns):
     path = Path(os.environ.get('GOLD_V21_MARK_CONTROLLER_FILE', str(DEFAULT)))
-    data = path.read_bytes()
+    data = path.read_bytes().replace(b'\r\n',b'\n')
     digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
     if digest != BLOB:
         raise AssertionError('mark controller blob mismatch')
