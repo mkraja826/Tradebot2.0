@@ -8,6 +8,7 @@ __pycache__/
 node_modules/
 dashboard-next/dist/
 browser-artifacts/
+review-artifacts/
 
 # Pinned chart distribution installed by deploy/install_chart_vendor.py
 recover_trading/dashboard_static/vendor/

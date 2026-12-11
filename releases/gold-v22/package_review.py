@@ -1,0 +1,62 @@
+"""Deterministic unsigned review archive; not an installer or signer."""
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import tarfile
+
+
+def build(root, output):
+    root=Path(root).resolve();output=Path(output)
+    commit=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
+    archived=subprocess.check_output(['git','-C',str(root),'archive','--format=tar',commit,
+        'releases/gold-v22/source','releases/gold-v22-dashboard/source/src','research/gold_v22',
+        'admin_mcp/enrollment_ingress.py','admin_mcp/enrollment_key_cache.py'])
+    with tarfile.open(fileobj=io.BytesIO(archived)) as source:
+        code={m.name:source.extractfile(m).read() for m in source if m.isfile()}
+    payload={}
+    def add(directory,prefix,python_only=False):
+        if python_only:
+            for name,raw in code.items():
+                if name.startswith(directory+'/') and name.endswith('.py'):
+                    payload[prefix+'/'+name[len(directory)+1:]]=raw
+            return
+        for p in sorted((root/directory).rglob('*')):
+            if p.is_symlink():raise ValueError('symlink in release input')
+            if not p.is_file() or '__pycache__' in p.parts:continue
+            if python_only and p.suffix!='.py':continue
+            payload[prefix+'/'+p.relative_to(root/directory).as_posix()]=p.read_bytes()
+    add('releases/gold-v22/source','gold',True)
+    modules=['strategy_registry.py','strategy_analytics.py','shadow_pipeline.py','signal_hypotheses.py','offline_replay.py','policy_preview.py','dashboard/__init__.py','dashboard/backend.py']
+    for destination in ['gold/research/gold_v22','dashboard/backend/src/research/gold_v22']:
+        for name in modules:payload[destination+'/'+name]=code['research/gold_v22/'+name]
+    add('releases/gold-v22-dashboard/source/src','dashboard/backend/src',True)
+    add('dashboard-next/dist','dashboard/frontend')
+    if 'dashboard/frontend/index.html' not in payload:raise ValueError('compile dashboard before packaging')
+    for name in ['enrollment_ingress.py','enrollment_key_cache.py']:
+        payload['dashboard/backend/src/admin_mcp/'+name]=code['admin_mcp/'+name]
+    manifest=dict(version=1,scope='gold_v22_demo_review_only',source_commit=commit,
+        symbol='XAUTUSD',environment='demo',new_strategies='shadow_only',
+        trading_authorized=False,signature_verified=False,
+        baseline_gold='f6950d60adebae02bc16f08b37afb90bc3046d1c',
+        baseline_gold_manifest_sha256='2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb',
+        existing_admin='220f455abd864d2b39ef9bad0e804865b2f255e6',reporting_epoch_ist='2026-12-01',
+        files={name:hashlib.sha256(raw).hexdigest() for name,raw in sorted(payload.items())})
+    raw=json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()
+    payload['review-manifest.json']=raw
+    output.mkdir(parents=True,exist_ok=True)
+    archive=output/'gold-v22-review.tar.gz'
+    with archive.open('wb') as dest,gzip.GzipFile(filename='',mode='wb',fileobj=dest,mtime=0) as gz,tarfile.open(fileobj=gz,mode='w',format=tarfile.USTAR_FORMAT) as tar:
+        for name,data in sorted(payload.items()):
+            info=tarfile.TarInfo(name);info.mode=0o644;info.size=len(data)
+            tar.addfile(info,io.BytesIO(data))
+    digest=hashlib.sha256(archive.read_bytes()).hexdigest()
+    (output/'review-manifest.json').write_bytes(raw)
+    (output/'gold-v22-review.sha256').write_text(digest+'  gold-v22-review.tar.gz\n')
+    return dict(source_commit=commit,archive_sha256=digest,manifest_sha256=hashlib.sha256(raw).hexdigest(),files=len(manifest['files']))
+
+
+if __name__=='__main__':
+    print(json.dumps(build(Path(__file__).resolve().parents[2],Path('review-artifacts/gold-v22')),sort_keys=True))

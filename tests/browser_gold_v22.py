@@ -1,5 +1,6 @@
 """Disposable frontend fixtures; no VM, credentials, exchange or order access."""
 import json
+import re
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -54,7 +55,7 @@ def main():
                         read_only=False,symbol='XAUTUSD',environment='demo')
                     route.fulfill(status=code,content_type='application/json',body=json.dumps(body))
                 page.route('**/api/**',lambda r:r.fulfill(status=503,content_type='application/json',body='{}'))
-                page.route('**/api/gold/strategies**',api)
+                page.route(re.compile(r'.*/api/gold/strategies(?:[/?].*)?$'),api)
                 page.goto(f'http://127.0.0.1:{server.server_port}')
                 page.get_by_role('button',name='Strategies',exact=True).click()
                 centre=page.get_by_role('region',name='Gold strategy control centre')

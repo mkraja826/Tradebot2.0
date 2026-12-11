@@ -53,6 +53,16 @@ jobs:
         run: npm ci --prefix dashboard-next --ignore-scripts && npm run build --prefix dashboard-next
       - name: Gold strategy mobile and confirmed-update acceptance
         run: python tests/browser_gold_v22.py
+      - name: Prepare exact unsigned Gold V2.2 review package
+        run: |
+          python releases/gold-v22/package_review.py
+          cp review-artifacts/gold-v22/gold-v22-review.sha256 /tmp/gold-v22-first.sha256
+          python releases/gold-v22/package_review.py
+          cmp /tmp/gold-v22-first.sha256 review-artifacts/gold-v22/gold-v22-review.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gold-v22-unsigned-review
+          path: review-artifacts/gold-v22/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
