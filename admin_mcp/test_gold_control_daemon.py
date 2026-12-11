@@ -3,6 +3,9 @@ import os
 from pathlib import Path
 import socket
 import pwd
+import configparser
+import json
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock,patch
@@ -119,5 +122,36 @@ class DaemonTests(unittest.TestCase):
         with patch('gold_control_daemon.PROBE_CODE',code):
             result=evidence_process(Path('/unused-fixture'),Path('/unused-fixture'),{},service.pw_uid,service.pw_gid)
         self.assertEqual(result,dict(uid=service.pw_uid,gid=service.pw_gid,groups=[]))
+
+    @unittest.skipUnless(os.geteuid()==0 and os.environ.get('RECOVER_GOLD_CONTROL_SYSTEMD_TESTS')=='1',
+                         'disposable systemd identity-drop acceptance required')
+    def test_reviewed_service_sandbox_can_drop_uid_without_child_capabilities(self):
+        service=pwd.getpwnam('recover-approval')
+        self.assertNotEqual(service.pw_uid,0)
+        unit=configparser.ConfigParser(interpolation=None)
+        unit.read(Path(__file__).parent/'systemd/recover-gold-control.service')
+        settings=unit['Service']
+        # Use the actual reviewed privilege/sandbox settings, without credentials,
+        # production writable paths, control socket or broker interfaces.
+        names=('User','Group','NoNewPrivileges','ProtectSystem','ProtectHome','PrivateTmp',
+               'ProtectKernelTunables','ProtectKernelModules','ProtectControlGroups',
+               'LockPersonality','RestrictSUIDSGID','RestrictRealtime','RestrictAddressFamilies',
+               'CapabilityBoundingSet','AmbientCapabilities')
+        args=['systemd-run','--unit=recover-gold-uid-acceptance-'+str(os.getpid()),
+              '--wait','--pipe','--collect']
+        for name in names:args.extend(('--property',name+'='+settings[name]))
+        child="""import os,json
+from pathlib import Path
+fields=dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line)
+print(json.dumps(dict(uid=os.geteuid(),gid=os.getegid(),groups=os.getgroups(),
+ caps={k:int(fields[k].strip(),16) for k in ('CapEff','CapPrm','CapAmb')})))"""
+        parent=('import subprocess;'
+                'r=subprocess.run(["/usr/bin/python3","-I","-B","-c",'+repr(child)+'],user='+str(service.pw_uid)+
+                ',group='+str(service.pw_gid)+',extra_groups=[],capture_output=True,text=True,check=True);print(r.stdout)')
+        args.extend(('/usr/bin/python3','-I','-B','-c',parent))
+        result=subprocess.run(args,capture_output=True,text=True,timeout=30,check=True)
+        observed=json.loads(result.stdout)
+        self.assertEqual(observed,dict(uid=service.pw_uid,gid=service.pw_gid,groups=[],
+                                      caps=dict(CapEff=0,CapPrm=0,CapAmb=0)))
 
 if __name__=='__main__':unittest.main()

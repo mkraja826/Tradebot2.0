@@ -25,6 +25,8 @@ RestrictSUIDSGID=yes
 RestrictRealtime=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_SETUID CAP_SETGID
+# Retain the existing UID-drop capability across exec with NoNewPrivileges.
+AmbientCapabilities=CAP_SETUID
 ReadWritePaths=/var/lib/recover-gold-control /etc/systemd/system/recover-gold-v2-mark-demo.service.d
 ReadOnlyPaths=/var/lib/recover-trading /opt/recover-gold /etc/recover-trading
 TimeoutStopSec=400
