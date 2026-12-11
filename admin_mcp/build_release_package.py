@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 # Review payloads are retained in Git, never imported into the Admin bootstrap.
-REVIEW_ONLY={'gold_mark_runtime_payload.py','gold_mark_runtime_payload_test.py','gold_checkpoint_fixture.py'}
+REVIEW_ONLY={'gold_mark_runtime_payload.py','gold_mark_runtime_payload_test.py','gold_checkpoint_fixture.py','gold_amendment_fixture.py'}
 GOLD_BINDING='GOLD-REVIEW-BINDING.json'
 
 def build(output,*,repo=None,revision=None):

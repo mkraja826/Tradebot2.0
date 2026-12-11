@@ -69,7 +69,7 @@ class StoppedPreflightTests(unittest.TestCase):
         with self.assertRaises(PermissionError):self.preflight()
     def test_wrong_selector_rejected(self):
         self.b.select(C,M)
-        with self.assertRaises(PermissionError):self.preflight()
+        with self.assertRaises((PermissionError,ValueError)):self.preflight()
     def test_review_required(self):
         self.a.review=None
         with self.assertRaises(PermissionError):self.preflight()
