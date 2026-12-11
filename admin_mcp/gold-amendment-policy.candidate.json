@@ -1,0 +1,15 @@
+{
+  "base_composite_commit": "4422498a56fee8713768d7057044a57022b87a2a",
+  "base_manifest_sha256": "4420b279a291aad87a9a680981e190ff792b53f4603cd3c51be3012a0a9b8517",
+  "base_release": "gold-v21-consolidated-4422498a56fee8713768d7057044a57022b87a2a",
+  "commit": "44bd8e653fef8ea0b8c8d7c83a08a97ced68c323",
+  "environment": "demo",
+  "manifest_sha256": "14caf000377b5b8c92d025db406727bfce8239ebd3fa36c7d79fb1893f96e47c",
+  "patch_blobs": {
+    "recover_trading/gold_v2_mark_controller.py": "4deebe63461c087f0a258c03dd3c0bd653e72862",
+    "tests/test_gold_v21_management_short_window.py": "07e2857ba09d34b8c33cefcce70858d9a3d47ba1"
+  },
+  "public_key_sha256": null,
+  "symbol": "XAUTUSD",
+  "version": 3
+}

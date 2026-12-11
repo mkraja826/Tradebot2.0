@@ -1,26 +1,19 @@
 {
-  "version": 1,
-  "scope": "gold_demo_review_binding",
   "gold_policy": {
-    "version": 2,
-    "symbol": "XAUTUSD",
+    "base_composite_commit": "4422498a56fee8713768d7057044a57022b87a2a",
+    "base_manifest_sha256": "4420b279a291aad87a9a680981e190ff792b53f4603cd3c51be3012a0a9b8517",
+    "base_release": "gold-v21-consolidated-4422498a56fee8713768d7057044a57022b87a2a",
+    "commit": "44bd8e653fef8ea0b8c8d7c83a08a97ced68c323",
     "environment": "demo",
-    "commit": "4422498a56fee8713768d7057044a57022b87a2a",
-    "manifest_sha256": "4420b279a291aad87a9a680981e190ff792b53f4603cd3c51be3012a0a9b8517",
-    "base_release": "gold-v21-management-window-05",
-    "base_manifest_sha256": "3166fd77ab22f173e9e150892d4e28d278fe60962985c82c7519050e81720da0",
+    "manifest_sha256": "14caf000377b5b8c92d025db406727bfce8239ebd3fa36c7d79fb1893f96e47c",
     "patch_blobs": {
-      "recover_trading/gold_v2_episode.py": "9ad1695e47564311eb4caffed7b07c4cccece3b2",
-      "recover_trading/gold_v2_recovery.py": "db7c3422d712e11d13b14ee99601d4868ab68363",
-      "tests/test_gold_precision_recovery.py": "5464c4945d5a87ce524a76a9c7bfeed588e58942"
+      "recover_trading/gold_v2_mark_controller.py": "4deebe63461c087f0a258c03dd3c0bd653e72862",
+      "tests/test_gold_v21_management_short_window.py": "07e2857ba09d34b8c33cefcce70858d9a3d47ba1"
     },
     "public_key_sha256": null,
-    "recovery_commit": "03a7b75fd89a61c9bd6f44d5e86742b6d102919b",
-    "recovery_review_manifest_sha256": "c34d0b4b4713e5c3bb2a739ca731b46176239648f906e7618de27c9947368c82",
-    "runtime_overlay_blobs": {
-      "recover_trading/gold_runtime_gate.py": "2d8f6a5567202d841be59d4d2a80e1a2b9e2bd26",
-      "recover_trading/gold_v2_mark_runtime.py": "e76feb6b5601143afaa9990b8aa794004f000858",
-      "tests/test_gold_runtime_gate_integration.py": "ac47cf86d1b20753a6e0faac0858625fd55d915a"
-    }
-  }
+    "symbol": "XAUTUSD",
+    "version": 3
+  },
+  "scope": "gold_demo_review_binding",
+  "version": 1
 }

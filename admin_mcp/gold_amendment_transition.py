@@ -1,0 +1,77 @@
+"""Offline, non-mutating release transition plan. Does not authorize deployment."""
+from pathlib import Path
+from gold_release_registry import hex_value,sha
+from gold_release_switch import render,release_name,stopped
+from gold_runtime_gate import digest
+
+def plan(*,root,prior_commit,prior_manifest,candidate_commit,candidate_manifest,
+         direction,observed_unit,observed_selector,observed_gate,expected_gate_digest):
+    """Compute exact selector/gate expectations, never apply them.
+
+    Operational approval, trusted inventory verification, held locks, fresh
+    broker flat evidence and durable checkpoint must be obtained by the host.
+    """
+    for value,n in ((prior_commit,40),(prior_manifest,64),(candidate_commit,40),
+                    (candidate_manifest,64),(expected_gate_digest,64)):
+        hex_value(value,n)
+    if prior_commit==candidate_commit or direction not in ("deploy","rollback"):
+        raise ValueError("distinct releases and exact direction required")
+    old=(prior_commit,prior_manifest);new=(candidate_commit,candidate_manifest)
+    if direction=="rollback":old,new=new,old
+    root=Path(root)
+    old_name=release_name(old[0]);new_name=release_name(new[0])
+    if not stopped(observed_unit) or observed_unit.get("WorkingDirectory")!=str(root/old_name):
+        raise PermissionError("exact stopped source required")
+    if observed_selector!=render(root,old_name,*old):
+        raise PermissionError("selector source mismatch")
+    if type(observed_gate) is not dict or set(observed_gate)!={"version","symbol","environment","commit_sha","manifest_sha256","generation","paused"}:
+        raise ValueError("gate schema")
+    if (type(observed_gate["version"]) is not int or observed_gate["version"]!=1
+        or observed_gate["symbol"]!="XAUTUSD" or observed_gate["environment"]!="demo"
+        or observed_gate["commit_sha"]!=old[0] or observed_gate["manifest_sha256"]!=old[1]
+        or observed_gate["paused"] is not True
+        or type(observed_gate["generation"]) is not int
+        or not 0<=observed_gate["generation"]<2**63-2
+        or digest(observed_gate)!=expected_gate_digest):
+        raise PermissionError("exact paused source gate required")
+    target_gate=dict(observed_gate,commit_sha=new[0],manifest_sha256=new[1],
+                     generation=observed_gate["generation"]+1,paused=True)
+    target_selector=render(root,new_name,*new)
+    return dict(status="offline_plan_only",direction=direction,source_release=old_name,
+        target_release=new_name,source_selector_sha256=sha(observed_selector),
+        target_selector_sha256=sha(target_selector),target_selector=target_selector,
+        source_gate_sha256=expected_gate_digest,target_gate=target_gate,
+        target_gate_sha256=digest(target_gate),deployment_authorized=False,
+        execution_effect="none")
+
+def verify_pair(*,root,policy,report,trust,directory):
+    """Read-only verification of both installed release inventories.
+
+    The report must come from the existing signature-verifying registry.
+    This does not grant operational authority or alter either release.
+    """
+    import ast
+    from gold_release_registry import validate_policy,verify_amendment_package,bounded
+    p=validate_policy(policy,policy["commit"],policy["manifest_sha256"])
+    if p["version"]!=3:raise ValueError("amendment policy required")
+    expected=dict(symbol="XAUTUSD",environment="demo",commit_sha=p["commit"],
+        manifest_sha256=p["manifest_sha256"],base_manifest_sha256=p["base_manifest_sha256"],
+        integrity_verified=True,signature_verified=True,registered=True,
+        deployment_authorized=False,execution_effect="none")
+    if type(report) is not dict or any(type(report.get(k)) is not type(v) or report[k]!=v for k,v in expected.items()):
+        raise PermissionError("signed registered exact amendment required")
+    root=Path(root)
+    base=directory(root/p["base_release"])
+    candidate=directory(root/release_name(p["commit"]))
+    raw,nold,nnew=verify_amendment_package(base,candidate,p,trust=trust)
+    classes=[]
+    for location in (base,candidate):
+        tree=ast.parse(bounded(location/"recover_trading/gold_v2_episode.py",2097152,trust))
+        nodes=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=="EpisodeJournal"]
+        if len(nodes)!=1:raise ValueError("exact episode journal class required")
+        classes.append(ast.dump(nodes[0],include_attributes=False))
+    if classes[0]!=classes[1]:raise PermissionError("journal compatibility unverified")
+    return dict(status="offline_pair_verified",baseline_files=nold,candidate_files=nnew,
+        base_manifest_sha256=p["base_manifest_sha256"],candidate_manifest_sha256=sha(raw),
+        prior_release=p["base_release"],candidate_release=release_name(p["commit"]),
+        journal_compatible=True,deployment_authorized=False,execution_effect="none")

@@ -66,8 +66,8 @@ def inputs(commit,sequence,manifest):
     report,policy=bound_policy(bundle,commit,sequence,public_key=key)
     if report['manifest_sha256']!=manifest:raise PermissionError('exact signed Admin envelope required')
     stage=protected_directory(STAGING_ROOT/policy['commit'])
-    verify_composite_package(protected_directory(BASE_ROOT/policy['base_release']),
-        protected_directory(stage/'package'),stage/'recovery-review-manifest.json',policy)
+    verify_gold_package(protected_directory(BASE_ROOT/policy['base_release']),
+        protected_directory(stage/'package'),stage,policy)
     review=OperationalReview(policy['commit'],policy['manifest_sha256'],commit,manifest).inspect(policy['base_manifest_sha256'])
     payload=package.verified_bootstrap_payload(package._read(bundle/'bootstrap.tar.gz'),commit)
     binding=dict(version=1,admin_commit=commit,sequence=sequence,admin_manifest_sha256=manifest)
@@ -91,7 +91,7 @@ def plan(commit,sequence,manifest):
     policy,review,files=inputs(commit,sequence,manifest)
     gold=unit_state(UNIT)
     if (gold.get('ControlPID')!='0' or gold.get('WorkingDirectory') not in
-            (str(BASE_ROOT/BASELINE),str(BASE_ROOT/release_name(policy['commit'])))):
+            (str(BASE_ROOT/(policy['base_release'] if policy.get('version')==3 else BASELINE)),str(BASE_ROOT/release_name(policy['commit'])))):
         raise PermissionError('recognized stable Gold runtime required')
     controls={name:unit_state(name) for name in UNITS}
     if any(state.get('ActiveState') not in ('inactive','failed') or
@@ -113,8 +113,13 @@ def plan(commit,sequence,manifest):
 
 def verify_target(target,policy):
     stage=STAGING_ROOT/policy['commit']
-    verify_composite_package(BASE_ROOT/policy['base_release'],protected_directory(target),
-        stage/'recovery-review-manifest.json',policy)
+    verify_gold_package(BASE_ROOT/policy['base_release'],protected_directory(target),stage,policy)
+
+def verify_gold_package(base,target,stage,policy):
+    if policy.get('version')==3:
+        from gold_release_registry import verify_amendment_package
+        return verify_amendment_package(base,target,policy)
+    return verify_composite_package(base,target,stage/'recovery-review-manifest.json',policy)
 
 def materialize(policy):
     target=BASE_ROOT/release_name(policy['commit'])
