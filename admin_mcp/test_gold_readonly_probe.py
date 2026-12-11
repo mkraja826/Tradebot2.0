@@ -34,3 +34,50 @@ class PositionIdentityTests(unittest.TestCase):
     def test_malformed_rows_fail_closed(self):
         for value in ({},None,[None],['position']):
             with self.subTest(value=value),self.assertRaises(ValueError):position_identity(value)
+
+
+class JournalReaderTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile,sqlite3
+        from pathlib import Path
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name);self.path=self.root/'episodes.sqlite'
+        with sqlite3.connect(self.path) as db:
+            db.execute('CREATE TABLE sample(value INTEGER)');db.execute('INSERT INTO sample VALUES (1)')
+    def test_brief_exclusive_writer_longer_than_two_seconds_is_observed_readonly(self):
+        import sqlite3,threading
+        from gold_readonly_probe import _open_journal
+        ready=threading.Event();release=threading.Event();errors=[]
+        def writer():
+            try:
+                with sqlite3.connect(self.path) as db:
+                    db.execute('BEGIN EXCLUSIVE');ready.set();release.wait(2.25)
+            except BaseException as exc:errors.append(exc);ready.set()
+        thread=threading.Thread(target=writer);thread.start()
+        try:
+            self.assertTrue(ready.wait(2))
+            db=_open_journal(self.root,'episodes.sqlite')
+            try:
+                self.assertEqual(db.execute('SELECT value FROM sample').fetchall(),[(1,)])
+                with self.assertRaises(sqlite3.OperationalError):db.execute('INSERT INTO sample VALUES (2)')
+            finally:db.close()
+        finally:release.set();thread.join(3)
+        self.assertFalse(thread.is_alive());self.assertEqual(errors,[])
+    def test_long_busy_writer_still_fails_closed_without_writing(self):
+        import sqlite3
+        from unittest.mock import patch
+        import gold_readonly_probe as probe
+        writer=sqlite3.connect(self.path);writer.execute('BEGIN EXCLUSIVE')
+        try:
+            with patch.object(probe,'JOURNAL_READ_TIMEOUT_SECONDS',.05):
+                db=probe._open_journal(self.root,'episodes.sqlite')
+                try:
+                    with self.assertRaisesRegex(sqlite3.OperationalError,'locked'):db.execute('SELECT * FROM sample').fetchall()
+                finally:db.close()
+        finally:writer.rollback();writer.close()
+    def test_reader_rejects_unexpected_paths_and_symlinks(self):
+        from gold_readonly_probe import _open_journal
+        for name in ('../episodes.sqlite','other.sqlite'):
+            with self.assertRaises(ValueError):_open_journal(self.root,name)
+        (self.root/'orders.sqlite').symlink_to(self.path)
+        with self.assertRaises(ValueError):_open_journal(self.root,'orders.sqlite')

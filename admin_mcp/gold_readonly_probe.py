@@ -34,6 +34,22 @@ def position_identity(rows):
         result.append({k:v for k,v in row.items() if k!='mark_price'})
     return result
 
+# Match the existing Gold journal writer's bounded SQLite wait. Freshness and
+# the outer evidence-process deadline still fail closed on a busy writer.
+JOURNAL_READ_TIMEOUT_SECONDS=10
+
+
+def _open_journal(root,name):
+    if name not in ('episodes.sqlite','orders.sqlite'):raise ValueError('invalid journal name')
+    p=Path(root)/name
+    if p.is_symlink() or not p.is_file():raise ValueError('invalid journal')
+    db=sqlite3.connect(p.resolve().as_uri()+"?mode=ro",uri=True,timeout=JOURNAL_READ_TIMEOUT_SECONDS)
+    try:db.execute("PRAGMA query_only=ON")
+    except BaseException:
+        db.close();raise
+    return db
+
+
 def probe(env,root):
     from recover_trading.broker import DeltaDemo,DEMO_API,BrokerError
     from recover_trading.gold_v2_runtime import config
@@ -58,12 +74,6 @@ def probe(env,root):
         or product.get("quoting_asset",{}).get("symbol")!="USD"
         or product.get("notional_type")!="vanilla"):
         raise ValueError("wrong Gold product")
-    def open_ro(name):
-        p=Path(root)/name
-        if p.is_symlink() or not p.is_file():raise ValueError("invalid journal")
-        db=sqlite3.connect(p.resolve().as_uri()+"?mode=ro",uri=True,timeout=2)
-        db.execute("PRAGMA query_only=ON")
-        return db
     def scoped(rows):
         if not isinstance(rows,list):raise ValueError("invalid rows")
         for row in rows:
@@ -77,7 +87,7 @@ def probe(env,root):
         orders,complete=pages(broker.active_orders_page,pid)
         return dict(symbol="XAUTUSD",observed=int(time.time()),positions=pos,
                     active_orders=scoped(orders),active_orders_complete=complete)
-    with closing(open_ro("episodes.sqlite")) as ep,closing(open_ro("orders.sqlite")) as orders:
+    with closing(_open_journal(root,"episodes.sqlite")) as ep,closing(_open_journal(root,"orders.sqlite")) as orders:
         for db in (ep,orders):
             if db.execute("SELECT account_id FROM gold_v2_runtime_owner WHERE singleton=1").fetchall()!=[(account,)]:
                 raise ValueError("wrong journal owner")
