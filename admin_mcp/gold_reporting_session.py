@@ -20,6 +20,17 @@ from vm_release import trusted
 
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 
+def reporting_origin(policy):
+    """A chained amendment retains the original authenticated reporting epoch."""
+    from gold_release_registry import validate_policy,FLAT_HISTORY_REVIEW_POLICY,COMBINED_REVIEW_POLICY
+    p=validate_policy(policy,policy['commit'],policy['manifest_sha256'])
+    if p==FLAT_HISTORY_REVIEW_POLICY:
+        if (p['base_composite_commit'],p['base_manifest_sha256'])!=(COMBINED_REVIEW_POLICY['commit'],COMBINED_REVIEW_POLICY['manifest_sha256']):
+            raise PermissionError('reporting ancestry mismatch')
+        p=COMBINED_REVIEW_POLICY
+    return (hex_value(p['base_composite_commit'],40),hex_value(p['base_manifest_sha256'],64))
+
+
 class ReportingSession:
     def __init__(self,runtime,probe,*,ledger=None,trust=trusted,clock=time.time,amendment_policy=None):
         self.runtime=runtime;self.gate=runtime.gate;self.account=runtime.account;self.owner=runtime.owner
@@ -32,8 +43,7 @@ class ReportingSession:
             from gold_release_registry import validate_policy
             policy=validate_policy(amendment_policy,self.gate.commit,self.gate.manifest)
             if policy['version']!=3:raise PermissionError('amendment policy required')
-            self.origin=(hex_value(policy['base_composite_commit'],40),
-                         hex_value(policy['base_manifest_sha256'],64))
+            self.origin=reporting_origin(policy)
 
     def claim(self,rid,fp,state,*,created=None,pending=False,origin=False):
         from gold_control_client import binding
