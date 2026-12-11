@@ -51,6 +51,21 @@ PRIOR_V3_REQUIRED = frozenset({
     "gold_qa_coverage_export.py", "systemd/recover-admin-gold-qa-coverage.service",
 })
 
+# Exact currently installed PR #153 envelope (independently observed on host).
+# Preserve its original validation contract for migration/rollback. This is
+# not a fallback for other commits and does not relax signature verification.
+PRIOR_GOLD_ADMIN_COMMIT = "6f30a55134664fd67b37749772f4837cf5d4a6d6"
+PRIOR_GOLD_ADMIN_REQUIRED = frozenset({
+    "vm_control.py", "vm_release.py", "vm_connector.py", "tb2_admin.py",
+    "admin_operation_worker.py", "admin_operation_approval.py", "host_operations.py",
+    "gold_ops_contract.py", "gold_release_registry.py", "gold_control_client.py",
+    "gold_runtime_gate.py", "gold_control_backend.py", "gold_readonly_probe.py",
+    "gold_readonly_adapter.py", "gold_maintenance_checkpoint.py", "gold_package_binding.py",
+    "gold_release_switch.py", "gold_maintenance_boundary.py", "approval-requirements.lock",
+    "operations.example.json", "host-operations.example.json", "BUILD-REVISION.json",
+    "build_vm_connector.py", "gold_qa_coverage_export.py", "systemd/recover-admin-gold-qa-coverage.service",
+})
+
 
 def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"),
@@ -132,7 +147,7 @@ def verified_bootstrap_payload(raw, expected_commit, *, include_inventory=False)
     manifest = _json(inventory_bytes)
     if manifest != {name: _sha(data) for name, data in files.items()}:
         raise ValueError("bootstrap inventory mismatch")
-    required = PRIOR_V3_REQUIRED if expected_commit == PRIOR_V3_COMMIT else REQUIRED_BOOTSTRAP
+    required = {PRIOR_V3_COMMIT:PRIOR_V3_REQUIRED,PRIOR_GOLD_ADMIN_COMMIT:PRIOR_GOLD_ADMIN_REQUIRED}.get(expected_commit,REQUIRED_BOOTSTRAP)
     if not required.issubset(files):
         raise ValueError("required bootstrap artifact missing")
     if _json(files["BUILD-REVISION.json"]) != {"commit": _revision(expected_commit), "source": "committed_git_objects"}:
