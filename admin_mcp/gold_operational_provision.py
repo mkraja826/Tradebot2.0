@@ -78,8 +78,9 @@ def plan(commit,sequence,manifest):
             (str(BASE_ROOT/BASELINE),str(BASE_ROOT/release_name(policy['commit'])))):
         raise PermissionError('recognized stable Gold runtime required')
     controls={name:unit_state(name) for name in UNITS}
-    if any(state.get('ActiveState') not in ('inactive','failed') or state.get('MainPID')!='0'
-            or state.get('ControlPID')!='0' for state in controls.values()):
+    if any(state.get('ActiveState') not in ('inactive','failed') or
+            (name.endswith('.service') and (state.get('MainPID')!='0' or state.get('ControlPID')!='0'))
+            for name,state in controls.items()):
         raise PermissionError('operational backend must be inactive while provisioning')
     target=BASE_ROOT/release_name(policy['commit'])
     if os.path.lexists(target):verify_target(target,policy)

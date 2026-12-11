@@ -75,6 +75,13 @@ class ProvisionTests(unittest.TestCase):
         self.other.update(ActiveState='active',MainPID='456')
         with self.assertRaises(PermissionError):self.plan()
         self.materialize.assert_not_called()
+    def test_inactive_socket_does_not_require_service_only_pid_properties(self):
+        def state(name):
+            if name==provision.UNIT:return dict(self.gold)
+            if name.endswith('.socket'):return dict(LoadState='not-found',ActiveState='inactive',SubState='dead')
+            return dict(self.other)
+        with patch.object(provision,'unit_state',side_effect=state):
+            self.assertFalse(self.plan()['target_present'])
     def test_moving_gold_is_not_a_stable_plan(self):
         self.gold['ControlPID']='456'
         with self.assertRaises(PermissionError):self.plan()
