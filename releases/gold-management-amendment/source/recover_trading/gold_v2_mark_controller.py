@@ -5,6 +5,8 @@ from .gold_v2_mark_entry import prepare_mark,VERSION as ENTRY_VERSION,MODEL
 from .gold_v2_hybrid import MARK_SOURCE
 from .gold_v2_engine import quality,features
 from .gold_v2_feed_diagnostics import anomalies
+from contextlib import ExitStack
+from .gold_v22_entry_policy import hold_policy,project_reference,PolicyUnavailable
 
 MANAGEMENT_SOURCE="delta_demo_mark_completed_bars"
 
@@ -40,9 +42,12 @@ def management_report(bars,as_of,*,signal_boundary=None):
 
 class MarkController(Controller):
     """Same account-scoped episode lifecycle, with explicit mark entry preparation."""
-    def __init__(self,*args,adaptive_entry=False,**kwargs):
+    def __init__(self,*args,adaptive_entry=False,strategy_policy_path=None,**kwargs):
         super().__init__(*args,**kwargs)
         self.adaptive_entry=adaptive_entry is True
+        if strategy_policy_path is not None and not self.adaptive_entry:
+            raise ValueError("strategy_policy_requires_adaptive_entry")
+        self.strategy_policy_path=strategy_policy_path
 
     def entry_cycle(self,reference,*,ref_ticker=None,reference_pid=None):
         if not self.enabled:return status("disabled",execution_effect="none")
@@ -53,6 +58,17 @@ class MarkController(Controller):
         if self.pending_management():return status("unresolved_management")
         if reference.get("signal_source")!=MARK_SOURCE or reference.get("execution_eligible") is not False:
             return status("wrong_mark_source")
+        if self.strategy_policy_path is None:
+            return self._prepare_and_dispatch_mark(reference,ref_ticker,reference_pid,account)
+        with ExitStack() as stack:
+            try:
+                policy=stack.enter_context(hold_policy(self.strategy_policy_path))
+                reference=project_reference(reference,policy)
+            except PolicyUnavailable as exc:
+                return status("strategy_policy_unavailable",policy_reason=str(exc))
+            return self._prepare_and_dispatch_mark(reference,ref_ticker,reference_pid,account,policy=policy)
+
+    def _prepare_and_dispatch_mark(self,reference,ref_ticker,reference_pid,account,*,policy=None):
         anchor=self.clock()
         result,context=prepare_mark(self.broker,reference,ref_ticker,reference_pid=reference_pid,
              expected_gold_account=account,allocation_fraction=self.allocation,clock=self.clock,
@@ -63,6 +79,11 @@ class MarkController(Controller):
             raise ValueError("wrong_prepared_source")
         provenance={k:result[k] for k in ("signal_source","model_version","entry_family","research_quote_pair")}
         if "entry_scoring" in result:provenance["entry_scoring"]=result["entry_scoring"]
+        if policy is not None:
+            active={c["family"] for c in reference["mark_report"]["candidates"]}
+            if result["entry_family"] not in active:
+                return status("strategy_policy_prepared_family_mismatch")
+            provenance.update(strategy_policy_version=policy["version"],strategy_policy_revision=policy["revision"])
         return self._dispatch_prepared(reference["mark_report"],result,context,account,anchor,
                                        result["signal_atr"],provenance=provenance)
 
