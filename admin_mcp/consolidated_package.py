@@ -13,7 +13,7 @@ import subprocess
 import tarfile
 import zipfile
 from pathlib import Path
-from build_vm_connector import build as build_connector
+from build_vm_connector import build as build_connector, git_read
 from build_release_package import build as build_bootstrap
 
 DOMAIN = b"recover-admin-consolidated-v3\0"
@@ -215,9 +215,7 @@ def verify_contents(directory, expected_commit, expected_sequence):
 def build(repo, revision, sequence, destination):
     """Build unsigned candidate from one exact committed revision, never install."""
     revision, sequence = _revision(revision), _sequence(sequence)
-    actual = subprocess.check_output(
-        ["git", "-C", str(repo), "rev-parse", "--verify", revision + "^{commit}"],
-        text=True).strip()
+    actual = git_read(repo, 'rev-parse', '--verify', revision+'^{commit}', text=True).strip()
     if actual != revision:
         raise ValueError("commit object mismatch")
     dest = Path(destination).absolute()
