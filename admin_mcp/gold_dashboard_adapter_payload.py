@@ -193,7 +193,7 @@ def read_current_execution_exports(directory, *, now=None):
             "available": history is not None,
             "status": "observed_history_only" if history is not None else "history_unavailable_or_stale",
             "history_complete": history["history_complete_reported"] if history else False,
-            "performance": {"basis": "Observed episodes entered since December 1; not reconciled strategy P&L.",
+            "performance": {"basis": "Observed episodes in the protected reporting window; not reconciled strategy P&L.",
                             "episodes": history["episodes"]} if history else None,
         })
     return {"start": START, "generated": current.get("generated") if current else None, "reporting_session":session,
