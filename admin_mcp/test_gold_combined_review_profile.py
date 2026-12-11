@@ -44,6 +44,40 @@ class CombinedReviewProfileTests(unittest.TestCase):
         self.assertFalse(doc['deployment_authorized'])
         self.assertEqual(doc['execution_effect'],'none')
         self.assertEqual(doc['review_evidence_sha256'],sha((REVIEW/'review-evidence.json').read_bytes()))
+    def test_exact_combined_pair_passes_operational_journal_compatibility(self):
+        from gold_amendment_transition import verify_pair
+        from gold_release_switch import release_name
+        root=self.root/'installed';root.mkdir()
+        shutil.copytree(self.base,root/self.policy['base_release'])
+        shutil.copytree(self.candidate,root/release_name(self.policy['commit']))
+        report=dict(symbol='XAUTUSD',environment='demo',commit_sha=self.policy['commit'],
+            manifest_sha256=self.policy['manifest_sha256'],base_manifest_sha256=self.policy['base_manifest_sha256'],
+            integrity_verified=True,signature_verified=True,registered=True,deployment_authorized=False,execution_effect='none')
+        r=verify_pair(root=root,policy=self.policy,report=report,trust=lambda p:p,directory=lambda p:p)
+        self.assertTrue(r['journal_compatible']);self.assertFalse(r['deployment_authorized'])
+        self.assertEqual((r['baseline_files'],r['candidate_files']),(165,166))
+    def test_journal_exception_does_not_admit_other_classes_or_policies(self):
+        from gold_amendment_transition import verify_journal_classes
+        prior=(self.base/'recover_trading/gold_v2_episode.py').read_bytes()
+        new=(self.candidate/'recover_trading/gold_v2_episode.py').read_bytes()
+        verify_journal_classes(prior,new,policy=self.policy)
+        for altered in (new.replace(b'BEGIN IMMEDIATE',b'BEGIN DEFERRED'),
+                        new.replace(b'nonmonotonic_or_conflicting_observation',b'changed_guard')):
+            with self.assertRaises(PermissionError):verify_journal_classes(prior,altered,policy=self.policy)
+        with self.assertRaises(PermissionError):verify_journal_classes(prior,new,policy=dict(self.policy,commit='a'*40))
+        with self.assertRaises(PermissionError):verify_journal_classes(new,prior,policy=self.policy)
+    def test_reviewed_journal_schema_and_storage_statements_remain_identical(self):
+        import ast
+        def parts(path):
+            tree=ast.parse(path.read_bytes());node=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='EpisodeJournal')
+            methods={n.name:ast.dump(n,include_attributes=False) for n in node.body if isinstance(n,ast.FunctionDef)}
+            sql=[n.value for n in ast.walk(node) if isinstance(n,ast.Constant) and isinstance(n.value,str)
+                 and n.value.lstrip().startswith(('CREATE TABLE','INSERT INTO','BEGIN IMMEDIATE','SELECT '))]
+            return methods,sorted(sql)
+        before,sql=parts(self.base/'recover_trading/gold_v2_episode.py');after,targetsql=parts(self.candidate/'recover_trading/gold_v2_episode.py')
+        self.assertEqual(sql,targetsql)
+        self.assertEqual(set(before),set(after))
+        for name in ('__init__','close','reserve'):self.assertEqual(before[name],after[name])
     def test_mutated_profile_rejected(self):
         for field in ('manifest_sha256','base_manifest_sha256','patch_blobs'):
             with self.subTest(field=field):
