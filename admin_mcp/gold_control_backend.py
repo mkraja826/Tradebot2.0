@@ -437,6 +437,7 @@ class RuntimeAdapter(MaintenanceAdapter):
                 except FileNotFoundError:session=None
                 if type(session) is not dict or session.get('initialized') is not True:
                     self.reporting.initialize(request_id=request_id,
+                        fingerprint=fingerprint,state_digest=state_digest,
                         checkpoint_manifest_sha256=planned['checkpoint']['checkpoint_manifest_sha256'])
                     session=self.reporting.inspect()
                 wanted=dict(initialized=True,symbol='XAUTUSD',environment='demo',commit_sha=self.commit,

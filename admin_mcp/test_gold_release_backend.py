@@ -28,6 +28,10 @@ class ReleaseBackendTests(unittest.TestCase):
         self.journal=journal_fixture.OperationalCheckpointTests();self.journal.setUp();self.addCleanup(self.journal.doCleanups)
         self.process=process_fixture.RuntimeObservationTests();self.process.setUp();self.addCleanup(self.process.doCleanups)
         f=self.journal.fixture;g=self.process;self.now=g.now;self.starts=0;self.running=False;self.current=BASELINE
+        with closing(sqlite3.connect(f.src/'episodes.sqlite')) as db:
+            boundary=(self.now//300-2)*300
+            db.execute('UPDATE gold_v2_episodes SET seed=?',(json.dumps(dict(account_id='123',client_id='entry',symbol='XAUTUSD',
+                flat_verified=True,signal_boundary=boundary,flat_observed_at=boundary+1)),));db.commit()
         self.authorized=True;self.initialized=False;self.initializations=0;self.fail_initialization=False;self.recorded=False
         f.releases=g.releases;self.releases=g.releases;self.candidate=g.target
         base=self.releases/BASELINE;base.mkdir()
@@ -73,7 +77,8 @@ class ReleaseBackendTests(unittest.TestCase):
                 recovery_replay_status='no_outstanding_episodes',journal_reconciliation_verified=True)
             if not self.recorded:
                 with closing(sqlite3.connect(f.src/'episodes.sqlite')) as db:
-                    db.execute('INSERT INTO gold_v2_episode_observations VALUES (?,?,?)',('entry',self.now,'{"status":"closed"}'));db.commit()
+                    result=dict(status='closed',symbol='XAUTUSD',execution_effect='none',size=0,fill_ids=['entry-fill','exit-fill'])
+                    db.execute('INSERT INTO gold_v2_episode_observations VALUES (?,?,?)',('entry',self.now,json.dumps(result)));db.commit()
                 self.recorded=True
             return ''
         argv=[PYTHON,*BASE_ARGS] if self.current==BASELINE else self.args
@@ -102,6 +107,19 @@ class ReleaseBackendTests(unittest.TestCase):
         self.assertTrue(self.gate.observe()['paused']);self.assertTrue(self.initialized)
         self.assertEqual(self.initializations,1)
         self.assertEqual(self.state('gold_postdeploy_verify')['status'],'observed')
+    def test_actual_reporting_provider_completes_pending_deployment_claim(self):
+        from gold_reporting_session import ReportingSession
+        session=ReportingSession(self.process.observer,self.adapter.probe,ledger=self.backend.ledger,
+            trust=lambda p:p,clock=lambda:self.now)
+        self.adapter.reporting=session
+        result=self.execute('gold_release_deploy','c'*64)
+        self.assertEqual(result['execution_effect'],'release_switch_verified')
+        self.assertEqual(session.projection()['next_trade_number'],1)
+        self.assertEqual(session.projection()['session_pnl'],'0')
+        self.assertTrue(self.gate.observe()['paused']);self.assertEqual(self.starts,1)
+        doc=json.loads(session.path.read_bytes())
+        self.assertEqual(doc['request_id'],'c'*64);self.assertEqual(doc['fingerprint'],F)
+        self.assertEqual(doc['checkpoint_manifest_sha256'],self.checkpoint['checkpoint_manifest_sha256'])
     def test_retry_new_intent_recovers_only_missing_reporting_without_restart(self):
         self.fail_initialization=True
         with self.assertRaises(OSError):self.execute('gold_release_deploy','c'*64)

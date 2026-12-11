@@ -1,0 +1,113 @@
+"""Existing Gold control socket service; fixed protected providers, no CLI effects.
+
+Only systemd socket activation is accepted. The root host controller remains
+the sole request peer and its durable approved claim remains mandatory.
+Loading this service neither stops Gold nor initializes a reporting session.
+"""
+import os
+from pathlib import Path
+import pwd
+import socket
+import sys
+
+# Root read-only imports must not create files in the signed Gold tree.
+sys.dont_write_bytecode=True
+
+def providers():
+    from gold_release_registry import (Registry,OperationalReview,POLICY,BASE_ROOT,
+        STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode)
+    from gold_runtime_gate import EntryGate,ROOT
+    from gold_control_backend import Backend,RuntimeAdapter,RuntimeObservation
+    from gold_maintenance_boundary import maintenance
+    from gold_reporting_session import ReportingSession
+    from gold_readonly_adapter import ReadOnlyAdapter
+    from gold_readonly_probe import probe
+    from gold_release_switch import unit_state,BASELINE
+    from gold_maintenance_checkpoint import SOURCE
+    if os.geteuid()!=0:raise PermissionError('root service required')
+    p=decode(bounded(POLICY,65536));q=decode(bounded(ADMIN_BINDING_POLICY,4096))
+    registry=Registry(ROOT)
+    release=registry.inspect(p['commit'],p['manifest_sha256'])
+    if any(release.get(k) is not True for k in ('integrity_verified','signature_verified','registered')):
+        raise PermissionError('signed registered Gold package required')
+    # This is the installed Admin bootstrap identity, not a caller-selected ref.
+    build=decode(bounded(Path(__file__).with_name('BUILD-REVISION.json'),4096))
+    if build!={'commit':q['admin_commit'],'source':'committed_git_objects'}:
+        raise PermissionError('installed Admin source differs from signed policy')
+    review=OperationalReview(p['commit'],p['manifest_sha256'],q['admin_commit'],q['admin_manifest_sha256'])
+    review.inspect(p['base_manifest_sha256'])
+    if any(n=='recover_trading' or n.startswith('recover_trading.') or n=='tradebot' or n.startswith('tradebot.') for n in sys.modules):
+        raise PermissionError('Gold modules already imported')
+    # Registry inspection authenticated every staged source byte before import.
+    sys.path.insert(0,str(STAGING_ROOT/p['commit']/'package'))
+    from recover_trading.gold_v2_runtime import config
+    names=('RECOVER_GOLD_V2_ACCOUNT','RECOVER_BTC_ACCOUNT','RECOVER_MAIN_ACCOUNT',
+           'RECOVER_GOLD_DEMO_KEY','RECOVER_GOLD_DEMO_SECRET','RECOVER_GOLD_V2_ALLOCATION')
+    env={k:os.environ[k] for k in names if k in os.environ}
+    account,_,_,_,_,_=config(env)
+    owner=pwd.getpwnam('recovertrading').pw_uid
+    gate=EntryGate(p['commit'],p['manifest_sha256'])
+    runtime=RuntimeObservation(gate,account=account,owner=owner)
+    def evidence():
+        # Refuse a changed on-disk package even when Python cached its modules.
+        report=registry.inspect(p['commit'],p['manifest_sha256'])
+        if any(report.get(k) is not True for k in ('integrity_verified','signature_verified','registered')):
+            raise PermissionError('Gold evidence source no longer verified')
+        return probe(env,SOURCE)
+    def boundary():return maintenance(account=account,owner=owner,probe=evidence)
+    reporting=ReportingSession(runtime,evidence)
+    adapter=RuntimeAdapter(p['commit'],p['manifest_sha256'],account=account,owner=owner,
+        maintenance=boundary,runtime=runtime,registry=registry,probe=evidence,review=review,reporting=reporting)
+    readonly=ReadOnlyAdapter(p['commit'],p['manifest_sha256'],evidence)
+    return Backend(RoutedAdapter(adapter,readonly,lambda:unit_state().get('WorkingDirectory')==str(BASE_ROOT/BASELINE)),
+                   gate.root/'receipts.sqlite')
+
+class RoutedAdapter:
+    """Pre-cutover replay stays observation-only; mutations use existing adapter."""
+    def __init__(self,runtime,readonly,baseline):
+        self.runtime=runtime;self.readonly=readonly;self.baseline=baseline
+    def observe(self,expected):
+        if expected.get('action')=='gold_reconcile' and self.baseline():return self.readonly.observe(expected)
+        return self.runtime.observe(expected)
+    def exclusive(self,expected):return self.runtime.exclusive(expected)
+    def apply(self,expected,**kw):return self.runtime.apply(expected,**kw)
+
+def activated_socket():
+    from gold_control_client import SOCKET,protected_socket
+    if (os.geteuid()!=0 or os.environ.get('LISTEN_PID')!=str(os.getpid()) or os.environ.get('LISTEN_FDS')!='1'):
+        raise PermissionError('exact systemd root socket activation required')
+    protected_socket()
+    sock=socket.socket(fileno=3)
+    if (sock.family!=socket.AF_UNIX or sock.type!=socket.SOCK_STREAM
+            or sock.getsockname()!=str(SOCKET) or sock.getsockopt(socket.SOL_SOCKET,socket.SO_ACCEPTCONN)!=1):
+        sock.close();raise PermissionError('unexpected control listener')
+    return sock
+
+def main():
+    import stat
+    bootstrap=Path(__file__).absolute().parent
+    if bootstrap!=Path('/opt/recover-admin-v2/bootstrap'):raise PermissionError('fixed installed bootstrap required')
+    for path in (*reversed(bootstrap.parents),bootstrap):
+        info=path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
+            raise PermissionError('protected installed bootstrap required')
+    sys.path.insert(0,str(bootstrap))
+    from gold_control_backend import serve_one
+    # The console provisioner creates the protected ledger. Startup must not
+    # silently initialize a missing database after journal loss or bad mounts.
+    from vm_release import trusted
+    from gold_runtime_gate import ROOT
+    import sqlite3
+    from contextlib import closing
+    trusted(ROOT/'receipts.sqlite')
+    with closing(sqlite3.connect((ROOT/'receipts.sqlite').as_uri()+'?mode=ro',uri=True)) as db:
+        db.execute('SELECT request_id,fingerprint,action,binding,claimed_at,result FROM gold_control_claims LIMIT 0')
+    with activated_socket() as listener:
+        backend=providers()
+        while True:
+            client,_=listener.accept()
+            with client:
+                try:serve_one(client,backend)
+                except (BrokenPipeError,ConnectionResetError,TimeoutError):pass
+
+if __name__=='__main__':main()
