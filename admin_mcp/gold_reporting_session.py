@@ -68,8 +68,13 @@ class ReportingSession:
             if db.execute('SELECT account_id FROM gold_v2_runtime_owner WHERE singleton=1').fetchall()!=[(self.account,)]:
                 raise PermissionError('reporting account ownership mismatch')
             rows=db.execute('''SELECT e.client_id,e.seed,
-                (SELECT result FROM gold_v2_episode_observations o WHERE o.client_id=e.client_id ORDER BY observed_at DESC LIMIT 1)
-                FROM gold_v2_episodes e LIMIT 10001''').fetchall()
+                o.result, CASE WHEN json_extract(o.result,'$.status')='flat_attribution_unverified'
+                               THEN o.evidence ELSE NULL END
+                FROM gold_v2_episodes e LEFT JOIN gold_v2_episode_observations o
+                  ON o.client_id=e.client_id AND o.observed_at=(
+                    SELECT MAX(x.observed_at) FROM gold_v2_episode_observations x
+                    WHERE x.client_id=e.client_id)
+                LIMIT 10001''').fetchall()
         if len(rows)>10000:raise ValueError('bounded reporting history required')
         return rows
 
@@ -154,4 +159,7 @@ class ReportingSession:
         ready=result['numbering_complete'] and result['historical_unresolved_count']==0
         empty=(result['numbered_trade_count']==0 and not result['episodes'] and ready and result['current_unresolved_outcome_count']==0)
         return dict(result,reporting_digest=digest,next_trade_number=result['numbered_trade_count']+1 if ready else None,
-            session_pnl='0' if empty else None,pnl_basis='verified_empty_session' if empty else 'use_existing_trade_accounting')
+            session_pnl='0' if empty else None,
+            pnl_basis=('verified_empty_session' if empty else
+                       'attribution_warning_unverified' if result.get('current_attribution_warning_count')
+                       else 'use_existing_trade_accounting'))
