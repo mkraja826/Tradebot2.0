@@ -42,7 +42,8 @@ def providers():
     sys.path.insert(0,str(STAGING_ROOT/p['commit']/'package'))
     from recover_trading.gold_v2_runtime import config
     names=('RECOVER_GOLD_V2_ACCOUNT','RECOVER_BTC_ACCOUNT','RECOVER_MAIN_ACCOUNT',
-           'RECOVER_GOLD_DEMO_KEY','RECOVER_GOLD_DEMO_SECRET','RECOVER_GOLD_V2_ALLOCATION')
+           'RECOVER_GOLD_DEMO_KEY','RECOVER_GOLD_DEMO_SECRET','RECOVER_GOLD_V2_ALLOCATION',
+           'RECOVER_BTC_DEMO_KEY') # Existing config checks distinct keys; no BTC client is created.
     env={k:os.environ[k] for k in names if k in os.environ}
     account,_,_,_,_,_=config(env)
     owner=pwd.getpwnam('recovertrading').pw_uid
