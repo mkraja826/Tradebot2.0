@@ -1,0 +1,84 @@
+"""Offline parity against the exact, pinned Gold V2.1 scorer, not a stub."""
+import hashlib
+import importlib.util
+import itertools
+import os
+from pathlib import Path
+import unittest
+from policy_preview import preview, RETAINED, NEW, EXCLUDED
+
+BASELINE_BLOB = "6921d9db228bc3ceac46c521b1be9b304958563d"
+DEFAULT = Path(__file__).resolve().parents[2] / "releases/gold-management-amendment/source/recover_trading/gold_v21_scoring.py"
+
+
+def load_scorer():
+    path = Path(os.environ.get("GOLD_V21_SCORER_FILE", str(DEFAULT)))
+    data = path.read_bytes()
+    digest = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+    if digest != BASELINE_BLOB:
+        raise AssertionError("baseline scorer blob mismatch")
+    spec = importlib.util.spec_from_file_location("pinned_gold_v21_scoring", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.score
+
+
+SCORE = load_scorer()
+FAMILIES = sorted(RETAINED)
+DIRECTIONS = ("LONG", "SHORT")
+
+
+def candidate(family, direction):
+    return dict(family=family, direction=direction)
+
+
+def policy(modes=("enabled",)*3):
+    return dict(version="gold-v22-policy.1", revision=5,
+                modes={**dict(zip(FAMILIES,modes)), **dict.fromkeys(NEW,"shadow")})
+
+
+def report(rows, higher=1, mid=1, macro="observed"):
+    return dict(symbol="XAUTUSD", status="observed", entry_policy="gold-v21-entry.1",
+                features={3600:{"direction":higher},900:{"direction":mid}},
+                macro_context=macro, candidates=rows)
+
+
+class ActualScorerParity(unittest.TestCase):
+    def test_exhaustive_retained_candidate_projection(self):
+        pairs = list(itertools.product(FAMILIES,DIRECTIONS))
+        noise = [candidate(f,d) for f in sorted(NEW|EXCLUDED) for d in DIRECTIONS]
+        count = 0
+        for modes in itertools.product(("enabled","shadow","paused"),repeat=3):
+            p = policy(modes)
+            for bits in itertools.product((False,True),repeat=6):
+                rows = [candidate(f,d) for (f,d),on in zip(pairs,bits) if on]
+                expected = [r for r in rows if p["modes"][r["family"]]=="enabled"]
+                for higher,mid,macro in itertools.product((-1,0,1),(-1,0,1),("observed","missing")):
+                    out = preview(report(rows+noise,higher,mid,macro),p,SCORE)
+                    self.assertEqual(out["score"], SCORE(report(expected,higher,mid,macro)))
+                    self.assertEqual(out["execution_effect"],"none")
+                    count += 1
+        self.assertEqual(count,31104)
+
+    def test_reporting_warning_does_not_change_score(self):
+        r = report([candidate(FAMILIES[0],"LONG")]); p=policy()
+        before = preview(r,p,SCORE)
+        r["analytics"] = {"severity":"warning", "verified_net_pnl":None}
+        self.assertEqual(preview(r,p,SCORE),before)
+        self.assertTrue(before["score"]["eligible"])
+
+    def test_invalid_timeframe_evidence_remains_ineligible(self):
+        r=report([candidate(FAMILIES[0],"LONG")],higher=2)
+        self.assertFalse(preview(r,policy(),SCORE)["score"]["eligible"])
+
+    def test_duplicate_family_does_not_inflate_score(self):
+        r = candidate(FAMILIES[0],"LONG")
+        self.assertEqual(preview(report([r,r]),policy(),SCORE)["score"],
+                         preview(report([r]),policy(),SCORE)["score"])
+
+    def test_new_promotion_rejected(self):
+        p=policy();p["modes"][next(iter(NEW))]="enabled"
+        self.assertEqual(preview(report([]),p,SCORE)["status"],"invalid_policy")
+
+
+if __name__=="__main__": unittest.main()
