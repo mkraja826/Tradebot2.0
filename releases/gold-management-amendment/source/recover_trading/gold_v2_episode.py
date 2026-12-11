@@ -32,16 +32,20 @@ def client_id(boundary):
 from fractions import Fraction
 
 def weighted_price_matches(weighted,filled,reported):
-    """Accept exact values or rounding at the exchange's 18+ decimal precision.
-    No tick-size or relative price tolerance; preserve exact position/receipt match.
+    """Accept exchange rounding, independent of its reported decimal count.
+
+    Bound rounding to half the reported quantum and an absolute 1e-8 USD
+    ceiling; material price discrepancies remain evidence failures.
     """
     exact=weighted/Fraction(filled)
     actual=Fraction(reported)
     if exact==actual:return True
     exponent=reported.as_tuple().exponent
-    if exponent > -18:return False
-    quantum=Fraction(1,10**(-exponent))
-    return abs(exact-actual)<=quantum/2
+    if exponent >= 0:
+        quantum=Fraction(10**exponent)
+    else:
+        quantum=Fraction(1,10**(-exponent))
+    return abs(exact-actual)<=min(quantum/2,Fraction(1,10**8))
 
 def reconcile(seed,receipt,fills,reductions,snapshot,*,now,complete):
     """Replay a complete post-anchor fill slice from trusted exchange reads.
@@ -116,8 +120,12 @@ def reconcile(seed,receipt,fills,reductions,snapshot,*,now,complete):
             if v["bracket_state"]!="no_orders_observed":return out("residual_orders_unverified")
             return out("closed" if filled else "terminal_no_fill",size=0,fill_ids=sorted(seen))
         avg=d(receipt["average_fill_price"])
-        if avg<=0 or not weighted_price_matches(weighted,filled,avg) or d(v["entry_price"])!=avg:
+        position_avg=d(v["entry_price"])
+        if (avg<=0 or position_avg<=0
+                or not weighted_price_matches(weighted,filled,avg)
+                or not weighted_price_matches(weighted,filled,position_avg)):
             return out("entry_price_unverified")
+        price_warning=(Fraction(avg)!=weighted/Fraction(filled) or avg!=position_avg)
         if v["bracket_state"]!="matching_legs_observed" or len(snapshot["active_orders"])!=2:
             return out("bracket_coverage_unverified")
         if any(o.get("stop_trigger_method")!="mark_price" for o in snapshot["active_orders"]):
@@ -140,9 +148,42 @@ def reconcile(seed,receipt,fills,reductions,snapshot,*,now,complete):
         return out("owned_open",size=int(quantity),initial_filled_size=int(filled),
                    entry_price=str(avg),initial_stop=str(initial_sl),initial_target=str(initial_tp),
                    client_id=cid,identity=ident,view=v,reduced=reduced,
-                   first_full_bar_close=(int(last_entry)//300+2)*300,fill_ids=sorted(seen))
+                   first_full_bar_close=(int(last_entry)//300+2)*300,fill_ids=sorted(seen),
+                   **({"price_precision_warning":True} if price_warning else {}))
     except (KeyError,TypeError,ValueError,ArithmeticError,AttributeError):
         return out("invalid_evidence")
+
+FLAT_ATTRIBUTION_WARNING="flat_attribution_unverified"
+
+def flat_attribution_warning(seed,receipt,fills,snapshot,result,*,now,complete):
+    """Separate verified zero current exposure from unverified historical attribution.
+
+    This disposition is not a reconciled close or proof of a financial outcome.
+    Only the authenticated controller's complete, fresh broker evidence may
+    establish it; no pending entry or missing account identity is accepted.
+    """
+    if result.get("status")!="unattributed_fill" or complete is not True:
+        return result
+    try:
+        account=seed.get("account_id")
+        if not isinstance(account,str) or not account.isdigit() or str(receipt.get("user_id"))!=account:
+            return result
+        if receipt.get("state") not in ("closed","cancelled","canceled"):
+            return result
+        if snapshot.get("positions")!=[] or snapshot.get("active_orders")!=[]:
+            return result
+        view=observe(snapshot,SYMBOL,now)
+        if view["position_state"]!="flat" or view["bracket_state"]!="no_orders_observed":
+            return result
+        recent=[timestamp(f["created_at"]) for f in fills
+                if timestamp(f["created_at"])>=seed["flat_observed_at"]]
+        if not recent or view["observed"]<max(recent):
+            return result
+        return {**result,"status":FLAT_ATTRIBUTION_WARNING,
+                "historical_status":"unattributed_fill","attribution_verified":False,
+                "current_exposure":"verified_flat","size":0}
+    except (KeyError,TypeError,ValueError,ArithmeticError,AttributeError):
+        return result
 
 class EpisodeJournal:
     """Local append-only evidence journal; never submits exchange requests."""
@@ -180,9 +221,11 @@ class EpisodeJournal:
             if old and now<=old[0]:
                 if now==old[0] and evidence==old[1]:return json.loads(old[2])
                 raise ValueError("nonmonotonic_or_conflicting_observation")
-            if old and json.loads(old[2])["status"] in ("closed","terminal_no_fill","terminal_no_submission"):
+            if old and json.loads(old[2])["status"] in ("closed","terminal_no_fill","terminal_no_submission",FLAT_ATTRIBUTION_WARNING):
                 raise ValueError("terminal_episode")
-            result=reconcile(json.loads(row[0]),receipt,fills,reductions,snapshot,now=now,complete=complete)
+            seed=json.loads(row[0])
+            result=reconcile(seed,receipt,fills,reductions,snapshot,now=now,complete=complete)
+            result=flat_attribution_warning(seed,receipt,fills,snapshot,result,now=now,complete=complete)
             if result["status"]=="owned_open":
                 prior=self.db.execute("SELECT result FROM gold_v2_episode_observations WHERE client_id=? ORDER BY observed_at DESC",(cid,)).fetchall()
                 for (raw,) in prior:
