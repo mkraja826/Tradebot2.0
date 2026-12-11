@@ -23,6 +23,8 @@ class StoppedPreflightTests(unittest.TestCase):
         a.account=self.c.adapter.account;a.clock=self.c.adapter.clock
         a.source=f.src;a.destination=f.dest;a.ledger=self.c.backend.ledger
         a.held=self.c.adapter.held;a.journals=self.c.adapter.journals
+        # Exercise the real evidence predicate on the lightweight adapter fixture.
+        a.maintenance_evidence=lambda raw:RuntimeAdapter.maintenance_evidence(a,raw)
         a.scope=lambda expected:self.c.adapter.scope(expected)
         a.selector_state=lambda:RuntimeAdapter.selector_state(a)
         a.review=SimpleNamespace(inspect=lambda base:dict(independent_review_verified=True,deployment_authorized=False,execution_effect="none",review_sha256="a"*64))
