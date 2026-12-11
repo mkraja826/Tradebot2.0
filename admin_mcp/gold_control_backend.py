@@ -15,7 +15,7 @@ import re
 import stat
 from pathlib import Path
 from contextlib import closing,contextmanager
-from gold_control_client import CHECKS,MUTATIONS,EFFECTS,binding,hex_value,unique
+from gold_control_client import CHECKS,MUTATIONS,EFFECTS,binding,hex_value,unique,checks_for
 from vm_release import trusted
 
 HOST_LEDGER=Path("/var/lib/recover-admin-host/receipts.sqlite")
@@ -305,11 +305,11 @@ class RuntimeAdapter(MaintenanceAdapter):
     the entry pause through startup, reconciliation and reporting initialization.
     """
     def __init__(self,*args,runtime,registry,probe,review=None,reporting=None,ledger=None,
-                 unit_dir=None,release_trust=trusted,release_directory=None,startup_seconds=90,amendment_policy=None,**kw):
+                 unit_dir=None,release_trust=trusted,release_directory=None,startup_seconds=90,amendment_policy=None,current_probe=None,**kw):
         super().__init__(*args,**kw)
         from gold_release_switch import UNIT_DIR
         from gold_release_registry import protected_directory
-        self.runtime=runtime;self.registry=registry;self.probe=probe
+        self.runtime=runtime;self.registry=registry;self.probe=probe;self.current_probe=current_probe
         self.review=review;self.reporting=reporting
         self.amendment_policy=None
         if amendment_policy is not None:
@@ -732,7 +732,8 @@ class RuntimeAdapter(MaintenanceAdapter):
         return dict(execution_effect=EFFECTS[expected['action']],postcondition_verified=True)
 
     def live_capture(self,expected,*,inspector=None):
-        from gold_maintenance_boundary import flat_evidence
+        from gold_maintenance_boundary import flat_evidence,current_flat_evidence
+        from gold_release_registry import FLAT_HISTORY_REVIEW_POLICY
         from gold_release_switch import release_name
         self.scope(expected)
         release=self.release_report()
@@ -741,11 +742,19 @@ class RuntimeAdapter(MaintenanceAdapter):
         if selected is not self.runtime and expected['action'] not in ('gold_entry_pause','gold_reconcile'):
             raise PermissionError('candidate runtime required')
         inspect=selected.inspect if inspector is None else inspector
-        first=inspect();raw=self.probe()
+        current_only=(getattr(self,'amendment_policy',None)==FLAT_HISTORY_REVIEW_POLICY
+            and expected['action'] in ('gold_entry_pause','gold_resume','gold_postdeploy_verify'))
+        first=inspect()
+        if current_only:
+            if not callable(getattr(self,'current_probe',None)):
+                raise PermissionError('current broker evidence provider unavailable')
+            raw=self.current_probe()
+        else:
+            raw=self.probe()
         wanted=dict(symbol='XAUTUSD',environment='demo',journal_read_only=True,broker_requests='GET only',
             operation_authorized=False,execution_effect='none',demo_identity_verified=True,
             account_identity_sha256=hashlib.sha256(self.account.encode()).hexdigest(),
-            broker_snapshot_unchanged=True,active_orders_complete=True,complete_fill_history=True)
+            broker_snapshot_unchanged=True,active_orders_complete=True)
         if (type(raw) is not dict or any(type(raw.get(k)) is not type(v) or raw[k]!=v for k,v in wanted.items())
                 or type(raw.get('observed_at')) is not int or not 0<=int(self.clock())-raw['observed_at']<=30
                 or any(type(raw.get(k)) is not int or raw[k]!=0 for k in ('unresolved_order_count','pending_management_count'))):
@@ -754,7 +763,10 @@ class RuntimeAdapter(MaintenanceAdapter):
             and type(raw.get('outstanding_episodes_after_read')) is int and raw['outstanding_episodes_after_read']==1
             and raw.get('recovery_replay_status')=='owned_open' and raw.get('position_state') in ('long','short')
             and raw.get('bracket_state')=='matching_legs_observed')
-        if not (flat_evidence(raw,self.clock) or owned):raise PermissionError('position management evidence unverified')
+        flat=current_flat_evidence(raw,self.clock) if current_only else flat_evidence(raw,self.clock)
+        # Open exposure still needs the full existing protective-management proof.
+        owned=owned and raw.get('complete_fill_history') is True
+        if not (flat or owned):raise PermissionError('position management evidence unverified')
         broker=hex_value(raw.get('broker_evidence_digest'),64)
         after=inspect()
         if any(first.get(k)!=after.get(k) for k in ('process_id','process_start_ticks','gate')):
@@ -763,12 +775,12 @@ class RuntimeAdapter(MaintenanceAdapter):
             raise PermissionError('runtime identity unverified')
         base=hex_value(release.get('base_manifest_sha256'),64);review_digest=None;reporting_digest=None
         if expected['action']=='gold_resume':
-            if (raw['outstanding_episodes']!=0 or not flat_evidence(raw,self.clock)
+            if (raw['outstanding_episodes']!=0 or not flat
                     or after['gate']['paused'] is not True or after.get('controller_status') not in
                     ('entry_scanning_paused','entry_boundary_already_observed','no_candidate')
-                    or raw.get('journal_reconciliation_verified') is not True
+                    or (not current_only and raw.get('journal_reconciliation_verified') is not True)
                     or self.review is None or self.reporting is None):
-                raise PermissionError('reconciled paused runtime and reviewed reporting session required')
+                raise PermissionError('verified flat paused runtime and reviewed reporting session required')
             review=self.review_report(release)
             review_digest=hex_value(review.get('review_sha256'),64)
             session=self.reporting.inspect()
@@ -782,10 +794,14 @@ class RuntimeAdapter(MaintenanceAdapter):
         identity={k:after[k] for k in ('process_id','process_start_ticks','gate')}
         evidence=digest(dict(runtime=identity,broker=broker,base_manifest=base,review=review_digest,
                              reporting=reporting_digest,commit=self.commit,manifest=self.manifest))
-        checks={k:True for k in CHECKS[expected['action']]}
+        checks={k:True for k in checks_for(expected)}
         if expected['action'] in ('gold_reconcile','gold_postdeploy_verify') and raw.get('journal_reconciliation_verified') is not True:
             for key in ('journal_consistency','reconciled'):
                 if key in checks:checks[key]=False
+        if expected['action']=='gold_reconcile':
+            # Diagnostic endpoint remains truthful even when historical attribution is incomplete.
+            checks['complete_exchange_history']=raw.get('complete_fill_history') is True
+            checks['historical_attribution']=raw.get('recovery_replay_status') in ('owned_open','closed','terminal_no_fill','no_outstanding_episodes') and raw.get('complete_fill_history') is True
         return dict(checks=checks,evidence_digest=evidence,runtime=identity,account=raw)
 
     def observe(self,expected):
@@ -914,7 +930,7 @@ class Backend:
         if type(raw) is not dict or set(raw)!={"checks","evidence_digest"}:
             raise ValueError("invalid adapter observation")
         checks=raw["checks"]
-        if type(checks) is not dict or set(checks)!=set(CHECKS[expected["action"]]) or any(type(v) is not bool for v in checks.values()):
+        if type(checks) is not dict or set(checks)!=set(checks_for(expected)) or any(type(v) is not bool for v in checks.values()):
             raise ValueError("invalid adapter checks")
         hex_value(raw["evidence_digest"],64)
         return dict(expected,observed_at=int(self.clock()),state_digest=digest(dict(expected,**raw)),
