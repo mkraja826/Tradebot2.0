@@ -11,6 +11,28 @@ import time
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from decimal import Decimal,InvalidOperation
+
+def position_identity(rows):
+    """Bind every broker position field except the changing market quote.
+
+    Reconciliation still receives the full authenticated snapshots. Quantity,
+    owner, entry cost, margin and every unknown field remain in this identity.
+    A changing mark must not invalidate a pause while exposure is unchanged.
+    """
+    if type(rows) is not list:raise ValueError('position list required')
+    result=[]
+    for row in rows:
+        if type(row) is not dict:raise ValueError('position object required')
+        if 'mark_price' in row:
+            value=row['mark_price']
+            try:
+                mark=Decimal(str(value))
+                if type(value) not in (int,float,str) or not mark.is_finite() or mark<=0:
+                    raise ValueError('invalid position mark')
+            except InvalidOperation:raise ValueError('invalid position mark') from None
+        result.append({k:v for k,v in row.items() if k!='mark_price'})
+    return result
 
 def probe(env,root):
     from recover_trading.broker import DeltaDemo,DEMO_API,BrokerError
@@ -114,7 +136,7 @@ def probe(env,root):
             # Observation wall-clock fields are checked for freshness separately
             # and must not invalidate an otherwise identical approval binding.
             evidence=dict(account=account,product_id=pid,seed=seed,receipt=receipt,
-                          fills=fills,reductions=reductions,positions=end["positions"],
+                          fills=fills,reductions=reductions,positions=position_identity(end["positions"]),
                           active_orders=end["active_orders"])
             out["broker_evidence_digest"]=hashlib.sha256(json.dumps(evidence,sort_keys=True,
                 separators=(",",":"),allow_nan=False).encode()).hexdigest()
@@ -124,14 +146,14 @@ def probe(env,root):
             if not seeds:
                 out['recovery_replay_status']='no_outstanding_episodes'
                 out['journal_reconciliation_verified']=out['outstanding_episodes_after_read']==0 and complete is True
-                evidence=dict(account=account,product_id=pid,fills=fills,positions=end['positions'],
+                evidence=dict(account=account,product_id=pid,fills=fills,positions=position_identity(end['positions']),
                               active_orders=end['active_orders'],outstanding_episodes=0)
                 out['broker_evidence_digest']=hashlib.sha256(json.dumps(evidence,sort_keys=True,
                     separators=(',',':'),allow_nan=False).encode()).hexdigest()
         v=observe(end,"XAUTUSD",int(time.time()))
         out.update(position_state=v["position_state"],bracket_state=v["bracket_state"],
                    active_orders_complete=end["active_orders_complete"],
-                   broker_snapshot_unchanged=(start["positions"]==end["positions"] and start["active_orders"]==end["active_orders"]
+                   broker_snapshot_unchanged=(position_identity(start["positions"])==position_identity(end["positions"]) and start["active_orders"]==end["active_orders"]
                                              and start["active_orders_complete"]==end["active_orders_complete"]),
                    observed_at=int(time.time()))
         return out
