@@ -50,7 +50,7 @@ def _open_journal(root,name):
     return db
 
 
-def probe(env,root):
+def probe(env,root,*,current_flat_only=False):
     from recover_trading.broker import DeltaDemo,DEMO_API,BrokerError
     from recover_trading.gold_v2_runtime import config
     from recover_trading.gold_v2_controller import verify_account,outstanding,VERSION
@@ -101,6 +101,27 @@ def probe(env,root):
                  exclusive_controller_verified=False,operation_authorized=False,execution_effect="none")
         out["unresolved_order_count"]=orders.execute("SELECT count(*) FROM orders WHERE status IN ('submitting','unknown')").fetchone()[0]
         out["pending_management_count"]=orders.execute("SELECT count(*) FROM management_attempts WHERE symbol='XAUTUSD' AND status IN ('attempting','outcome_unverified','partial_result_unverified')").fetchone()[0]
+        if current_flat_only and not start["positions"] and not start["active_orders"] and start["active_orders_complete"] is True:
+            # Current exposure is independent of historical replay.
+            end=snapshot()
+            v=observe(end,"XAUTUSD",int(time.time()))
+            after=outstanding(episodes)
+            out.update(position_state=v["position_state"],bracket_state=v["bracket_state"],
+                active_orders_complete=end["active_orders_complete"],
+                broker_snapshot_unchanged=(position_identity(start["positions"])==position_identity(end["positions"])
+                    and start["active_orders"]==end["active_orders"]
+                    and start["active_orders_complete"]==end["active_orders_complete"]),
+                outstanding_episodes_after_read=len(after),observed_at=int(time.time()),
+                historical_replay_skipped=True,complete_fill_history=False,
+                recovery_replay_status="historical_replay_not_attempted",
+                journal_reconciliation_verified=False)
+            evidence=dict(account=account,product_id=pid,positions=position_identity(end["positions"]),
+                active_orders=end["active_orders"],active_orders_complete=end["active_orders_complete"],
+                outstanding_episodes=len(seeds),unresolved_order_count=out["unresolved_order_count"],
+                pending_management_count=out["pending_management_count"])
+            out["broker_evidence_digest"]=hashlib.sha256(json.dumps(evidence,sort_keys=True,
+                separators=(",",":"),allow_nan=False).encode()).hexdigest()
+            return out
         fills=[];complete=False
         if len(seeds)<=1:
             raw,complete=pages(broker.fills_page,pid)

@@ -43,7 +43,29 @@ COMBINED_REVIEW_POLICY = {
     "public_key_sha256": None
 }
 
+# Exact chained amendment, not an authorization to install or resume.
+FLAT_HISTORY_REVIEW_POLICY = {
+    "version": 3,
+    "symbol": "XAUTUSD",
+    "environment": "demo",
+    "commit": "f6950d60adebae02bc16f08b37afb90bc3046d1c",
+    "manifest_sha256": "2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb",
+    "base_release": "gold-v21-consolidated-bfb51cca0349ed4739e640957e09fbd35f5791a4",
+    "base_manifest_sha256": "65cd0f23660513fd7361bc583ffeb637a62618bf1067c8be438e1e9e689af4da",
+    "base_composite_commit": "bfb51cca0349ed4739e640957e09fbd35f5791a4",
+    "patch_blobs": {
+        "recover_trading/gold_v2_controller.py": "1bee3bcde5eee0d395cd99f738552e0da14a118e",
+        "recover_trading/gold_v2_episode.py": "0e3b9fb9f1fef56c6720980577bc79df30da6838",
+        "tests/test_gold_v2_episode.py": "ccc6f525238b15ba569dd6ba49defea2b39cde2e"
+    },
+    "public_key_sha256": None
+}
+
 def amendment_paths(p):
+    if p.get("commit") == FLAT_HISTORY_REVIEW_POLICY["commit"]:
+        if p != FLAT_HISTORY_REVIEW_POLICY:
+            raise ValueError("exact flat history review profile required")
+        return set(FLAT_HISTORY_REVIEW_POLICY["patch_blobs"])
     if p.get("commit") == COMBINED_REVIEW_POLICY["commit"]:
         if p != COMBINED_REVIEW_POLICY:
             raise ValueError("exact combined review profile required")
@@ -139,6 +161,8 @@ def verify_amendment_package(base,candidate,p,*,trust=trusted):
     """Verify a narrow amendment against the exact prior inventory."""
     validate_amendment_policy(p,p["commit"],p["manifest_sha256"])
     paths=amendment_paths(p)
+    if p==FLAT_HISTORY_REVIEW_POLICY:
+        return verify_flat_history_package(base,candidate,p,trust=trust)
     oldraw=bounded(base/"composite-review-manifest.json",65536,trust)
     raw=bounded(candidate/"management-amendment-manifest.json",65536,trust)
     if sha(oldraw)!=p["base_manifest_sha256"] or sha(raw)!=p["manifest_sha256"]:
@@ -180,6 +204,49 @@ def verify_amendment_package(base,candidate,p,*,trust=trusted):
             elif not path.is_dir():raise ValueError('unexpected file type')
         if actual!=set(inventory)|{manifest_name}:raise ValueError('unlisted amendment pair file')
     return raw,len(before),len(after)
+
+def verify_flat_history_package(base,candidate,p,*,trust=trusted):
+    """Verify only the exact new Gold demo review; never authorize deployment."""
+    if p != FLAT_HISTORY_REVIEW_POLICY:
+        raise PermissionError("unapproved flat history profile")
+    oldname="management-amendment-manifest.json"
+    newname="flat-history-review-manifest.json"
+    oldraw=bounded(base/oldname,65536,trust)
+    raw=bounded(candidate/newname,65536,trust)
+    if sha(oldraw)!=p["base_manifest_sha256"] or sha(raw)!=p["manifest_sha256"]:
+        raise ValueError("flat history manifest digest mismatch")
+    old,new=decode(oldraw),decode(raw)
+    if (old.get("review_commit")!=p["base_composite_commit"]
+            or old.get("symbol")!="XAUTUSD" or old.get("scope")!="demo_only"
+            or old.get("state")!="unsigned_management_amendment_review_only"):
+        raise ValueError("flat history baseline identity mismatch")
+    expected=dict(schema_version=1,state="unsigned_offline_review_only",
+        symbol="XAUTUSD",scope="demo_only",base_release=p["base_release"],
+        base_manifest_sha256=p["base_manifest_sha256"],
+        candidate_source_commit=p["commit"],changed_paths=sorted(p["patch_blobs"]),
+        signature_verified=False,deployment_authorized=False)
+    if (type(new) is not dict or set(new)!=set(expected)|{"sha256"}
+            or any(type(new[k]) is not type(v) or new[k]!=v for k,v in expected.items())):
+        raise ValueError("flat history manifest binding mismatch")
+    before,after=old["sha256"],new["sha256"]
+    paths=set(p["patch_blobs"])
+    if (type(before) is not dict or type(after) is not dict or len(before)!=166
+            or set(before)!=set(after) or {k for k in before if before[k]!=after[k]}!=paths):
+        raise ValueError("unexpected flat history inventory change")
+    for location,inventory,name in ((base,before,oldname),(candidate,after,newname)):
+        actual=set()
+        for entry in location.rglob("*"):
+            if entry.is_symlink():raise ValueError("symlink forbidden")
+            if entry.is_file():actual.add(entry.relative_to(location).as_posix())
+            elif not entry.is_dir():raise ValueError("unexpected file type")
+        if actual!=set(inventory)|{name}:raise ValueError("unlisted flat history file")
+        for filename,digest in inventory.items():
+            payload=bounded(location/source_path(filename),2*1024*1024,trust)
+            if sha(payload)!=hex_value(digest,64):raise ValueError("flat history file mismatch")
+            if location==candidate and filename in paths and blob(payload)!=p["patch_blobs"][filename]:
+                raise ValueError("flat history blob mismatch")
+    return raw,len(before),len(after)
+
 
 def verify_package(base,candidate,p,*,trust=trusted):
     oldraw=bounded(base/"management-window-manifest.json",65536,trust)
