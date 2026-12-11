@@ -22,7 +22,7 @@ CHECKS={
     "gold_checkpoint":BASE+("entry_paused","safe_checkpoint","journal_consistency"),
     "gold_release_deploy":BASE+("entry_paused","protective_management","complete_checkpoint","independent_review","rollback_ready","release_verified"),
     "gold_release_rollback":BASE+("entry_paused","protective_management","journal_compatibility","prior_release_verified","rollback_ready","independent_review"),
-    "gold_resume":BASE+("entry_paused","protective_management","journal_consistency","reconciled","release_verified","independent_review","operating_window"),
+    "gold_resume":BASE+("entry_paused","protective_management","journal_consistency","reconciled","release_verified","independent_review","operating_window","reporting_session"),
     "gold_reconcile":("demo_account","state_fresh","complete_exchange_history","historical_attribution","journal_consistency"),
     "gold_postdeploy_verify":BASE+("runtime_release_verified","protective_management","entry_control","journal_consistency","reconciled"),
 }
@@ -59,7 +59,11 @@ def transport(method,**fields):
     request=json.dumps(dict(method=method,**fields),sort_keys=True,separators=(",",":"),allow_nan=False).encode()
     if len(request)>8192:raise ValueError("oversized request")
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
-        sock.settimeout(5 if method!="execute" else 120)
+        # Fresh authenticated history is required by both observation and plan.
+        # Waiting longer changes no authorization, state binding or retry rule.
+        if fields.get("action") in ('gold_checkpoint','gold_release_deploy','gold_release_rollback'):timeout=360 if method=="execute" else 60
+        else:timeout=120 if method=="execute" else (60 if fields.get("action") in (*READS,*MUTATIONS) else 5)
+        sock.settimeout(timeout)
         sock.connect(str(SOCKET))
         peer=sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize("3i"))
         if struct.unpack("3i",peer)[1]!=0:raise PermissionError("wrong Gold backend identity")
@@ -117,9 +121,12 @@ class Control:
         expected=dict(binding(action,commit_sha,manifest_sha256),state_digest=hex_value(state_digest,64),
                       request_id=hex_value(request_id,64),fingerprint=hex_value(fingerprint,64))
         raw=self.call("execute",**expected)
-        if (type(raw) is not dict or set(raw)!=set(expected)|{"status","execution_effect","postcondition_verified"}
+        fields=set(expected)|{"status","execution_effect","postcondition_verified"}
+        if action=='gold_checkpoint':fields.add('checkpoint_manifest_sha256')
+        if (type(raw) is not dict or set(raw)!=fields
                 or any(raw[k]!=v for k,v in expected.items())
                 or raw["status"]!="succeeded" or raw["execution_effect"]!=EFFECTS[action]
                 or raw["postcondition_verified"] is not True):
             raise RuntimeError("Gold execution outcome unconfirmed; do not replay")
+        if action=='gold_checkpoint':hex_value(raw['checkpoint_manifest_sha256'],64)
         return raw

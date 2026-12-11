@@ -1,5 +1,5 @@
 """Disposable integration of existing lock, checkpoint and release selector."""
-import os,fcntl,time,tempfile,sqlite3,unittest
+import os,fcntl,time,tempfile,sqlite3,unittest,hashlib
 from pathlib import Path
 from contextlib import closing
 from gold_maintenance_boundary import maintenance
@@ -27,6 +27,7 @@ class MaintenanceTests(unittest.TestCase):
         self.selector=self.unit/SELECTOR;self.selector.write_bytes(render(self.releases,BASELINE))
         self.current=BASELINE;self.active=False;self.writer=False
         self.raw=dict(symbol="XAUTUSD",environment="demo",journal_read_only=True,broker_requests="GET only",
+                      account_identity_sha256=hashlib.sha256(b'123').hexdigest(),
                       operation_authorized=False,execution_effect="none",demo_identity_verified=True,
                       broker_snapshot_unchanged=True,active_orders_complete=True,position_state="flat",bracket_state="no_orders_observed",
                       unresolved_order_count=0,pending_management_count=0,outstanding_episodes=1,
@@ -74,3 +75,39 @@ class MaintenanceTests(unittest.TestCase):
         with self.boundary() as check:
             self.lock.unlink();self.lock.touch(mode=0o600)
             with self.assertRaises(PermissionError):check()
+    def test_verified_evidence_cleared_on_failed_recheck(self):
+        with self.boundary() as check:
+            self.assertEqual(check.evidence['position_state'],'flat')
+            self.assertTrue(check.local_check())
+            self.writer=True
+            self.assertFalse(check())
+            self.assertIsNone(check.evidence)
+    def test_reconciled_empty_runtime_keeps_maintenance_available(self):
+        self.raw.update(outstanding_episodes=0,outstanding_episodes_after_read=0,
+                        recovery_replay_status='no_outstanding_episodes')
+        with self.boundary() as check:self.assertTrue(check())
+        self.raw['complete_fill_history']=False
+        with self.assertRaises(PermissionError):
+            with self.boundary():pass
+    def test_empty_count_does_not_replace_terminal_evidence(self):
+        self.raw.update(outstanding_episodes=0,outstanding_episodes_after_read=0)
+        with self.assertRaises(PermissionError):
+            with self.boundary():pass
+    def test_other_demo_account_is_not_gold_ownership(self):
+        self.raw['account_identity_sha256']=hashlib.sha256(b'456').hexdigest()
+        with self.assertRaises(PermissionError):
+            with self.boundary():pass
+    def test_proof_reuse_is_scoped_fresh_and_final_can_force_new_get(self):
+        clock=[int(time.time())];calls=[0]
+        def probe():
+            calls[0]+=1
+            return dict(self.raw,observed_at=clock[0])
+        def context():
+            return maintenance(account='123',owner=os.geteuid(),probe=probe,source=self.src,locks=self.locks,
+                call=self.call,scan=lambda _:self.writer,clock=lambda:clock[0])
+        with context() as check:
+            self.assertTrue(check());self.assertEqual(calls[0],1)
+            clock[0]+=31;self.assertTrue(check());self.assertEqual(calls[0],2)
+            self.assertTrue(check.fresh());self.assertEqual(calls[0],3)
+        with context() as check:
+            self.assertEqual(calls[0],4)

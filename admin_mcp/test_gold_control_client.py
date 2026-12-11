@@ -1,4 +1,7 @@
 import unittest
+import struct
+from unittest.mock import MagicMock,patch
+import gold_control_client as client
 from gold_control_client import Control,CHECKS,MUTATIONS,EFFECTS,binding
 from host_operation_spec import validate
 
@@ -44,7 +47,8 @@ class Tests(unittest.TestCase):
             def fake(method,**k):
                 calls.append(method)
                 if method=="plan":return observation(k["action"])
-                return dict(k,status="succeeded",execution_effect=EFFECTS[action],postcondition_verified=True)
+                artifact={'checkpoint_manifest_sha256':'d'*64} if action=='gold_checkpoint' else {}
+                return dict(k,status="succeeded",execution_effect=EFFECTS[action],postcondition_verified=True,**artifact)
             r=Control(call=fake,clock=lambda:NOW).execute(action,C,M,S,request_id=R,fingerprint=F)
             self.assertTrue(r["postcondition_verified"]);self.assertEqual(calls,["plan","execute"])
     def test_bad_receipt(self):
@@ -55,3 +59,25 @@ class Tests(unittest.TestCase):
             return dict(k,status="succeeded",execution_effect="entry_resume_verified",postcondition_verified=False)
         with self.assertRaises(RuntimeError):Control(call=fake,clock=lambda:NOW).execute("gold_resume",C,M,S,request_id=R,fingerprint=F)
         self.assertEqual(calls,["plan","execute"])
+
+    def test_readonly_transport_timeout_is_scoped(self):
+        for method,action,expected in (
+            ("observe","gold_reconcile",60),
+            ("observe","gold_postdeploy_verify",60),
+            ("observe","gold_resume",60),
+            ("plan","gold_resume",60),
+            ("execute","gold_resume",120),
+            ("execute","gold_checkpoint",360),
+            ("execute","gold_release_deploy",360),
+            ("execute","gold_release_rollback",360),
+            ("plan","gold_checkpoint",60),
+            ("observe","gold_checkpoint",60),
+        ):
+            with self.subTest(method=method,action=action):
+                sock=MagicMock()
+                sock.__enter__.return_value=sock
+                sock.getsockopt.return_value=struct.pack("3i",1,0,0)
+                sock.recv.return_value=b'{"fixture":true}\n'
+                with patch.object(client,"protected_socket"),patch.object(client.socket,"socket",return_value=sock):
+                    self.assertEqual(client.transport(method,**binding(action,C,M)),{"fixture":True})
+                sock.settimeout.assert_called_once_with(expected)

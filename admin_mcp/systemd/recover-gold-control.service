@@ -1,0 +1,33 @@
+[Unit]
+Description=Reviewed Gold demo operational backend
+Requires=recover-gold-control.socket
+After=network-online.target recover-gold-control.socket
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/recover-admin-v2/bootstrap
+ExecStart=/opt/recover-admin-v2/venv/bin/python -I -B /opt/recover-admin-v2/bootstrap/gold_control_daemon.py
+EnvironmentFile=/etc/recover-trading/gold-v2-demo.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_SETUID CAP_SETGID
+# Retain the existing UID-drop capability across exec with NoNewPrivileges.
+AmbientCapabilities=CAP_SETUID
+ReadWritePaths=/var/lib/recover-gold-control /etc/systemd/system/recover-gold-v2-mark-demo.service.d
+ReadOnlyPaths=/var/lib/recover-trading /opt/recover-gold /etc/recover-trading
+TimeoutStopSec=400
+KillMode=control-group

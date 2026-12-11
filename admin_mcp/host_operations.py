@@ -335,7 +335,10 @@ class Host:
                         result=self.shell_effect(operation,arguments,request_id,fingerprint,plan_digest)
                     elif operation in GOLD_MUTATIONS:
                         from gold_control_client import Control
-                        self.gold_control_plan(operation,arguments)
+                        # Control.execute performs the same fresh plan itself,
+                        # and Backend rechecks under its held writer boundary.
+                        # Do not duplicate authenticated history collection
+                        # after recording the one-shot host claim.
                         result=Control().execute(operation,**arguments,request_id=request_id,fingerprint=fingerprint)
                     else:result=self.effect(operation,arguments)
                 except Exception as error:

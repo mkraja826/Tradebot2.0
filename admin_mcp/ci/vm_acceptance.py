@@ -58,6 +58,13 @@ def setup(repo, baseline, target, work):
             (out/"manifest.sig").write_bytes(releasekey.sign(DOMAIN+(out/"manifest.json").read_bytes()))
             (out/"manifest.sig").chmod(0o644)
             assert verify(sha)[1] == seq
+        # The fixture copies committed bootstrap code before first activation.
+        # Current launcher verification also requires its provenance marker,
+        # including for the legacy V2 flow exercised here. Both fixture refs
+        # have the same tree; neither is published as a V3 runtime candidate.
+        (BASE/'bootstrap/BUILD-REVISION.json').write_text(json.dumps(
+            {'commit':baseline,'source':'committed_git_objects'}))
+        (BASE/'bootstrap/BUILD-REVISION.json').chmod(0o644)
         policy = http.f.policy
         (KEYS/"control.json").write_text(json.dumps({"operator":"alice","policy":policy,
                                                      "approval_database":str(APPROVAL)}))

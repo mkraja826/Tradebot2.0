@@ -5,6 +5,7 @@ The caller supplies the already provisioned Gold-only environment privately.
 Never treat a successful replay as a live journal repair or activation approval.
 """
 import json
+import hashlib
 import sqlite3
 import time
 from contextlib import closing
@@ -62,11 +63,17 @@ def probe(env,root):
         seeds=outstanding(episodes)
         start=snapshot()
         out=dict(symbol="XAUTUSD",environment="demo",demo_identity_verified=True,
+                 account_identity_sha256=hashlib.sha256(account.encode()).hexdigest(),
                  outstanding_episodes=len(seeds),journal_read_only=True,broker_requests="GET only",
                  recovery_replay_status="not_attempted",journal_consistency_verified=False,
                  exclusive_controller_verified=False,operation_authorized=False,execution_effect="none")
         out["unresolved_order_count"]=orders.execute("SELECT count(*) FROM orders WHERE status IN ('submitting','unknown')").fetchone()[0]
         out["pending_management_count"]=orders.execute("SELECT count(*) FROM management_attempts WHERE symbol='XAUTUSD' AND status IN ('attempting','outcome_unverified','partial_result_unverified')").fetchone()[0]
+        fills=[];complete=False
+        if len(seeds)<=1:
+            raw,complete=pages(broker.fills_page,pid)
+            fills=[normalize_fill(f)[1] for f in scoped(raw)]
+            out['complete_fill_history']=complete
         if len(seeds)==1:
             cid,seed=seeds[0]
             if seed.get("account_id")!=account or seed.get("product_id")!=pid:raise ValueError("wrong episode scope")
@@ -78,8 +85,6 @@ def probe(env,root):
                 receipt=numeric_receipt(broker,json.loads(row[2]),client_id=cid,account=account,
                             product_id=pid,side=seed["side"],size=seed["size"],reduce_only=False)
             if str(receipt.get("user_id"))!=account:raise ValueError("wrong entry account")
-            raw,complete=pages(broker.fills_page,pid)
-            fills=[normalize_fill(f)[1] for f in scoped(raw)]
             reductions=[]
             for detail, in orders.execute("""SELECT a.detail FROM management_attempts a JOIN management_shadow s ON s.id=a.proposal_id
                 WHERE a.symbol='XAUTUSD' AND a.action IN ('reduce','close') AND a.status='verified'
@@ -98,10 +103,31 @@ def probe(env,root):
             if any(str(r.get("user_id"))!=account for r in reductions):raise ValueError("wrong reduction account")
             end=snapshot()
             result=reconcile(seed,receipt,fills,reductions,end,now=int(time.time()),complete=complete)
+            latest=ep.execute('SELECT result FROM gold_v2_episode_observations WHERE client_id=? ORDER BY observed_at DESC LIMIT 1',(cid,)).fetchone()
+            stored=json.loads(latest[0]) if latest else None
+            out['journal_reconciliation_verified']=(result.get('status')=='owned_open' and type(stored) is dict
+                and all(stored.get(k)==result.get(k) for k in ('status','client_id','size','entry_price','fill_ids')))
             out.update(recovery_replay_status=result["status"],complete_fill_history=complete,
                        historical_legs=len(known),authenticated_reductions=len(reductions),
                        outstanding_episodes_after_read=len(outstanding(episodes)))
-        else:end=snapshot()
+            # Bind the actual authenticated evidence, not just summary counts.
+            # Observation wall-clock fields are checked for freshness separately
+            # and must not invalidate an otherwise identical approval binding.
+            evidence=dict(account=account,product_id=pid,seed=seed,receipt=receipt,
+                          fills=fills,reductions=reductions,positions=end["positions"],
+                          active_orders=end["active_orders"])
+            out["broker_evidence_digest"]=hashlib.sha256(json.dumps(evidence,sort_keys=True,
+                separators=(",",":"),allow_nan=False).encode()).hexdigest()
+        else:
+            end=snapshot()
+            out['outstanding_episodes_after_read']=len(outstanding(episodes))
+            if not seeds:
+                out['recovery_replay_status']='no_outstanding_episodes'
+                out['journal_reconciliation_verified']=out['outstanding_episodes_after_read']==0 and complete is True
+                evidence=dict(account=account,product_id=pid,fills=fills,positions=end['positions'],
+                              active_orders=end['active_orders'],outstanding_episodes=0)
+                out['broker_evidence_digest']=hashlib.sha256(json.dumps(evidence,sort_keys=True,
+                    separators=(',',':'),allow_nan=False).encode()).hexdigest()
         v=observe(end,"XAUTUSD",int(time.time()))
         out.update(position_state=v["position_state"],bracket_state=v["bracket_state"],
                    active_orders_complete=end["active_orders_complete"],

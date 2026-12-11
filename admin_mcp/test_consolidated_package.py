@@ -126,6 +126,26 @@ class ConsolidatedPackageTests(unittest.TestCase):
         with self.assertRaises(InvalidSignature):
             package.verify_signature(self.root, self.rev, self.seq, key.public_key().public_bytes_raw())
 
+    def test_installed_pr153_contract_preserves_signature_and_exact_commit_scope(self):
+        self.rev=package.PRIOR_GOLD_ADMIN_COMMIT
+        for name in package.REQUIRED_BOOTSTRAP-package.PRIOR_GOLD_ADMIN_REQUIRED:self.files.pop(name,None)
+        self.files['BUILD-REVISION.json']=package._canonical(dict(commit=self.rev,source='committed_git_objects'))
+        (self.root/'manifest.json').write_bytes(package._canonical(dict(commit=self.rev,sequence=self.seq,
+            sha256=package._sha((self.root/'connector.pyz').read_bytes()))))
+        self.bootstrap();self.envelope()
+        self.assertTrue(self.check()['integrity_verified'])
+        key=Ed25519PrivateKey.generate()
+        with self.assertRaises(FileNotFoundError):
+            package.verify_signature(self.root,self.rev,self.seq,key.public_key().public_bytes_raw())
+        (self.root/package.SIGNATURE).write_bytes(key.sign(package.DOMAIN+(self.root/package.ENVELOPE).read_bytes()))
+        self.assertTrue(package.verify_signature(self.root,self.rev,self.seq,key.public_key().public_bytes_raw())['signature_verified'])
+        # Identical old field inventory cannot impersonate any new revision,
+        # even when its unsigned revision marker is changed to match.
+        self.files['BUILD-REVISION.json']=package._canonical(dict(commit='c'*40,source='committed_git_objects'))
+        self.bootstrap()
+        with self.assertRaisesRegex(ValueError,'required bootstrap artifact missing'):
+            package.verified_bootstrap_payload((self.root/'bootstrap.tar.gz').read_bytes(),'c'*40)
+
 
 if __name__ == "__main__":
     unittest.main()

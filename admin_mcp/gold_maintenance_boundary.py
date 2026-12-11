@@ -9,6 +9,8 @@ import os
 import re
 import stat
 import time
+import json
+import hashlib
 from pathlib import Path
 from contextlib import contextmanager
 from gold_release_switch import unit_state,stopped,systemctl
@@ -35,6 +37,10 @@ def writable_handles(source,proc=Path("/proc")):
 def flat_evidence(raw,clock):
     if type(raw) is not dict:return False
     at=raw.get("observed_at")
+    before=raw.get('outstanding_episodes');after=raw.get('outstanding_episodes_after_read')
+    lifecycle=(type(before) is int and type(after) is int and before==after
+        and ((before==1 and raw.get('recovery_replay_status') in ('closed','terminal_no_fill'))
+             or (before==0 and raw.get('recovery_replay_status')=='no_outstanding_episodes')))
     return (raw.get("symbol")=="XAUTUSD" and raw.get("environment")=="demo"
             and raw.get("journal_read_only") is True and raw.get("broker_requests")=="GET only"
             and raw.get("operation_authorized") is False and raw.get("execution_effect")=="none"
@@ -44,9 +50,7 @@ def flat_evidence(raw,clock):
             and raw.get("position_state")=="flat" and raw.get("bracket_state")=="no_orders_observed"
             and type(raw.get("unresolved_order_count")) is int and raw["unresolved_order_count"]==0
             and type(raw.get("pending_management_count")) is int and raw["pending_management_count"]==0
-            and type(raw.get("outstanding_episodes")) is int and raw["outstanding_episodes"]==1
-            and type(raw.get("outstanding_episodes_after_read")) is int and raw["outstanding_episodes_after_read"]==1
-            and raw.get("complete_fill_history") is True and raw.get("recovery_replay_status") in ("closed","terminal_no_fill"))
+            and lifecycle and raw.get("complete_fill_history") is True)
 
 @contextmanager
 def maintenance(*,account,owner,probe,source=SOURCE,locks=LOCK_ROOT,
@@ -67,16 +71,31 @@ def maintenance(*,account,owner,probe,source=SOURCE,locks=LOCK_ROOT,
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=owner or s.st_nlink!=1 or s.st_mode&0o022:
             raise PermissionError("existing single-link owner lock required")
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        def recheck():
+        def local_check():
             current=path.lstat()
             if (current.st_dev,current.st_ino,current.st_nlink)!=(s.st_dev,s.st_ino,1):
                 raise PermissionError("owner lock inode changed")
             if not stopped(unit_state(call)):return False
             validate_source(source,owner)
             if scan(source):return False
-            evidence=probe()
+            return True
+        def recheck(*,force=False):
+            previous=recheck.evidence
+            recheck.evidence=None
+            if local_check() is not True:return False
+            # Reuse only a still-fresh authenticated proof inside THIS held
+            # stopped-owner-lock context. Never reuse across acquisition or
+            # skip the local writer/service/inode checks. Final callers can
+            # explicitly require a new independent broker observation.
+            evidence=previous if not force and flat_evidence(previous,clock) else probe()
             if not flat_evidence(evidence,clock):return False
-            return stopped(unit_state(call)) and not scan(source)
+            if evidence.get('account_identity_sha256')!=hashlib.sha256(account.encode()).hexdigest():return False
+            if local_check() is not True:return False
+            recheck.evidence=json.loads(json.dumps(evidence,allow_nan=False))
+            return True
+        recheck.local_check=local_check
+        recheck.fresh=lambda:recheck(force=True)
+        recheck.evidence=None
         if recheck() is not True:raise PermissionError("maintenance prerequisites unverified")
         yield recheck
     finally:os.close(fd)
