@@ -2,7 +2,9 @@ import unittest
 from datetime import datetime,timezone
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from recover_trading.gold_v2_episode import client_id,reconcile,EpisodeJournal
+from recover_trading.gold_v2_episode import client_id,reconcile,EpisodeJournal,weighted_price_matches,FLAT_ATTRIBUTION_WARNING
+from decimal import Decimal
+from fractions import Fraction
 from recover_trading.gold_v2_management_adapter import evaluate_episode
 from recover_trading.gold_v2_engine import Bar
 
@@ -199,3 +201,51 @@ class EpisodeTests(unittest.TestCase):
         broker=Mock()
         self.assertEqual(early_exit_diagnostic(broker,seed,receipt,fills,snapshot,now=NOW,complete=False)["status"],"incomplete_fills")
         broker._request.assert_not_called()
+
+    def test_observed_17_decimal_rounding(self):
+        weighted=1203*Fraction("3689.84")+839*Fraction("3689.86")
+        self.assertTrue(weighted_price_matches(weighted,2042,Decimal("3689.84821743388834476")))
+        self.assertFalse(weighted_price_matches(weighted,2042,Decimal("3689.85")))
+        self.assertFalse(weighted_price_matches(weighted,2042,Decimal("3689.94821743388834476")))
+
+    def test_flat_history_warning_preserves_attribution_uncertainty(self):
+        from recover_trading.gold_v2_controller import outstanding
+        seed,receipt,fills,_,snapshot=fixture(closed=True)
+        seed["account_id"]="123";receipt["user_id"]=123
+        ep=EpisodeJournal(":memory:")
+        try:
+            cid=ep.reserve(seed)
+            self.assertEqual(reconcile(seed,receipt,fills,[],snapshot,now=NOW,complete=True)["status"],"unattributed_fill")
+            result=ep.record(cid,receipt,fills,[],snapshot,now=NOW,complete=True)
+            self.assertEqual(result["status"],FLAT_ATTRIBUTION_WARNING)
+            self.assertFalse(result["attribution_verified"])
+            self.assertEqual(result["historical_status"],"unattributed_fill")
+            self.assertEqual(outstanding(ep),[])
+            self.assertEqual(ep.record(cid,receipt,fills,[],snapshot,now=NOW,complete=True),result)
+            with self.assertRaises(ValueError):
+                ep.record(cid,receipt,fills,[],snapshot,now=NOW+1,complete=True)
+        finally:ep.close()
+
+    def test_flat_history_warning_does_not_clear_current_risk(self):
+        from recover_trading.gold_v2_controller import outstanding
+        for variant in ("wrong_account","missing_account","stale","residual_order","incomplete_orders","open","incomplete_fills","read_error","unknown_entry"):
+            with self.subTest(variant=variant):
+                seed,receipt,fills,_,snapshot=fixture(closed=True)
+                seed["account_id"]="123";receipt["user_id"]=123
+                complete=True
+                if variant=="wrong_account":receipt["user_id"]=456
+                elif variant=="missing_account":receipt.pop("user_id")
+                elif variant=="stale":snapshot["observed"]=NOW-181
+                elif variant=="residual_order":snapshot["active_orders"]=[{"id":99}]
+                elif variant=="incomplete_orders":snapshot["active_orders_complete"]=False
+                elif variant=="open":snapshot["positions"]=fixture()[4]["positions"]
+                elif variant=="incomplete_fills":complete=False
+                elif variant=="read_error":snapshot["errors"]={"positions":"unavailable"}
+                elif variant=="unknown_entry":receipt["state"]="pending"
+                ep=EpisodeJournal(":memory:")
+                try:
+                    cid=ep.reserve(seed)
+                    result=ep.record(cid,receipt,fills,[],snapshot,now=NOW,complete=complete)
+                    self.assertNotEqual(result["status"],FLAT_ATTRIBUTION_WARNING)
+                    self.assertEqual(len(outstanding(ep)),1)
+                finally:ep.close()
