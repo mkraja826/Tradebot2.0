@@ -156,13 +156,13 @@ def reconcile(seed,receipt,fills,reductions,snapshot,*,now,complete):
 FLAT_ATTRIBUTION_WARNING="flat_attribution_unverified"
 
 def flat_attribution_warning(seed,receipt,fills,snapshot,result,*,now,complete):
-    """Separate verified zero current exposure from unverified historical attribution.
-
-    This disposition is not a reconciled close or proof of a financial outcome.
-    Only the authenticated controller's complete, fresh broker evidence may
-    establish it; no pending entry or missing account identity is accepted.
-    """
-    if result.get("status")!="unattributed_fill" or complete is not True:
+    """Verified flat exposure is distinct from an attributed historical close."""
+    historical_status=result.get("status")
+    if historical_status not in ("unattributed_fill","fill_window_incomplete"):
+        return result
+    if historical_status=="unattributed_fill" and complete is not True:
+        return result
+    if historical_status=="fill_window_incomplete" and complete is not False:
         return result
     try:
         account=seed.get("account_id")
@@ -177,10 +177,32 @@ def flat_attribution_warning(seed,receipt,fills,snapshot,result,*,now,complete):
             return result
         recent=[timestamp(f["created_at"]) for f in fills
                 if timestamp(f["created_at"])>=seed["flat_observed_at"]]
-        if not recent or view["observed"]<max(recent):
+        if view["observed"]<seed["flat_observed_at"] or (recent and view["observed"]<max(recent)):
             return result
+        if historical_status=="unattributed_fill" and not recent:
+            return result
+        if historical_status=="fill_window_incomplete":
+            # Incomplete replay exits before checking identity; verify it here.
+            cid=client_id(seed["signal_boundary"])
+            pid=seed["product_id"]
+            expected=d(seed["size"])
+            remaining=d(receipt["unfilled_size"])
+            if (seed.get("symbol")!=SYMBOL or seed.get("client_id")!=cid
+                    or seed.get("flat_verified") is not True
+                    or not seed["signal_boundary"]<=seed["flat_observed_at"]<=now
+                    or type(pid) is not int or pid<=0
+                    or seed.get("side") not in ("buy","sell")
+                    or expected<=0 or expected!=int(expected)
+                    or receipt.get("client_order_id")!=cid
+                    or str(receipt.get("product_id"))!=str(pid)
+                    or receipt.get("side")!=seed["side"]
+                    or receipt.get("reduce_only") is not False
+                    or receipt.get("id") is None or d(receipt["size"])!=expected
+                    or not 0<=remaining<=expected or remaining!=int(remaining)
+                    or (receipt["state"]=="closed" and remaining!=0)):
+                return result
         return {**result,"status":FLAT_ATTRIBUTION_WARNING,
-                "historical_status":"unattributed_fill","attribution_verified":False,
+                "historical_status":historical_status,"attribution_verified":False,
                 "current_exposure":"verified_flat","size":0}
     except (KeyError,TypeError,ValueError,ArithmeticError,AttributeError):
         return result
