@@ -177,3 +177,22 @@ New independent executable review, signatures, console/passkey and independent
 rollback authorization, a flat deployment window, staged installation and
 fresh runtime/reporting acceptance. No live deployment, autonomous readiness
 or protective-management success is claimed by this document.
+
+## Post-development preservation receipt
+
+VM receipt `6d6be19caa4b4f2fb87738d68a8c64a9` confirms Gold PID `2040610`
+and restart counter `1`, Admin control PID `2034066` / counter `0`, and dashboard
+PID `2022448` / counter `0`, all unchanged. The private epoch hash still matches
+the original exactly. Its sanitized snapshot at `1796993015` was six seconds
+old: 27 historical episodes, two numbered current-session trades, next number
+3, complete numbering and zero unresolved outcomes. No reset was performed.
+Available RAM was 1,744,498,688 bytes; root filesystem free space
+12,706,918,400 bytes of 31,460,429,824. Existing BTC read-only monitors/relay
+remain active; no BTC or Options trading engine was activated or modified.
+
+CI at implementation head `16c04a93aff0631808b0be02fabc1e4e654ff22e` passed
+both repository unit/Admin/Gold and browser jobs (runs `48784977003` and
+`48784978686`). A final synchronization after changing PR #156's base to
+`review/gold-checkpoint-failure-cleanup` also invokes the existing disposable
+VM acceptance workflow. The final release packet must report that result
+and the exact final head, rather than treating these earlier checks as its proof.
