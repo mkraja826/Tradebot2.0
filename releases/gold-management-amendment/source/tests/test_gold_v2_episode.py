@@ -239,7 +239,8 @@ class EpisodeTests(unittest.TestCase):
                 elif variant=="residual_order":snapshot["active_orders"]=[{"id":99}]
                 elif variant=="incomplete_orders":snapshot["active_orders_complete"]=False
                 elif variant=="open":snapshot["positions"]=fixture()[4]["positions"]
-                elif variant=="incomplete_fills":complete=False
+                elif variant=="incomplete_fills":
+                    complete=False;snapshot["positions"]=fixture()[4]["positions"]
                 elif variant=="read_error":snapshot["errors"]={"positions":"unavailable"}
                 elif variant=="unknown_entry":receipt["state"]="pending"
                 ep=EpisodeJournal(":memory:")
@@ -248,4 +249,33 @@ class EpisodeTests(unittest.TestCase):
                     result=ep.record(cid,receipt,fills,[],snapshot,now=NOW,complete=complete)
                     self.assertNotEqual(result["status"],FLAT_ATTRIBUTION_WARNING)
                     self.assertEqual(len(outstanding(ep)),1)
+                finally:ep.close()
+
+    def test_incomplete_history_is_warning_only_for_verified_flat(self):
+        from recover_trading.gold_v2_controller import outstanding
+        for variant in ("flat","flat_no_fills","open","pending_order","stale","wrong_receipt","wrong_account","incomplete_orders","read_error","pending_receipt"):
+            with self.subTest(variant=variant):
+                seed,receipt,fills,_,snapshot=fixture(closed=True)
+                seed["account_id"]="123";receipt["user_id"]=123
+                if variant=="flat_no_fills":fills=[]
+                elif variant=="open":snapshot["positions"]=fixture()[4]["positions"]
+                elif variant=="pending_order":snapshot["active_orders"]=[{"id":99}]
+                elif variant=="stale":snapshot["observed"]=NOW-181
+                elif variant=="wrong_receipt":receipt["client_order_id"]="wrong"
+                elif variant=="wrong_account":receipt["user_id"]=456
+                elif variant=="incomplete_orders":snapshot["active_orders_complete"]=False
+                elif variant=="read_error":snapshot["errors"]={"positions":"unavailable"}
+                elif variant=="pending_receipt":receipt["state"]="pending"
+                ep=EpisodeJournal(":memory:")
+                try:
+                    cid=ep.reserve(seed)
+                    result=ep.record(cid,receipt,fills,[],snapshot,now=NOW,complete=False)
+                    if variant in ("flat","flat_no_fills"):
+                        self.assertEqual(result["status"],FLAT_ATTRIBUTION_WARNING)
+                        self.assertEqual(result["historical_status"],"fill_window_incomplete")
+                        self.assertFalse(result["attribution_verified"])
+                        self.assertEqual(outstanding(ep),[])
+                    else:
+                        self.assertEqual(result["status"],"fill_window_incomplete")
+                        self.assertEqual(len(outstanding(ep)),1)
                 finally:ep.close()
