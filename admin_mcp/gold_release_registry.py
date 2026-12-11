@@ -48,14 +48,15 @@ FLAT_HISTORY_REVIEW_POLICY = {
     "version": 3,
     "symbol": "XAUTUSD",
     "environment": "demo",
-    "commit": "1d0c83776c8788945326f279e2352e7bf7214a8f",
-    "manifest_sha256": "90af7d9c423c9bb174fb49d963fb3c29e01e5f5887081a6dd70ba45e69a2044e",
+    "commit": "f6950d60adebae02bc16f08b37afb90bc3046d1c",
+    "manifest_sha256": "2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb",
     "base_release": "gold-v21-consolidated-bfb51cca0349ed4739e640957e09fbd35f5791a4",
     "base_manifest_sha256": "65cd0f23660513fd7361bc583ffeb637a62618bf1067c8be438e1e9e689af4da",
     "base_composite_commit": "bfb51cca0349ed4739e640957e09fbd35f5791a4",
     "patch_blobs": {
-        "recover_trading/gold_v2_episode.py": "c523e816ac229c237519282930c12f28a8663242",
-        "tests/test_gold_v2_episode.py": "df2f716ac6308e112d8b9c2bf16294e3ac76e342"
+        "recover_trading/gold_v2_controller.py": "1bee3bcde5eee0d395cd99f738552e0da14a118e",
+        "recover_trading/gold_v2_episode.py": "0e3b9fb9f1fef56c6720980577bc79df30da6838",
+        "tests/test_gold_v2_episode.py": "ccc6f525238b15ba569dd6ba49defea2b39cde2e"
     },
     "public_key_sha256": None
 }
