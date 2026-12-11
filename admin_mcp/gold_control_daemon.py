@@ -8,10 +8,39 @@ import os
 from pathlib import Path
 import pwd
 import socket
+import json
+import subprocess
 import sys
 
 # Root read-only imports must not create files in the signed Gold tree.
 sys.dont_write_bytecode=True
+
+PROBE_CODE="""import sys,json,os
+sys.path.insert(0,sys.argv[1])
+sys.path.insert(1,sys.argv[2])
+from gold_readonly_probe import probe
+print(json.dumps(probe(dict(os.environ),sys.argv[3]),sort_keys=True,allow_nan=False))
+"""
+
+def evidence_process(package_dir,source,env,owner,group):
+    """GET-only evidence uses the existing Gold interpreter and service UID.
+
+    Root control never imports engine dependencies or instantiates a broker.
+    Child diagnostics are deliberately not forwarded: they may contain private
+    exchange errors. Credential values are passed only in the child environment.
+    """
+    from gold_runtime_gate import unique
+    try:
+        result=subprocess.run(['/usr/bin/python3','-I','-B','-c',PROBE_CODE,str(package_dir),
+            str(Path(__file__).absolute().parent),str(source)],
+            env=dict(env,PATH='/usr/bin:/bin',LANG='C'),user=owner,group=group,extra_groups=[],
+            capture_output=True,timeout=50,check=False)
+        if result.returncode or len(result.stdout)>32768:raise ValueError('invalid child result')
+        doc=json.loads(result.stdout,object_pairs_hook=unique)
+        if type(doc) is not dict:raise ValueError('invalid evidence')
+        return doc
+    except (OSError,ValueError,subprocess.SubprocessError):
+        raise RuntimeError('Gold service-identity evidence unavailable') from None
 
 def providers():
     from gold_release_registry import (Registry,OperationalReview,POLICY,BASE_ROOT,
@@ -21,7 +50,6 @@ def providers():
     from gold_maintenance_boundary import maintenance
     from gold_reporting_session import ReportingSession
     from gold_readonly_adapter import ReadOnlyAdapter
-    from gold_readonly_probe import probe
     from gold_release_switch import unit_state,BASELINE
     from gold_maintenance_checkpoint import SOURCE
     if os.geteuid()!=0:raise PermissionError('root service required')
@@ -38,15 +66,12 @@ def providers():
     review.inspect(p['base_manifest_sha256'])
     if any(n=='recover_trading' or n.startswith('recover_trading.') or n=='tradebot' or n.startswith('tradebot.') for n in sys.modules):
         raise PermissionError('Gold modules already imported')
-    # Registry inspection authenticated every staged source byte before import.
-    sys.path.insert(0,str(STAGING_ROOT/p['commit']/'package'))
-    from recover_trading.gold_v2_runtime import config
     names=('RECOVER_GOLD_V2_ACCOUNT','RECOVER_BTC_ACCOUNT','RECOVER_MAIN_ACCOUNT',
            'RECOVER_GOLD_DEMO_KEY','RECOVER_GOLD_DEMO_SECRET','RECOVER_GOLD_V2_ALLOCATION',
            'RECOVER_BTC_DEMO_KEY') # Existing config checks distinct keys; no BTC client is created.
     env={k:os.environ[k] for k in names if k in os.environ}
-    account,_,_,_,_,_=config(env)
-    owner=pwd.getpwnam('recovertrading').pw_uid
+    account=env.get('RECOVER_GOLD_V2_ACCOUNT','')
+    service=pwd.getpwnam('recovertrading');owner=service.pw_uid
     gate=EntryGate(p['commit'],p['manifest_sha256'])
     runtime=RuntimeObservation(gate,account=account,owner=owner)
     def evidence():
@@ -54,7 +79,7 @@ def providers():
         report=registry.inspect(p['commit'],p['manifest_sha256'])
         if any(report.get(k) is not True for k in ('integrity_verified','signature_verified','registered')):
             raise PermissionError('Gold evidence source no longer verified')
-        return probe(env,SOURCE)
+        return evidence_process(STAGING_ROOT/p['commit']/'package',SOURCE,env,owner,service.pw_gid)
     def boundary():return maintenance(account=account,owner=owner,probe=evidence)
     reporting=ReportingSession(runtime,evidence)
     adapter=RuntimeAdapter(p['commit'],p['manifest_sha256'],account=account,owner=owner,

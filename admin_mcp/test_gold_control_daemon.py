@@ -2,10 +2,11 @@
 import os
 from pathlib import Path
 import socket
+import pwd
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock,patch
-from gold_control_daemon import RoutedAdapter,activated_socket
+from gold_control_daemon import RoutedAdapter,activated_socket,evidence_process
 from gold_control_client import binding
 
 C='a'*40;M='b'*64
@@ -49,5 +50,29 @@ class DaemonTests(unittest.TestCase):
         self.assertEqual([s for s in unit.splitlines() if s.startswith('EnvironmentFile=')],['EnvironmentFile=/etc/recover-trading/gold-v2-demo.env'])
         self.assertIn('ReadOnlyPaths=/var/lib/recover-trading ',unit)
         self.assertNotIn('Restart=',unit)
+    def test_evidence_drops_identity_and_uses_existing_gold_interpreter_without_root_broker_imports(self):
+        with patch('gold_control_daemon.subprocess.run',return_value=SimpleNamespace(returncode=0,stdout=b'{"execution_effect":"none"}')) as run:
+            self.assertEqual(evidence_process(Path('/verified/package'),Path('/owned/journals'),{'PRIVATE_FIXTURE':'not-logged'},999,998),{'execution_effect':'none'})
+        args,kw=run.call_args
+        self.assertEqual(args[0][:4],['/usr/bin/python3','-I','-B','-c'])
+        self.assertEqual((kw['user'],kw['group'],kw['extra_groups']),(999,998,[]))
+        self.assertEqual(set(kw['env']),{'PRIVATE_FIXTURE','PATH','LANG'})
+        self.assertNotIn('not-logged',str(args));self.assertEqual(kw['timeout'],50)
+    def test_private_child_errors_and_invalid_output_are_not_forwarded(self):
+        for status,raw in ((1,b'private fixture diagnostic'),(0,b'[]'),(0,b'{"a":1,"a":2}'),(0,b'x'*32769)):
+            with self.subTest(status=status,size=len(raw)),patch('gold_control_daemon.subprocess.run',return_value=SimpleNamespace(returncode=status,stdout=raw,stderr=b'private fixture diagnostic')):
+                with self.assertRaisesRegex(RuntimeError,'^Gold service-identity evidence unavailable$'):
+                    evidence_process(Path('/verified/package'),Path('/owned/journals'),{},999,998)
+    @unittest.skipUnless(os.geteuid()==0,'disposable root identity-drop acceptance required')
+    def test_actual_child_uid_drop_without_exchange_or_credentials(self):
+        try:service=pwd.getpwnam('recover-approval')
+        except KeyError:self.skipTest('disposable acceptance identities not provisioned')
+        self.assertNotEqual(service.pw_uid,0)
+        # Only the child body is a fixture. The subprocess privilege drop,
+        # isolated existing interpreter and JSON transport are real.
+        code='import os,json;print(json.dumps(dict(uid=os.geteuid(),gid=os.getegid(),groups=os.getgroups())))'
+        with patch('gold_control_daemon.PROBE_CODE',code):
+            result=evidence_process(Path('/unused-fixture'),Path('/unused-fixture'),{},service.pw_uid,service.pw_gid)
+        self.assertEqual(result,dict(uid=service.pw_uid,gid=service.pw_gid,groups=[]))
 
 if __name__=='__main__':unittest.main()
