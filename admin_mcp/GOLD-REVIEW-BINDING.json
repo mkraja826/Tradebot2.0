@@ -5,8 +5,8 @@
     "version": 3,
     "symbol": "XAUTUSD",
     "environment": "demo",
-    "commit": "ded6a33ed8b62b93844738b9754e304b5309fed8",
-    "manifest_sha256": "641a8925f2d5c6e1085c996ce79be0ff49215e0d4627c68c7c9c1563c794a73f",
+    "commit": "ed569713e8bf5051ee73f082f7fade094bb7cd12",
+    "manifest_sha256": "1fc330360efb6a987518944386a0a22ec00d4b4edede67b7fd2da04d8a6dff8f",
     "base_release": "gold-v21-consolidated-f6950d60adebae02bc16f08b37afb90bc3046d1c",
     "base_manifest_sha256": "2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb",
     "base_composite_commit": "f6950d60adebae02bc16f08b37afb90bc3046d1c",
@@ -26,7 +26,8 @@
       "research/gold_v22/strategy_registry.py": "de2532ea98b4bdfdb17be1d7c46b96f0d183005f",
       "tests/test_gold_v22_policy_integration.py": "d2473c7f13572126ff953b510da5742549e5431f",
       "tests/test_gold_v22_shadow_pipeline.py": "bb0be05593c9fb84d6f202be75130059e6824cea",
-      "tests/test_gold_v2_controller.py": "04a5eeaf8054533eabb467948666b479507ece21"
+      "tests/test_gold_v2_controller.py": "04a5eeaf8054533eabb467948666b479507ece21",
+      "tests/test_gold_v2_end_to_end.py": "d479e9c1018f4c19f80504c481c62e30818370f9"
     },
     "public_key_sha256": null
   }

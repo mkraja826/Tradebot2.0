@@ -116,11 +116,11 @@ to avoid platform-specific compression differences; GitHub compresses its upload
 No signing key, installer or deployment capability is added.
 
 The operational integration additionally builds `gold-v22-runtime.tar` with the
-frozen engine source commit `ded6a33ed8b62b93844738b9754e304b5309fed8`.
-Its 172 Python files preserve the exact 166-file f6950d60 baseline except sixteen
+frozen engine source commit `ed569713e8bf5051ee73f082f7fade094bb7cd12`.
+Its 172 Python files preserve the exact 166-file f6950d60 baseline except seventeen
 explicitly pinned changes/additions, including the active-episode fill-window
 correction. The operational Gold manifest SHA256 is
-`641a8925f2d5c6e1085c996ce79be0ff49215e0d4627c68c7c9c1563c794a73f`.
+`1fc330360efb6a987518944386a0a22ec00d4b4edede67b7fd2da04d8a6dff8f`.
 The moving Admin integration commit is a separate executable identity.
 
 The existing version-three signed Admin/Gold binding recognizes only this exact
