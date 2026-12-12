@@ -37,9 +37,12 @@ class Exchange:
     def active(self,pid,after=None):
         assert pid==42
         return {"result":copy.deepcopy(self.legs),"meta":{}}
-    def page(self,pid,after=None):
+    def page(self,pid,after=None,*,start_time_us=None):
         assert pid==42
-        return {"result":copy.deepcopy(self.fills),"meta":{}}
+        rows=self.fills
+        if start_time_us is not None:
+            rows=[r for r in rows if int(datetime.fromisoformat(r['created_at']).timestamp()*1000000)>=start_time_us]
+        return {"result":copy.deepcopy(rows),"meta":{}}
     def ticker(self,s):
         assert s=="XAUTUSD"
         return {"symbol":s,"product_id":42,"timestamp":self.now*1000000,"mark_price":str(self.mark),
