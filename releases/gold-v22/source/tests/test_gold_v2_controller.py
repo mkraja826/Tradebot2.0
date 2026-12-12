@@ -170,3 +170,18 @@ class FillWindowTests(unittest.TestCase):
              patch('recover_trading.gold_v2_controller.known_brackets',return_value=[]):
             self.assertEqual(Controller.collect_history(c,seed,'123',42,{}),([],[],True))
             fetch.assert_called_once_with(c.broker,42,200)
+
+    def test_reduce_close_verification_scopes_reads_and_never_resubmits(self):
+        from types import SimpleNamespace
+        from recover_trading.management_executor import ManagementExecutor
+        c=SimpleNamespace(broker=Mock(),reader=Mock())
+        c.broker.order.return_value={'client_order_id':'fixture-close'}
+        detail=dict(plan=dict(action='close',product_id=42,before_size=1,position_observed=200),
+                    identity={'created_at':'fixture'},client_id='fixture-close')
+        with patch('recover_trading.management_executor.observe',return_value=dict(position_state='flat',size=0,bracket_state='no_orders_observed')), \
+             patch('recover_trading.management_executor.fills_since',return_value=([],True)) as fetch, \
+             patch('recover_trading.management_executor.reconcile',return_value=dict(status='unverified')):
+            status,result=ManagementExecutor._verify(c,'XAUTUSD',detail)
+            self.assertEqual(status,'outcome_unverified')
+            fetch.assert_called_once_with(c.broker,42,200)
+            c.broker.submit.assert_not_called()

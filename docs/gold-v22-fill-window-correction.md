@@ -18,6 +18,9 @@ exchange in that diagnostic; the local account-wide page budget was exhausted.
 
 The correction scopes management/recovery reads to the immutable episode's
 flat anchor using Delta's documented `start_time` in epoch microseconds.
+Reduce/close receipt verification uses its existing pre-submission
+`position_observed` timestamp, so unrelated history cannot exhaust that read
+either. Its order submission, sizing, SL/TP and outcome checks are unchanged.
 Fractional microseconds round down. The five-page budget, cursor checks,
 receipt/fill identity, quantities, account/product guards and authenticated
 snapshot reconciliation remain intact. A genuinely oversized/incomplete active

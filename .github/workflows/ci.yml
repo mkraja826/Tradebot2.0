@@ -30,6 +30,9 @@ jobs:
       - name: Gold V2.2 integrated engine regression
         working-directory: releases/gold-v22/source
         run: PYTHONPATH=.:../../.. python -B -m unittest discover -s tests -v
+      - name: Existing management executor against Gold V2.2 reader
+        working-directory: releases/gold-v22/source
+        run: PYTHONPATH=.:../../.. python -B -m unittest discover -s ../../../tests -p 'test_recover_management_executor.py' -v
       - run: python -m compileall -q recover_trading tradebot admin_mcp
       - run: node --check recover_trading/dashboard_static/app.js
 

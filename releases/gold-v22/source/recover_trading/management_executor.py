@@ -5,7 +5,7 @@ from .engine import OrderIntent
 from .execution import product_for
 from .bracket_repair import BracketRepair
 from .bracket_contract import fixture_payload,verify_fixture
-from .lifecycle import pages,normalize_fill
+from .lifecycle import pages,normalize_fill,fills_since
 from .management_lifecycle import plan,current_match,reconcile
 from .position_preview import observe
 from .performance import dec
@@ -127,7 +127,7 @@ class ManagementExecutor:
             else:
                 order=self.broker.order(cid)
                 if order.get("client_order_id")!=cid:raise ValueError("order identity")
-                raw,complete=pages(self.broker.fills_page,pid)
+                raw,complete=fills_since(self.broker,pid,p['position_observed'])
                 evidence=reconcile(p,after,int(time.time()),order=order,fills=[normalize_fill(f)[1] for f in raw],complete_fills=complete)
                 detail["evidence"]=evidence
                 if evidence["status"] in ("full_close_observed","partial_close_observed") and evidence["target_size_observed"]:status="verified"
