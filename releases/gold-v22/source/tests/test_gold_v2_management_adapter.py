@@ -44,6 +44,28 @@ class ManagementTests(unittest.TestCase):
         x=run(r,s,e,b)
         self.assertLess(x["proposal"]["stop_loss"],102)
         self.assertEqual(x["proposal"]["take_profit"],94)
+    def test_volatility_warning_tightens_long_and_short_only(self):
+        for side,closes in ((1,(101,102)),(-1,(99,98))):
+            with self.subTest(side=side):
+                r,s,e,b=fixture(side,closes)
+                r["management_scope"]="tighten_stop_only"
+                x=run(r,s,e,b)
+                self.assertEqual(x["proposal"]["action"],"update_bracket")
+                self.assertGreater(side*(x["proposal"]["stop_loss"]-(98 if side==1 else 102)),0)
+                self.assertEqual(x["proposal"]["take_profit"],106 if side==1 else 94)
+                self.assertEqual(x["execution_effect"],"none")
+
+    def test_volatility_warning_never_reduces_closes_or_extends_target(self):
+        for closes in ((102,101),(99.8,99.3),(103.5,104.5)):
+            with self.subTest(closes=closes):
+                r,s,e,b=fixture(closes=closes)
+                if closes[0]==103.5:s["active_orders"][0]["stop_price"]=104
+                r["management_scope"]="tighten_stop_only"
+                x=run(r,s,e,b)
+                self.assertIn(x["proposal"]["action"],("maintain","update_bracket"))
+                if x["proposal"]["action"]=="update_bracket":
+                    self.assertEqual(x["proposal"]["take_profit"],106)
+
     def test_giveback_priority(self):
         r,s,e,b=fixture(closes=(102,101))
         self.assertEqual(run(r,s,e,b)["proposal"]["action"],"close")
