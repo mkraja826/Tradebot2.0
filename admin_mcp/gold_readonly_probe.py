@@ -56,7 +56,7 @@ def probe(env,root,*,current_flat_only=False):
     from recover_trading.gold_v2_controller import verify_account,outstanding,VERSION
     from recover_trading.gold_v2_recovery import numeric_receipt,known_brackets,protective_receipts
     from recover_trading.gold_v2_episode import reconcile,d
-    from recover_trading.lifecycle import pages,normalize_fill
+    from recover_trading.lifecycle import pages,normalize_fill,fills_since
     from recover_trading.position_preview import observe
     if DEMO_API!="https://cdn-ind.testnet.deltaex.org":
         raise PermissionError("demo endpoint required")
@@ -124,7 +124,12 @@ def probe(env,root,*,current_flat_only=False):
             return out
         fills=[];complete=False
         if len(seeds)<=1:
-            raw,complete=pages(broker.fills_page,pid)
+            if len(seeds)==1:
+                raw,complete=fills_since(broker,pid,seeds[0][1]['flat_observed_at'])
+                out['fill_history_scope']='post_episode_anchor'
+            else:
+                raw,complete=pages(broker.fills_page,pid)
+                out['fill_history_scope']='account_history'
             fills=[normalize_fill(f)[1] for f in scoped(raw)]
             out['complete_fill_history']=complete
         if len(seeds)==1:

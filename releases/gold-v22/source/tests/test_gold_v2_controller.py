@@ -98,3 +98,75 @@ class ControllerTests(unittest.TestCase):
              patch.object(c.entry,"execute") as submit:
             self.assertEqual(c.entry_cycle(report())["status"],"entry_bar_already_reserved")
             submit.assert_not_called()
+
+
+class FillWindowTests(unittest.TestCase):
+    def test_existing_unscoped_broker_request_is_unchanged(self):
+        broker=DeltaDemo()
+        with patch.object(broker,'_request',return_value={}) as fetch:
+            broker.fills_page(42,'next')
+            self.assertEqual(fetch.call_args.kwargs['params'],{'product_ids':'42','page_size':50,'after':'next'})
+
+    def test_scoped_broker_request_uses_documented_microseconds(self):
+        broker=DeltaDemo()
+        with patch.object(broker,'_request',return_value={}) as fetch:
+            broker.fills_page(42,'next',start_time_us=1797040000123456)
+            self.assertEqual(fetch.call_args.args,('GET','/v2/fills'))
+            self.assertEqual(fetch.call_args.kwargs['params'],{'product_ids':'42','page_size':50,'after':'next','start_time':1797040000123456})
+            self.assertTrue(fetch.call_args.kwargs['auth'])
+
+    def history(self,count,recent):
+        # Explicitly synthetic: 257 account fills, only recent ones belong to
+        # the active episode. Old history must not exhaust its read budget.
+        rows=[dict(product_id=42,id=str(i),created_us=(201 if i<recent else 100)*1000000) for i in range(count)]
+        def fetch(pid,after=None,*,start_time_us=None):
+            self.assertEqual(pid,42)
+            selected=[r for r in rows if start_time_us is None or r['created_us']>=start_time_us]
+            offset=int(after or 0);batch=selected[offset:offset+50]
+            return dict(result=batch,meta={'after':str(offset+50) if offset+50<len(selected) else None})
+        return Mock(fills_page=Mock(side_effect=fetch))
+
+    def test_257_account_fills_do_not_block_four_active_episode_fills(self):
+        from recover_trading.lifecycle import pages,fills_since
+        broker=self.history(257,4)
+        rows,complete=pages(broker.fills_page,42)
+        self.assertEqual(len(rows),250);self.assertFalse(complete)
+        broker.fills_page.reset_mock()
+        rows,complete=fills_since(broker,42,200)
+        self.assertEqual(len(rows),4);self.assertTrue(complete)
+        broker.fills_page.assert_called_once_with(42,None,start_time_us=200000000)
+
+    def test_actual_episode_page_limit_still_fails_closed(self):
+        from recover_trading.lifecycle import fills_since
+        rows,complete=fills_since(self.history(257,257),42,200)
+        self.assertEqual(len(rows),250);self.assertFalse(complete)
+
+    def test_fractional_microsecond_anchor_rounds_down(self):
+        from decimal import Decimal
+        from recover_trading.lifecycle import fills_since
+        broker=Mock();broker.fills_page.return_value=dict(result=[],meta={})
+        self.assertEqual(fills_since(broker,42,Decimal('1797040000.1234567')),([],True))
+        broker.fills_page.assert_called_once_with(42,None,start_time_us=1797040000123456)
+
+    def test_invalid_anchor_never_calls_exchange(self):
+        from recover_trading.lifecycle import fills_since
+        for value in (None,True,False,'NaN','Infinity',0,-1,2**63):
+            broker=Mock()
+            with self.subTest(value=value),self.assertRaises(ValueError):fills_since(broker,42,value)
+            broker.fills_page.assert_not_called()
+
+    def test_repeated_cursor_is_not_treated_as_complete(self):
+        from recover_trading.lifecycle import fills_since
+        broker=Mock();broker.fills_page.return_value=dict(result=[],meta={'after':'same'})
+        with self.assertRaises(ValueError):fills_since(broker,42,200)
+
+    def test_controller_scopes_collection_to_its_immutable_seed(self):
+        from types import SimpleNamespace
+        seed=dict(flat_observed_at=200,side='buy')
+        c=SimpleNamespace(broker=Mock(),orders=SimpleNamespace(db=Mock()),episodes=Mock())
+        c.orders.db.execute.return_value=[]
+        with patch('recover_trading.gold_v2_controller.fills_since',return_value=([],True)) as fetch, \
+             patch('recover_trading.gold_v2_controller.protective_receipts',return_value=[]), \
+             patch('recover_trading.gold_v2_controller.known_brackets',return_value=[]):
+            self.assertEqual(Controller.collect_history(c,seed,'123',42,{}),([],[],True))
+            fetch.assert_called_once_with(c.broker,42,200)

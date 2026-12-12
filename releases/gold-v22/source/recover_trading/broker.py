@@ -155,8 +155,12 @@ class DeltaDemo:
             params["after"] = after
         return self._request("GET", "/v2/orders", params=params, auth=True, envelope=True)
 
-    def fills_page(self, product_id, after=None):
+    def fills_page(self, product_id, after=None, *, start_time_us=None):
         params = {"product_ids": str(product_id), "page_size": 50}
+        if start_time_us is not None:
+            if type(start_time_us) is not int or not 0 < start_time_us < 2**63:
+                raise ValueError("invalid fill window start")
+            params["start_time"] = start_time_us
         if after:
             params["after"] = after
         return self._request("GET", "/v2/fills", params=params, auth=True, envelope=True)

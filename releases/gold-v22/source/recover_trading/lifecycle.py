@@ -46,6 +46,21 @@ def pages(fetch, pid, limit=5):
         seen.add(cursor)
     return rows, False
 
+def fills_since(broker, pid, anchor):
+    """Complete post-anchor fills, independent of unrelated account history.
+
+    Delta's start_time is epoch microseconds. Round down so a fractional
+    microsecond can never exclude a valid fill. Reconciliation still checks
+    timestamps, ownership, receipt lineage, quantities and snapshot equality.
+    The existing five-page budget and incomplete/cursor checks are retained.
+    """
+    n=decimal(anchor)
+    if n is None or not 0<n<Decimal(2**63)/Decimal(1000000):
+        raise ValueError('invalid fill window anchor')
+    start=int(n*Decimal(1000000))
+    return pages(lambda product,after:broker.fills_page(product,after,start_time_us=start),pid)
+
+
 def normalize_fill(row):
     ident = row.get("id")
     if ident is None or isinstance(ident, bool) or not str(ident):

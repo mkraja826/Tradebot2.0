@@ -15,7 +15,7 @@ from .gold_v2_entry_adapter import prepare,select
 from .gold_v2_episode import client_id, timestamp, d, FLAT_ATTRIBUTION_WARNING, flat_attribution_warning
 from .gold_v2_management_adapter import evaluate_episode
 from .position_preview import observe
-from .lifecycle import pages,normalize_fill
+from .lifecycle import pages,normalize_fill,fills_since
 from .gold_v2_recovery import numeric_receipt,known_brackets,protective_receipts,local_no_submission,verify_no_submission,persist_no_submission,synchronize_terminal_entries,early_exit_diagnostic
 
 VERSION="gold-v2-controller.2"
@@ -138,7 +138,7 @@ class Controller:
                     client_id=seed["client_id"],account=account,product_id=pid,
                     side=seed["side"],size=seed["size"],reduce_only=False)
             else:
-                raw,complete=pages(self.broker.fills_page,pid)
+                raw,complete=fills_since(self.broker,pid,seed['flat_observed_at'])
                 fills=[normalize_fill(f)[1] for f in raw]
                 snapshot=self.manager.reader.observe(SYMBOL,pid)
                 now=int(self.clock())
@@ -162,7 +162,7 @@ class Controller:
         return product,receipt,fills,reductions,snapshot,complete
     def collect_history(self,seed,account,pid,receipt):
         """Best-effort historical evidence; live management still validates it."""
-        raw,complete=pages(self.broker.fills_page,pid)
+        raw,complete=fills_since(self.broker,pid,seed['flat_observed_at'])
         fills=[normalize_fill(f)[1] for f in raw]
         # Include only attributable management reductions and previously verified bracket legs.
         reductions=[]
