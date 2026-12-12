@@ -61,8 +61,10 @@ funding/attribution still needs verification; fixtures are not live P&L evidence
 
 VWAP collects ordinary XAUTUSD traded candles, never MARK volume or zero-filled
 replacement volume. It is a typical-price candle approximation, not trade-tape
-VWAP. Actual demo volume coverage and historical sample sufficiency remain
-unverified. New families remain shadow-only; enabling them is deliberately
+VWAP. A read-only public demo candle query returned 37 recent rows, 32 with
+positive volume; this includes a potentially unfinished bar and is not evidence
+of historical sample sufficiency. Closed-bar validation remains in the adapter.
+New families remain shadow-only; enabling them is deliberately
 unsupported until validation and separately approved activation are complete.
 
 ORB uses the documented [NYSE cash-session calendar](https://www.nyse.com/trade/hours-calendars)
@@ -92,3 +94,24 @@ a stale trading database. Reverify current exposure/protection before resume.
 Owner deployment approval, exact signing and independent review apply to the
 final executable package. New-strategy activation is separate. None is claimed
 complete by local unit tests or this document.
+
+## Review package and remaining release work
+
+`python releases/gold-v22/package_review.py` inventories committed source, not
+dirty checkout bytes. It fixes Git archive line endings and canonicalizes the
+compiled HTML wrapper. The review artifact is an uncompressed deterministic tar
+to avoid platform-specific compression differences; GitHub compresses its upload.
+No signing key, installer or deployment capability is added.
+
+The remaining operational items must not be confused with successful tests:
+
+- Verify the actual dashboard Access application's audience and existing owner
+  subject before provisioning its public configuration and writable routes.
+- Connect a genuine sanitized export to the normalized episode/event contract.
+  Existing historical records lack complete strategy attribution/funding; do not
+  guess those fields or report synthetic fixtures as financial evidence.
+- Collect and review sufficient ordinary-candle and shadow observations for the
+  new families. This candidate has no new-family live promotion path.
+- Review V2.2 compatibility in the existing signed Admin profile, obtain exact
+  independent package review, then existing signing and owner deployment approval.
+  No current Admin or engine modification is part of development validation.

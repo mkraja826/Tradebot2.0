@@ -1,5 +1,4 @@
 """Deterministic unsigned review archive; not an installer or signer."""
-import gzip
 import hashlib
 import io
 import json
@@ -11,7 +10,7 @@ import tarfile
 def build(root, output):
     root=Path(root).resolve();output=Path(output)
     commit=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
-    archived=subprocess.check_output(['git','-C',str(root),'archive','--format=tar',commit,
+    archived=subprocess.check_output(['git','-C',str(root),'-c','core.autocrlf=false','-c','core.eol=lf','archive','--format=tar',commit,
         'releases/gold-v22/source','releases/gold-v22-dashboard/source/src','research/gold_v22',
         'admin_mcp/enrollment_ingress.py','admin_mcp/enrollment_key_cache.py'])
     with tarfile.open(fileobj=io.BytesIO(archived)) as source:
@@ -27,7 +26,11 @@ def build(root, output):
             if p.is_symlink():raise ValueError('symlink in release input')
             if not p.is_file() or '__pycache__' in p.parts:continue
             if python_only and p.suffix!='.py':continue
-            payload[prefix+'/'+p.relative_to(root/directory).as_posix()]=p.read_bytes()
+            raw=p.read_bytes()
+            # Vite retains the input HTML's checkout line endings. Canonicalize
+            # that text wrapper; compiled JS/CSS bytes remain untouched.
+            if p.suffix=='.html':raw=raw.replace(b'\r\n',b'\n')
+            payload[prefix+'/'+p.relative_to(root/directory).as_posix()]=raw
     add('releases/gold-v22/source','gold',True)
     modules=['strategy_registry.py','strategy_analytics.py','shadow_pipeline.py','signal_hypotheses.py','offline_replay.py','policy_preview.py','dashboard/__init__.py','dashboard/backend.py']
     for destination in ['gold/research/gold_v22','dashboard/backend/src/research/gold_v22']:
@@ -47,14 +50,16 @@ def build(root, output):
     raw=json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()
     payload['review-manifest.json']=raw
     output.mkdir(parents=True,exist_ok=True)
-    archive=output/'gold-v22-review.tar.gz'
-    with archive.open('wb') as dest,gzip.GzipFile(filename='',mode='wb',fileobj=dest,mtime=0) as gz,tarfile.open(fileobj=gz,mode='w',format=tarfile.USTAR_FORMAT) as tar:
+    # Keep the identity independent of platform zlib implementations. GitHub
+    # compresses the uploaded artifact; no second compression layer is needed.
+    archive=output/'gold-v22-review.tar'
+    with tarfile.open(archive,mode='w',format=tarfile.USTAR_FORMAT) as tar:
         for name,data in sorted(payload.items()):
             info=tarfile.TarInfo(name);info.mode=0o644;info.size=len(data)
             tar.addfile(info,io.BytesIO(data))
     digest=hashlib.sha256(archive.read_bytes()).hexdigest()
     (output/'review-manifest.json').write_bytes(raw)
-    (output/'gold-v22-review.sha256').write_text(digest+'  gold-v22-review.tar.gz\n')
+    (output/'gold-v22-review.sha256').write_text(digest+'  gold-v22-review.tar\n')
     return dict(source_commit=commit,archive_sha256=digest,manifest_sha256=hashlib.sha256(raw).hexdigest(),files=len(manifest['files']))
 
 
