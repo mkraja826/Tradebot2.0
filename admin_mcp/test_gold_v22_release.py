@@ -65,8 +65,20 @@ class V22ReleaseTests(unittest.TestCase):
 
     def test_protected_engine_files_are_byte_identical(self):
         for name in ('gold_v21_scoring','gold_v2_stops','gold_v2_targets','gold_v2_entry_adapter',
-                     'gold_entry_intelligence','gold_v2_quote_management','gold_v2_controller','gold_v2_episode'):
+                     'gold_entry_intelligence','gold_v2_quote_management','gold_v2_episode'):
             path='recover_trading/'+name+'.py';self.assertEqual(self.before[path],self.after[path],path)
+
+    def test_execution_and_management_decisions_are_unchanged(self):
+        import ast
+        for filename,classname,changed in (('gold_v2_controller.py','Controller',{'collect','collect_history'}),
+                                          ('management_executor.py','ManagementExecutor',{'_verify'})):
+            def methods(raw):
+                tree=ast.parse(raw)
+                cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name==classname)
+                return {n.name:ast.dump(n,include_attributes=False) for n in cls.body
+                        if isinstance(n,ast.FunctionDef) and n.name not in changed}
+            path='recover_trading/'+filename
+            self.assertEqual(methods(self.before[path]),methods(self.after[path]),filename)
 
     def test_tampered_candidate_and_prior_rejected(self):
         for location in (self.base,self.target):

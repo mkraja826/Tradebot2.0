@@ -97,6 +97,18 @@ complete by local unit tests or this document.
 
 ## Review package and remaining release work
 
+The operator subsequently installed Admin 7a984d5 successfully and provisioned
+the original signed V2.2 package, without selecting it or changing Gold's PID or
+epoch. Genuine acceptance then found an existing protected long position and
+257 account fills. The five-page/250-fill account-wide read falsely marked its
+episode incomplete. [The focused correction](gold-v22-fill-window-correction.md)
+now scopes episode and management-receipt reads to their immutable anchors,
+retaining the same pagination budget and all reconciliation/SL/TP/order checks.
+Seven protected engine files remain byte-identical; tests additionally compare
+all unaffected controller decisions and management submission methods by AST.
+The earlier independent approval/signatures cover 7a984d5, not these changed
+bytes. Corrected exact packages require fresh review and existing signatures.
+
 `python releases/gold-v22/package_review.py` inventories committed source, not
 dirty checkout bytes. It fixes Git archive line endings and canonicalizes the
 compiled HTML wrapper. The review artifact is an uncompressed deterministic tar
@@ -104,10 +116,11 @@ to avoid platform-specific compression differences; GitHub compresses its upload
 No signing key, installer or deployment capability is added.
 
 The operational integration additionally builds `gold-v22-runtime.tar` with the
-frozen engine source commit `ad3d29729a01ea60e7898ae0228f1ae6fcbeecd8`.
-Its 172 Python files preserve the exact 166-file f6950d60 baseline except eleven
-explicitly pinned changes/additions. The operational Gold manifest SHA256 is
-`24cfdc7155d88ee6af898972fa702bea3625f0c61ce866728f67965b4dd17fcd`.
+frozen engine source commit `ded6a33ed8b62b93844738b9754e304b5309fed8`.
+Its 172 Python files preserve the exact 166-file f6950d60 baseline except sixteen
+explicitly pinned changes/additions, including the active-episode fill-window
+correction. The operational Gold manifest SHA256 is
+`641a8925f2d5c6e1085c996ce79be0ff49215e0d4627c68c7c9c1563c794a73f`.
 The moving Admin integration commit is a separate executable identity.
 
 The existing version-three signed Admin/Gold binding recognizes only this exact

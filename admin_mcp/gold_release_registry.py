@@ -65,23 +65,28 @@ V22_REVIEW_POLICY = {
     "version": 3,
     "symbol": "XAUTUSD",
     "environment": "demo",
-    "commit": "ad3d29729a01ea60e7898ae0228f1ae6fcbeecd8",
-    "manifest_sha256": "24cfdc7155d88ee6af898972fa702bea3625f0c61ce866728f67965b4dd17fcd",
+    "commit": "ded6a33ed8b62b93844738b9754e304b5309fed8",
+    "manifest_sha256": "641a8925f2d5c6e1085c996ce79be0ff49215e0d4627c68c7c9c1563c794a73f",
     "base_release": "gold-v21-consolidated-f6950d60adebae02bc16f08b37afb90bc3046d1c",
     "base_manifest_sha256": "2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb",
     "base_composite_commit": "f6950d60adebae02bc16f08b37afb90bc3046d1c",
     "patch_blobs": {
+        "recover_trading/broker.py": "f499956d6468e9115ea6e29a80e8a3a1f83d8588",
         "recover_trading/gold_v22_entry_policy.py": "27d1429f5266913f76d968c0aeaddd1c3ae2ef6b",
+        "recover_trading/gold_v2_controller.py": "357275c8cfc092f3caa66eca511a364aa844d756",
         "recover_trading/gold_v2_entry_hours.py": "9a96349437fe03662aa0d60f8af1390bdb5e92c4",
         "recover_trading/gold_v2_hybrid_worker.py": "b6accb5e8e713c4f44f2fa4859909d183d219295",
         "recover_trading/gold_v2_mark_controller.py": "ed1e99f73c33b989e11ea99c50ea30d480606dee",
         "recover_trading/gold_v2_mark_hybrid.py": "be9045fae6eabe5f1abab47a7133781e902ca7d7",
         "recover_trading/gold_v2_mark_runtime.py": "ccf8c48aeb479e11454d15a097ed437eb802323d",
+        "recover_trading/lifecycle.py": "cee1325e5e0290f1bcc0d648fb62e9775e03b339",
+        "recover_trading/management_executor.py": "c0a924f261e2e6106e831a1d9ce5cf402d6d78db",
         "research/gold_v22/shadow_pipeline.py": "5db4d8579bc7ca55aa2f037b373c6161f2d8f712",
         "research/gold_v22/signal_hypotheses.py": "c9b64aa92337a9db1745d8d30557ac433658dced",
         "research/gold_v22/strategy_registry.py": "de2532ea98b4bdfdb17be1d7c46b96f0d183005f",
         "tests/test_gold_v22_policy_integration.py": "d2473c7f13572126ff953b510da5742549e5431f",
-        "tests/test_gold_v22_shadow_pipeline.py": "bb0be05593c9fb84d6f202be75130059e6824cea"
+        "tests/test_gold_v22_shadow_pipeline.py": "bb0be05593c9fb84d6f202be75130059e6824cea",
+        "tests/test_gold_v2_controller.py": "04a5eeaf8054533eabb467948666b479507ece21"
     },
     "public_key_sha256": None
 }

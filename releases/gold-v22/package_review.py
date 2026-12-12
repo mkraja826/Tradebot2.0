@@ -66,7 +66,7 @@ def build(root, output):
 def build_operational(root,output):
     """Materialize the frozen engine candidate, not the moving Admin commit."""
     root=Path(root).resolve();output=Path(output)
-    commit='ad3d29729a01ea60e7898ae0228f1ae6fcbeecd8'
+    commit='ded6a33ed8b62b93844738b9754e304b5309fed8'
     prefix='releases/gold-v22/source/'
     raw=subprocess.check_output(['git','-C',str(root),'-c','core.autocrlf=false','archive',commit,
         prefix.rstrip('/'),'research/gold_v22'])
