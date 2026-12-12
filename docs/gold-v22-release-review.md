@@ -103,6 +103,32 @@ compiled HTML wrapper. The review artifact is an uncompressed deterministic tar
 to avoid platform-specific compression differences; GitHub compresses its upload.
 No signing key, installer or deployment capability is added.
 
+The operational integration additionally builds `gold-v22-runtime.tar` with the
+frozen engine source commit `ad3d29729a01ea60e7898ae0228f1ae6fcbeecd8`.
+Its 172 Python files preserve the exact 166-file f6950d60 baseline except eleven
+explicitly pinned changes/additions. The operational Gold manifest SHA256 is
+`24cfdc7155d88ee6af898972fa702bea3625f0c61ce866728f67965b4dd17fcd`.
+The moving Admin integration commit is a separate executable identity.
+
+The existing version-three signed Admin/Gold binding recognizes only this exact
+profile. The selector and runtime observer agree on the fixed local policy path
+`/var/lib/recover-trading/gold-v2-mark-execution/strategy-policy.sqlite`.
+The existing console-authorized operational provisioner initializes a missing
+policy under Gold's UID, with private permissions and exclusive creation; it
+never reinitializes existing settings. Dashboard and analytics outages remain
+independent of the registry and management path. New families remain shadow.
+
+Before cutover, use the existing sequence: exact Admin candidate build, exact
+independent review and existing Ed25519 signatures, console-authorized Admin
+installation with recovery snapshot, operational provisioning plan/apply,
+authenticated position/order/protection observation, existing entry pause and
+checkpoint, existing signed Gold selector/gate transition, verified paused
+startup, unchanged reporting epoch and current exposure checks, then the existing
+owner-controlled resume. Failed or interrupted operations retain their durable
+fences; do not replay uncertain effects or restore stale journals. Rollback uses
+the same reviewed release pair and original f695 arguments; retain strategy
+policy/history. These are deployment steps, not new per-trade approvals.
+
 The remaining operational items must not be confused with successful tests:
 
 - Verify the actual dashboard Access application's audience and existing owner

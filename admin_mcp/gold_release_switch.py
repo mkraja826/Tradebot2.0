@@ -24,13 +24,21 @@ BASE_ARGS=("-m","recover_trading.gold_v2_mark_runtime","--execute-demo",
 def release_name(commit):
     return "gold-v21-consolidated-"+hex_value(commit,40)
 
+def runtime_argv(commit,manifest):
+    from gold_release_registry import V22_REVIEW_POLICY
+    argv=(PYTHON,*BASE_ARGS,'--entry-gate-commit',commit,'--entry-gate-manifest',manifest)
+    if (commit,manifest)==(V22_REVIEW_POLICY['commit'],V22_REVIEW_POLICY['manifest_sha256']):
+        argv+=('--strategy-policy','/var/lib/recover-trading/gold-v2-mark-execution/strategy-policy.sqlite')
+    return argv
+
+
 def render(root,release,commit=None,manifest=None):
     if release!=BASELINE and release!=release_name(commit):
         raise ValueError("unexpected release name")
     lines=["[Service]","WorkingDirectory="+str(root/release)]
     if release!=BASELINE:
         hex_value(manifest,64)
-        argv=(PYTHON,*BASE_ARGS,"--entry-gate-commit",commit,"--entry-gate-manifest",manifest)
+        argv=runtime_argv(commit,manifest)
         lines+=["Environment=PYTHONDONTWRITEBYTECODE=1","ExecStart=","ExecStart="+" ".join(argv)]
     return ("\n".join(lines)+"\n").encode("ascii")
 
@@ -120,8 +128,7 @@ def select(*,commit,manifest,expected_selector_sha256,direction,maintenance,veri
         call("daemon-reload")
         after=unit_state(call)
         actual,_=read_selector(path,trust)
-        expected_argv=" ".join((PYTHON,*BASE_ARGS) if target==BASELINE else
-                               (PYTHON,*BASE_ARGS,"--entry-gate-commit",target_binding[0],"--entry-gate-manifest",target_binding[1]))
+        expected_argv=" ".join((PYTHON,*BASE_ARGS) if target==BASELINE else runtime_argv(*target_binding))
         import re
         argv=re.findall(r"argv\[\]=([^;{}]+?)\s*;",after.get("ExecStart",""))
         final_check=getattr(recheck,'fresh',recheck)

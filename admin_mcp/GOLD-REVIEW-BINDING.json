@@ -1,20 +1,28 @@
 {
+  "version": 1,
+  "scope": "gold_demo_review_binding",
   "gold_policy": {
     "version": 3,
     "symbol": "XAUTUSD",
     "environment": "demo",
-    "commit": "f6950d60adebae02bc16f08b37afb90bc3046d1c",
-    "manifest_sha256": "2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb",
-    "base_release": "gold-v21-consolidated-bfb51cca0349ed4739e640957e09fbd35f5791a4",
-    "base_manifest_sha256": "65cd0f23660513fd7361bc583ffeb637a62618bf1067c8be438e1e9e689af4da",
-    "base_composite_commit": "bfb51cca0349ed4739e640957e09fbd35f5791a4",
+    "commit": "ad3d29729a01ea60e7898ae0228f1ae6fcbeecd8",
+    "manifest_sha256": "24cfdc7155d88ee6af898972fa702bea3625f0c61ce866728f67965b4dd17fcd",
+    "base_release": "gold-v21-consolidated-f6950d60adebae02bc16f08b37afb90bc3046d1c",
+    "base_manifest_sha256": "2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb",
+    "base_composite_commit": "f6950d60adebae02bc16f08b37afb90bc3046d1c",
     "patch_blobs": {
-      "recover_trading/gold_v2_controller.py": "1bee3bcde5eee0d395cd99f738552e0da14a118e",
-      "recover_trading/gold_v2_episode.py": "0e3b9fb9f1fef56c6720980577bc79df30da6838",
-      "tests/test_gold_v2_episode.py": "ccc6f525238b15ba569dd6ba49defea2b39cde2e"
+      "recover_trading/gold_v22_entry_policy.py": "27d1429f5266913f76d968c0aeaddd1c3ae2ef6b",
+      "recover_trading/gold_v2_entry_hours.py": "9a96349437fe03662aa0d60f8af1390bdb5e92c4",
+      "recover_trading/gold_v2_hybrid_worker.py": "b6accb5e8e713c4f44f2fa4859909d183d219295",
+      "recover_trading/gold_v2_mark_controller.py": "ed1e99f73c33b989e11ea99c50ea30d480606dee",
+      "recover_trading/gold_v2_mark_hybrid.py": "be9045fae6eabe5f1abab47a7133781e902ca7d7",
+      "recover_trading/gold_v2_mark_runtime.py": "ccf8c48aeb479e11454d15a097ed437eb802323d",
+      "research/gold_v22/shadow_pipeline.py": "5db4d8579bc7ca55aa2f037b373c6161f2d8f712",
+      "research/gold_v22/signal_hypotheses.py": "c9b64aa92337a9db1745d8d30557ac433658dced",
+      "research/gold_v22/strategy_registry.py": "de2532ea98b4bdfdb17be1d7c46b96f0d183005f",
+      "tests/test_gold_v22_policy_integration.py": "d2473c7f13572126ff953b510da5742549e5431f",
+      "tests/test_gold_v22_shadow_pipeline.py": "bb0be05593c9fb84d6f202be75130059e6824cea"
     },
     "public_key_sha256": null
-  },
-  "scope": "gold_demo_review_binding",
-  "version": 1
+  }
 }

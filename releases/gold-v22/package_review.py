@@ -63,5 +63,35 @@ def build(root, output):
     return dict(source_commit=commit,archive_sha256=digest,manifest_sha256=hashlib.sha256(raw).hexdigest(),files=len(manifest['files']))
 
 
+def build_operational(root,output):
+    """Materialize the frozen engine candidate, not the moving Admin commit."""
+    root=Path(root).resolve();output=Path(output)
+    commit='ad3d29729a01ea60e7898ae0228f1ae6fcbeecd8'
+    prefix='releases/gold-v22/source/'
+    raw=subprocess.check_output(['git','-C',str(root),'-c','core.autocrlf=false','archive',commit,
+        prefix.rstrip('/'),'research/gold_v22'])
+    with tarfile.open(fileobj=io.BytesIO(raw)) as source:
+        files={m.name:source.extractfile(m).read() for m in source if m.isfile()}
+    payload={name[len(prefix):]:data for name,data in files.items() if name.startswith(prefix)}
+    for name in ('strategy_registry.py','signal_hypotheses.py','shadow_pipeline.py'):
+        path='research/gold_v22/'+name;payload[path]=files[path]
+    manifest=json.loads(subprocess.check_output(['git','-C',str(root),'show','HEAD:releases/gold-v22/runtime-manifest.json']))
+    if (manifest['candidate_source_commit']!=commit or manifest['sha256']!={n:hashlib.sha256(v).hexdigest() for n,v in sorted(payload.items())}):
+        raise ValueError('frozen V2.2 inventory mismatch')
+    manifest_raw=json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()
+    payload['gold-v22-runtime-manifest.json']=manifest_raw
+    output.mkdir(parents=True,exist_ok=True)
+    archive=output/'gold-v22-runtime.tar'
+    with tarfile.open(archive,'w',format=tarfile.USTAR_FORMAT) as tar:
+        for name,data in sorted(payload.items()):
+            info=tarfile.TarInfo(name);info.mode=0o644;info.size=len(data)
+            tar.addfile(info,io.BytesIO(data))
+    digest=hashlib.sha256(archive.read_bytes()).hexdigest()
+    (output/'gold-v22-runtime.sha256').write_text(digest+'  gold-v22-runtime.tar\n')
+    return dict(gold_commit=commit,files=len(payload)-1,manifest_sha256=hashlib.sha256(manifest_raw).hexdigest(),
+        archive_sha256=digest,deployment_authorized=False)
+
+
 if __name__=='__main__':
     print(json.dumps(build(Path(__file__).resolve().parents[2],Path('review-artifacts/gold-v22')),sort_keys=True))
+    print(json.dumps(build_operational(Path(__file__).resolve().parents[2],Path('review-artifacts/gold-v22')),sort_keys=True))
