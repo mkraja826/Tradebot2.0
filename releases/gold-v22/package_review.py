@@ -65,6 +65,7 @@ def build(root, output):
 
 OPERATIONAL_SOURCES={
     'ded6a33ed8b62b93844738b9754e304b5309fed8':('e5c0e2169185db092d15a805fe3bef34a0d17051','runtime-manifest.json'),
+    'ed569713e8bf5051ee73f082f7fade094bb7cd12':('c97e508dac56b134940cabb63c07ef82e53550a4','runtime-manifest.json'),
     '90b612e2d90b2b1dafd39d08e0032704ecaddc8d':('e5c0e2169185db092d15a805fe3bef34a0d17051','adaptive-sl-runtime-manifest.review.json'),
 }
 ADAPTIVE_SL_COMMIT='90b612e2d90b2b1dafd39d08e0032704ecaddc8d'
