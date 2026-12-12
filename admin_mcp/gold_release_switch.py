@@ -311,7 +311,7 @@ def start_paused(*,gate,verify_release,maintenance,verify_runtime,root=RELEASES,
     with gate._locked(fcntl.LOCK_EX):
         p=gate._read()
         if not p["paused"]:raise PermissionError("paused gate required")
-        expected=" ".join((PYTHON,*BASE_ARGS,"--entry-gate-commit",gate.commit,"--entry-gate-manifest",gate.manifest))
+        expected=" ".join(runtime_argv(gate.commit,gate.manifest))
         def selected(state):
             return (state.get("WorkingDirectory")==str(root/target)
                     and state.get("NeedDaemonReload")=="no"

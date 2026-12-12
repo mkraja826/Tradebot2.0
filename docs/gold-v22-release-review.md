@@ -144,6 +144,19 @@ policy/history. These are deployment steps, not new per-trade approvals.
 
 The remaining operational items must not be confused with successful tests:
 
+The first signed V2.2 cutover selected the exact target and paused gate, but
+startup was rejected before any process launch: `start_paused` compared the
+selector with a legacy argument list missing V2.2's policy option. The correction
+uses the existing exact `runtime_argv` shared by selector rendering and runtime
+identity checks. Regression exercises the actual signed V2.2 selector, rejects a
+missing/altered policy path without starting, and preserves pause after failed
+runtime verification. Gold source and manifest are unchanged. The corrected
+Admin bytes require independent review and signatures; never hot-patch the
+installed bootstrap or bypass its startup check. The existing target-selected
+recovery mode can finish an inspected, freshly authorized paused startup without
+repeating the completed selector/gate transition. Retain the original failed
+receipt and checkpoint, and verify their actual postconditions first.
+
 - Verify the actual dashboard Access application's audience and existing owner
   subject before provisioning its public configuration and writable routes.
 - Connect a genuine sanitized export to the normalized episode/event contract.
