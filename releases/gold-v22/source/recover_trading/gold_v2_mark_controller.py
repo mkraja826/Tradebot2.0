@@ -31,9 +31,16 @@ def management_report(bars,as_of,*,signal_boundary=None):
                 selected=recent
                 q="observed"
                 break
+    warning_only=q in ("extreme_range_unverified","historical_extreme_range_unverified")
+    # Relax range diagnostics only for an identified episode within the
+    # available history; never relax ownership or episode-history checks.
+    warning_only=warning_only and type(signal_boundary) is int and signal_boundary%300==0 and bars[0].ts<=signal_boundary<=bars[-1].ts
+    usable=q=="observed" or warning_only
     out={"symbol":"XAUTUSD","signal_source":MANAGEMENT_SOURCE,
-            "as_of":as_of,"status":"observed" if q=="observed" else "data_unusable",
-            "data_quality":q,"features":{300:features(selected)} if q=="observed" else {}}
+            "as_of":as_of,"status":"observed" if usable else "data_unusable",
+            "data_quality":q,"features":{300:features(selected)} if usable else {}}
+    if warning_only:
+        out["management_scope"]="tighten_stop_only"
     if selected is not bars:
         out["management_window"]={"bars":len(selected),"original_bars":len(bars),
                                   "first_close":selected[0].ts,"last_close":selected[-1].ts,
@@ -101,7 +108,7 @@ class MarkController(Controller):
             report=management_report(history,at,signal_boundary=seed.get("signal_boundary"))
             result=self.manage_cycle(report,history,seed)
             # Diagnostic metadata only: preserve the management result and all checks.
-            if result.get("status")=="market_data_unavailable":
+            if result.get("status")=="market_data_unavailable" or report.get("management_scope")=="tighten_stop_only":
                 result={**result,"management_data_quality":report.get("data_quality")}
             return result
         return self.entry_cycle(reference,ref_ticker=ref_ticker,reference_pid=reference_pid)

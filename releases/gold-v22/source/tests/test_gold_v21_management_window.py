@@ -17,17 +17,23 @@ class ManagementWindowTests(unittest.TestCase):
         self.assertEqual(out["status"],"observed")
         self.assertEqual(out["management_window"]["bars"],500)
         self.assertEqual(out["features"][300],features(b[-500:]))
-    def test_old_episode_rejected(self):
+    def test_old_episode_range_warning(self):
         b=sample()
-        self.assertEqual(mc.management_report(b,NOW,signal_boundary=b[100].ts)["status"],"data_unusable")
+        out=mc.management_report(b,NOW,signal_boundary=b[100].ts)
+        self.assertEqual(out["status"],"observed")
+        self.assertEqual(out["management_scope"],"tighten_stop_only")
     def test_missing_episode_rejected(self):
         self.assertEqual(mc.management_report(sample(),NOW)["status"],"data_unusable")
-    def test_recent_anomaly_rejected(self):
+    def test_recent_anomaly_range_warning(self):
         b=sample();b[600]=Bar(b[600].ts,100,130,99,100,0)
-        self.assertEqual(mc.management_report(b,NOW,signal_boundary=b[700].ts)["status"],"data_unusable")
-    def test_current_shock_rejected(self):
+        out=mc.management_report(b,NOW,signal_boundary=b[700].ts)
+        self.assertEqual(out["status"],"observed")
+        self.assertEqual(out["management_scope"],"tighten_stop_only")
+    def test_current_shock_range_warning(self):
         b=sample();b[-1]=Bar(NOW,100,130,99,100,0)
-        self.assertEqual(mc.management_report(b,NOW,signal_boundary=b[700].ts)["status"],"data_unusable")
+        out=mc.management_report(b,NOW,signal_boundary=b[700].ts)
+        self.assertEqual(out["status"],"observed")
+        self.assertEqual(out["management_scope"],"tighten_stop_only")
     def test_stale_rejected(self):
         b=sample()
         self.assertEqual(mc.management_report(b,NOW+300,signal_boundary=b[700].ts)["status"],"data_unusable")

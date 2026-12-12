@@ -50,8 +50,9 @@ class StartupTests(unittest.TestCase):
         with self.assertRaises(PermissionError):self.prepare()
         self.assertFalse((self.root/"entry.json").exists())
 
-    def v22_selector(self):
-        from gold_release_registry import V22_REVIEW_POLICY as policy
+    def v22_selector(self,policy=None):
+        if policy is None:
+            from gold_release_registry import ACTIVE_V22_REVIEW_POLICY as policy
         self.gate=EntryGate(policy['commit'],policy['manifest_sha256'],root=self.root,
                             trust_root=lambda p:None,owner=os.geteuid())
         self.prepare()
@@ -70,6 +71,13 @@ class StartupTests(unittest.TestCase):
     def test_v22_signed_selector_starts_with_policy_and_gate_paused(self):
         argv=self.v22_selector()
         self.assertIn('--strategy-policy /var/lib/recover-trading/gold-v2-mark-execution/strategy-policy.sqlite',argv)
+        result=self.start(call=self.selected_call(argv))
+        self.assertTrue(result['runtime_identity_verified']);self.assertEqual(self.starts,1)
+        self.assertTrue(self.gate.observe()['paused'])
+
+    def test_adaptive_sl_signed_selector_starts_with_policy_and_gate_paused(self):
+        from gold_release_registry import ADAPTIVE_SL_REVIEW_POLICY
+        argv=self.v22_selector(ADAPTIVE_SL_REVIEW_POLICY)
         result=self.start(call=self.selected_call(argv))
         self.assertTrue(result['runtime_identity_verified']);self.assertEqual(self.starts,1)
         self.assertTrue(self.gate.observe()['paused'])

@@ -44,7 +44,7 @@ class V22ReleaseTests(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('v22_review_builder',ROOT/'releases/gold-v22/package_review.py')
         cls.builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(cls.builder)
         with tempfile.TemporaryDirectory() as directory:
-            report=cls.builder.build_operational(ROOT,directory)
+            report=cls.builder.build_operational(ROOT,directory,commit=P['commit'])
             if report['manifest_sha256']!=P['manifest_sha256']:raise AssertionError('frozen candidate mismatch')
             with tarfile.open(Path(directory)/'gold-v22-runtime.tar') as archive:
                 cls.after={m.name:archive.extractfile(m).read() for m in archive if m.isfile()}

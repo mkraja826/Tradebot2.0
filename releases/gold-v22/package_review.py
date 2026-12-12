@@ -63,10 +63,18 @@ def build(root, output):
     return dict(source_commit=commit,archive_sha256=digest,manifest_sha256=hashlib.sha256(raw).hexdigest(),files=len(manifest['files']))
 
 
-def build_operational(root,output):
+OPERATIONAL_SOURCES={
+    'ded6a33ed8b62b93844738b9754e304b5309fed8':('e5c0e2169185db092d15a805fe3bef34a0d17051','runtime-manifest.json'),
+    'ed569713e8bf5051ee73f082f7fade094bb7cd12':('c97e508dac56b134940cabb63c07ef82e53550a4','runtime-manifest.json'),
+    '90b612e2d90b2b1dafd39d08e0032704ecaddc8d':('e5c0e2169185db092d15a805fe3bef34a0d17051','adaptive-sl-runtime-manifest.review.json'),
+}
+ADAPTIVE_SL_COMMIT='90b612e2d90b2b1dafd39d08e0032704ecaddc8d'
+
+
+def build_operational(root,output,*,commit=ADAPTIVE_SL_COMMIT):
     """Materialize the frozen engine candidate, not the moving Admin commit."""
     root=Path(root).resolve();output=Path(output)
-    commit='ed569713e8bf5051ee73f082f7fade094bb7cd12'
+    if commit not in OPERATIONAL_SOURCES:raise ValueError('exact reviewed operational source required')
     prefix='releases/gold-v22/source/'
     raw=subprocess.check_output(['git','-C',str(root),'-c','core.autocrlf=false','archive',commit,
         prefix.rstrip('/'),'research/gold_v22'])
@@ -75,10 +83,15 @@ def build_operational(root,output):
     payload={name[len(prefix):]:data for name,data in files.items() if name.startswith(prefix)}
     for name in ('strategy_registry.py','signal_hypotheses.py','shadow_pipeline.py'):
         path='research/gold_v22/'+name;payload[path]=files[path]
-    manifest=json.loads(subprocess.check_output(['git','-C',str(root),'show','HEAD:releases/gold-v22/runtime-manifest.json']))
+    manifest_commit,manifest_name=OPERATIONAL_SOURCES[commit]
+    manifest_raw=subprocess.check_output(['git','-C',str(root),'show',manifest_commit+':releases/gold-v22/'+manifest_name])
+    manifest=json.loads(manifest_raw)
     if (manifest['candidate_source_commit']!=commit or manifest['sha256']!={n:hashlib.sha256(v).hexdigest() for n,v in sorted(payload.items())}):
         raise ValueError('frozen V2.2 inventory mismatch')
-    manifest_raw=json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()
+    canonical=json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()
+    if commit==ADAPTIVE_SL_COMMIT and manifest_raw!=canonical:
+        raise ValueError('canonical frozen V2.2 manifest required')
+    manifest_raw=canonical
     payload['gold-v22-runtime-manifest.json']=manifest_raw
     output.mkdir(parents=True,exist_ok=True)
     archive=output/'gold-v22-runtime.tar'
