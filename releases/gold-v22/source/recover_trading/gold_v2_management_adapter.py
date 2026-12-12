@@ -124,14 +124,15 @@ def _evaluate(report,snapshot,product,entry,*,now,history,reconciled=None):
         best=max([fill]+[positive(b.c) for b in history]) if side==1 else min([fill]+[positive(b.c) for b in history])
         best_move=side*(best-fill)/a0;move=side*(close-fill)/a0
         action={"symbol":SYMBOL,"action":"maintain","reason":"No completed-bar management change"}
-        # Full exit precedes bracket edits and reductions.
-        if best_move>=1 and best_move-move>=Decimal(".75"):
+        stop_only=report.get("management_scope")=="tighten_stop_only"
+        # Full exit precedes bracket edits and reductions on the existing clean-data path.
+        if not stop_only and best_move>=1 and best_move-move>=Decimal(".75"):
             action.update(action="close",reason="Gold V2 close-based profit giveback")
-        elif (reconciled is not None and abs(q)>=2 and not owned.get("reduced",False)
+        elif (not stop_only and reconciled is not None and abs(q)>=2 and not owned.get("reduced",False)
               and side*(owned["initial_target"]-fill)>0
               and min(side*(close-fill),side*(mark-fill))>=side*(owned["initial_target"]-fill)/2):
             action.update(action="reduce",contracts=abs(q)//2,reason="Gold V2 completed-bar partial profit booking")
-        elif move<=Decimal("-.5") and abs(q)>=2 and not owned.get("reduced",False):
+        elif not stop_only and move<=Decimal("-.5") and abs(q)>=2 and not owned.get("reduced",False):
             action.update(action="reduce",contracts=abs(q)//2,reason="Gold V2 adverse close reduction")
         else:
             levels=[]
@@ -149,7 +150,7 @@ def _evaluate(report,snapshot,product,entry,*,now,history,reconciled=None):
             if eligible:
                 new=max(eligible,key=lambda p:side*p)
                 action.update(action="update_bracket",stop_loss=float(new),take_profit=float(tp),reason="Gold V2 tighten stop")
-            elif len(history)>=2 and tp==owned["initial_target"]:
+            elif not stop_only and len(history)>=2 and tp==owned["initial_target"]:
                 prev=history[-2];last=history[-1]
                 if (side*(tp-fill)>0 and side*(close-fill)>=Decimal(".6")*side*(tp-fill)
                     and side*(close-dec(prev.c))>0 and side*(dec(prev.c)-dec(prev.o))>0
