@@ -9,9 +9,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-# Existing integration commit 28261cc; the cycle method remains the original
-# management route while opt-in entry-policy handling lives in entry_cycle.
-BLOB = 'ed1e99f73c33b989e11ea99c50ea30d480606dee'
+# Pin the exact adaptive-SL candidate controller; verify routing independently.
+BLOB = 'a56a5e402f5003e82394d80f5c0016e88e3311ba'
 DEFAULT = Path(__file__).resolve().parents[2] / 'releases/gold-v22/source/recover_trading/gold_v2_mark_controller.py' if len(Path(__file__).resolve().parents) > 2 else Path('gold_v2_mark_controller.py')
 SOURCE = 'corroborated_production_mark'
 
@@ -52,6 +51,13 @@ class ManagementRouting(unittest.TestCase):
         self.manage.return_value = {'status': 'market_data_unavailable'}
         self.assertEqual(self.cycle(self.controller, None)['management_data_quality'], 'stale')
         self.manage.assert_called_once()
+        self.entry.assert_not_called()
+
+    def test_range_warning_preserved_on_management_result(self):
+        self.report.return_value = {'status': 'observed', 'data_quality': 'extreme_range_unverified', 'management_scope': 'tighten_stop_only'}
+        self.manage.return_value = {'status': 'holding'}
+        self.assertEqual(self.cycle(self.controller, None), {'status': 'holding', 'management_data_quality': 'extreme_range_unverified'})
+        self.manage.assert_called_once_with(self.report.return_value, (), self.seed)
         self.entry.assert_not_called()
 
     def test_multiple_episodes_not_dispatched(self):
