@@ -92,16 +92,48 @@ V22_REVIEW_POLICY = {
 }
 
 
+ACTIVE_V22_REVIEW_POLICY = dict(V22_REVIEW_POLICY,
+    commit='ed569713e8bf5051ee73f082f7fade094bb7cd12',
+    manifest_sha256='1fc330360efb6a987518944386a0a22ec00d4b4edede67b7fd2da04d8a6dff8f',
+    patch_blobs=dict(V22_REVIEW_POLICY['patch_blobs'], **{
+        'tests/test_gold_v2_end_to_end.py':'d479e9c1018f4c19f80504c481c62e30818370f9'}))
+
+# Immediate rollback is the running V2.2 package, not its historical f695
+# provenance baseline. The unsigned manifest retains that original provenance.
+ADAPTIVE_SL_REVIEW_POLICY = {
+    'version':3,'symbol':'XAUTUSD','environment':'demo',
+    'commit':'90b612e2d90b2b1dafd39d08e0032704ecaddc8d',
+    'manifest_sha256':'053894fecc8477fea6ebea4b5565e10088b69ab69c95459146189664abcfcbb2',
+    'base_release':'gold-v21-consolidated-ed569713e8bf5051ee73f082f7fade094bb7cd12',
+    'base_manifest_sha256':'1fc330360efb6a987518944386a0a22ec00d4b4edede67b7fd2da04d8a6dff8f',
+    'base_composite_commit':'ed569713e8bf5051ee73f082f7fade094bb7cd12',
+    'patch_blobs':{
+        'recover_trading/gold_v2_management_adapter.py':'707621b0835af9b1103a01caec06199b627a69c0',
+        'recover_trading/gold_v2_mark_controller.py':'a56a5e402f5003e82394d80f5c0016e88e3311ba',
+        'tests/test_gold_v21_management_window.py':'150a5e8f0aeb369a565f6c2b06bb834632a1dbf1',
+        'tests/test_gold_v2_management_adapter.py':'bd7183c57b102599ced5884eea4fda20d22d6d56'},
+    'public_key_sha256':None}
+V22_REVIEW_PROFILES=(V22_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY,ADAPTIVE_SL_REVIEW_POLICY)
+
+
+def v22_review_policy(p):
+    return any(p==profile for profile in V22_REVIEW_PROFILES)
+
+
+def v22_scope(commit,manifest):
+    return any((commit,manifest)==(p['commit'],p['manifest_sha256']) for p in V22_REVIEW_PROFILES)
+
+
 def current_exposure_policy(p):
     """Preserve the reviewed flat-history reporting policy for its exact child."""
-    return p == FLAT_HISTORY_REVIEW_POLICY or p == V22_REVIEW_POLICY
+    return p == FLAT_HISTORY_REVIEW_POLICY or v22_review_policy(p)
 
 
 def amendment_paths(p):
-    if p.get("commit") == V22_REVIEW_POLICY["commit"]:
-        if p != V22_REVIEW_POLICY:
-            raise ValueError("exact V2.2 review profile required")
-        return set(V22_REVIEW_POLICY["patch_blobs"])
+    for profile in V22_REVIEW_PROFILES:
+        if p.get('commit')==profile['commit']:
+            if p!=profile:raise ValueError('exact V2.2 review profile required')
+            return set(profile['patch_blobs'])
     if p.get("commit") == FLAT_HISTORY_REVIEW_POLICY["commit"]:
         if p != FLAT_HISTORY_REVIEW_POLICY:
             raise ValueError("exact flat history review profile required")
@@ -201,7 +233,9 @@ def verify_amendment_package(base,candidate,p,*,trust=trusted):
     """Verify a narrow amendment against the exact prior inventory."""
     validate_amendment_policy(p,p["commit"],p["manifest_sha256"])
     paths=amendment_paths(p)
-    if p==V22_REVIEW_POLICY:
+    if p==ADAPTIVE_SL_REVIEW_POLICY:
+        return verify_adaptive_sl_package(base,candidate,p,trust=trust)
+    if p in (V22_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY):
         return verify_v22_package(base,candidate,p,trust=trust)
     if p==FLAT_HISTORY_REVIEW_POLICY:
         return verify_flat_history_package(base,candidate,p,trust=trust)
@@ -249,7 +283,7 @@ def verify_amendment_package(base,candidate,p,*,trust=trusted):
 
 def verify_v22_package(base,candidate,p,*,trust=trusted):
     """Exact additive V2.2 inventory; existing Admin trust remains mandatory."""
-    if p != V22_REVIEW_POLICY:raise PermissionError("unapproved V2.2 profile")
+    if p not in (V22_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY):raise PermissionError("unapproved V2.2 profile")
     oldname='flat-history-review-manifest.json';newname='gold-v22-runtime-manifest.json'
     oldraw=bounded(base/oldname,65536,trust);raw=bounded(candidate/newname,65536,trust)
     if sha(oldraw)!=p['base_manifest_sha256'] or sha(raw)!=p['manifest_sha256']:
@@ -282,6 +316,47 @@ def verify_v22_package(base,candidate,p,*,trust=trusted):
             if sha(payload)!=hex_value(digest,64):raise ValueError('V2.2 file mismatch')
             if location==candidate and filename in paths and blob(payload)!=p['patch_blobs'][filename]:
                 raise ValueError('V2.2 blob mismatch')
+    return raw,len(before),len(after)
+
+
+def verify_adaptive_sl_package(base,candidate,p,*,trust=trusted):
+    """Verify four changed files against the exact active V2.2 rollback pair."""
+    if p!=ADAPTIVE_SL_REVIEW_POLICY:raise PermissionError('unapproved adaptive SL profile')
+    prior=ACTIVE_V22_REVIEW_POLICY
+    if (p['base_composite_commit'],p['base_manifest_sha256'])!=(prior['commit'],prior['manifest_sha256']):
+        raise PermissionError('adaptive SL rollback identity mismatch')
+    name='gold-v22-runtime-manifest.json'
+    oldraw=bounded(base/name,65536,trust);raw=bounded(candidate/name,65536,trust)
+    if sha(oldraw)!=p['base_manifest_sha256'] or sha(raw)!=p['manifest_sha256']:
+        raise ValueError('adaptive SL manifest digest mismatch')
+    old,new=decode(oldraw),decode(raw)
+    for doc,identity,paths in ((old,prior,set(prior['patch_blobs'])),
+            (new,p,set(prior['patch_blobs'])|set(p['patch_blobs']))):
+        expected=dict(schema_version=1,state='unsigned_offline_review_only',symbol='XAUTUSD',scope='demo_only',
+            base_release=prior['base_release'],base_manifest_sha256=prior['base_manifest_sha256'],
+            candidate_source_commit=identity['commit'],changed_paths=sorted(paths),
+            signature_verified=False,deployment_authorized=False)
+        if (type(doc) is not dict or set(doc)!=set(expected)|{'sha256'}
+                or any(type(doc[k]) is not type(v) or doc[k]!=v for k,v in expected.items())):
+            raise ValueError('adaptive SL manifest binding mismatch')
+    before,after=old['sha256'],new['sha256'];paths=set(p['patch_blobs'])
+    if (type(before) is not dict or type(after) is not dict or len(before)!=172 or len(after)!=172
+            or set(before)!=set(after) or {n for n in after if before[n]!=after[n]}!=paths):
+        raise ValueError('unexpected adaptive SL inventory change')
+    research={'research/gold_v22/'+n for n in ('strategy_registry.py','signal_hypotheses.py','shadow_pipeline.py')}
+    for location,inventory in ((base,before),(candidate,after)):
+        actual=set()
+        for entry in location.rglob('*'):
+            if entry.is_symlink():raise ValueError('symlink forbidden')
+            if entry.is_file():actual.add(entry.relative_to(location).as_posix())
+            elif not entry.is_dir():raise ValueError('unexpected file type')
+        if actual!=set(inventory)|{name}:raise ValueError('unlisted adaptive SL file')
+        for filename,digest in inventory.items():
+            if filename not in research:source_path(filename)
+            payload=bounded(location/filename,2*1024*1024,trust)
+            if sha(payload)!=hex_value(digest,64):raise ValueError('adaptive SL file mismatch')
+            if location==candidate and filename in paths and blob(payload)!=p['patch_blobs'][filename]:
+                raise ValueError('adaptive SL blob mismatch')
     return raw,len(before),len(after)
 
 

@@ -36,8 +36,8 @@ DASHBOARD_UNIT='nexustrade-dashboard.service'
 
 def strategy_policy_state(policy):
     """Read existing local policy only; creation is an approved apply effect."""
-    from gold_release_registry import V22_REVIEW_POLICY
-    if policy!=V22_REVIEW_POLICY:return None
+    from gold_release_registry import v22_review_policy
+    if not v22_review_policy(policy):return None
     import pwd
     from gold_maintenance_checkpoint import SOURCE
     path=SOURCE/'strategy-policy.sqlite';owner=pwd.getpwnam('recovertrading').pw_uid
@@ -65,8 +65,9 @@ def strategy_registry(policy):
 def strategy_registry_source(policy):
     path=STAGING_ROOT/policy['commit']/'package/research/gold_v22/strategy_registry.py'
     raw=bounded(path,65536)
-    from gold_release_registry import blob
-    if blob(raw)!=policy['patch_blobs']['research/gold_v22/strategy_registry.py']:
+    from gold_release_registry import blob,ADAPTIVE_SL_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY
+    provenance=ACTIVE_V22_REVIEW_POLICY if policy==ADAPTIVE_SL_REVIEW_POLICY else policy
+    if blob(raw)!=provenance['patch_blobs']['research/gold_v22/strategy_registry.py']:
         raise PermissionError('signed registry source mismatch')
     return raw
 
@@ -175,8 +176,8 @@ def plan(commit,sequence,manifest):
         target_present=target.exists(),files={str(path):dict(before=file_state(path),after_sha256=package._sha(raw)) for path,raw in files.items()},
         scope='gold_demo_operational_and_reporting_providers_only',trading_authorized=False,
         dashboard_service=dashboard)
-    from gold_release_registry import V22_REVIEW_POLICY
-    if policy==V22_REVIEW_POLICY:result['strategy_policy']=strategy_policy_state(policy)
+    from gold_release_registry import v22_review_policy
+    if v22_review_policy(policy):result['strategy_policy']=strategy_policy_state(policy)
     return result
 
 def verify_target(target,policy):
