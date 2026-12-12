@@ -29,7 +29,7 @@ class Fake(DeltaDemo):
         self.order_row={"id":42,"client_order_id":cid,"product_id":84,"side":"buy","size":intent.size,"unfilled_size":0,"state":"closed","reduce_only":True}
         return self.order_row
     def order(self,cid):return self.order_row
-    def fills_page(self,p,after=None):
+    def fills_page(self,p,after=None,*,start_time_us=None):
         return {"result":[{"id":"f","product_id":84,"order_id":42,"side":"buy","size":self.order_row["size"]}] if self.order_row else []}
 class ManagementExecutorTests(unittest.TestCase):
     def setUp(self):

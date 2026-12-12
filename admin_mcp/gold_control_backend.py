@@ -85,7 +85,7 @@ class RuntimeObservation:
         return namespace['entry_pause_reason'](int(self.clock())) is None
 
     def _inspect(self,gate_reader):
-        from gold_release_switch import unit_state,release_name,PYTHON,BASE_ARGS
+        from gold_release_switch import unit_state,release_name,runtime_argv
         before=unit_state(self.call);pid=before.get('MainPID','')
         target=self.releases/release_name(self.gate.commit)
         if (before.get('ActiveState')!='active' or before.get('SubState')!='running'
@@ -95,7 +95,7 @@ class RuntimeObservation:
             raise PermissionError('exact active Gold candidate required')
         started=self.start_ticks(pid);process=self.proc/pid
         if (process/'cwd').resolve(strict=True)!=target.resolve(strict=True):raise PermissionError('runtime cwd mismatch')
-        expected=[PYTHON,*BASE_ARGS,'--entry-gate-commit',self.gate.commit,'--entry-gate-manifest',self.gate.manifest]
+        expected=list(runtime_argv(self.gate.commit,self.gate.manifest))
         args=(process/'cmdline').read_bytes().split(b'\0')
         if args[-1:]==[b'']:args.pop()
         if args!=[s.encode() for s in expected]:raise PermissionError('runtime argv mismatch')
@@ -249,8 +249,8 @@ class MaintenanceAdapter:
 
     def maintenance_evidence(self,raw):
         from gold_maintenance_boundary import flat_evidence,current_flat_evidence
-        from gold_release_registry import FLAT_HISTORY_REVIEW_POLICY
-        if getattr(self,'amendment_policy',None)==FLAT_HISTORY_REVIEW_POLICY:
+        from gold_release_registry import current_exposure_policy
+        if current_exposure_policy(getattr(self,'amendment_policy',None)):
             return current_flat_evidence(raw,self.clock)
         return flat_evidence(raw,self.clock)
 
@@ -372,7 +372,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         return True
 
     def selector_state(self):
-        from gold_release_switch import unit_state,BASELINE,release_name,read_selector,render,SELECTOR,PYTHON,BASE_ARGS
+        from gold_release_switch import unit_state,BASELINE,release_name,read_selector,render,SELECTOR,PYTHON,BASE_ARGS,runtime_argv
         from gold_release_registry import sha
         state=unit_state(self.runtime.call);directory=state.get('WorkingDirectory')
         policy=getattr(self,'amendment_policy',None)
@@ -384,7 +384,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         if policy is not None and name==baseline:
             commit,manifest=policy['base_composite_commit'],policy['base_manifest_sha256']
         if raw!=render(self.runtime.releases,name,commit,manifest):raise PermissionError('selector bytes mismatch')
-        args=(PYTHON,*BASE_ARGS) if name==BASELINE else (PYTHON,*BASE_ARGS,'--entry-gate-commit',commit,'--entry-gate-manifest',manifest)
+        args=(PYTHON,*BASE_ARGS) if name==BASELINE else runtime_argv(commit,manifest)
         if re.findall(r'argv\[\]=([^;{}]+?)\s*;',state.get('ExecStart',''))!=[' '.join(args)]:
             raise PermissionError('effective selector argv mismatch')
         return state,name,sha(raw)
@@ -733,7 +733,7 @@ class RuntimeAdapter(MaintenanceAdapter):
 
     def live_capture(self,expected,*,inspector=None):
         from gold_maintenance_boundary import flat_evidence,current_flat_evidence
-        from gold_release_registry import FLAT_HISTORY_REVIEW_POLICY
+        from gold_release_registry import current_exposure_policy
         from gold_release_switch import release_name
         self.scope(expected)
         release=self.release_report()
@@ -742,7 +742,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         if selected is not self.runtime and expected['action'] not in ('gold_entry_pause','gold_reconcile'):
             raise PermissionError('candidate runtime required')
         inspect=selected.inspect if inspector is None else inspector
-        current_only=(getattr(self,'amendment_policy',None)==FLAT_HISTORY_REVIEW_POLICY
+        current_only=(current_exposure_policy(getattr(self,'amendment_policy',None))
             and expected['action'] in ('gold_entry_pause','gold_resume','gold_postdeploy_verify'))
         first=inspect()
         if current_only:

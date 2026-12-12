@@ -45,7 +45,7 @@ def evidence_process(package_dir,source,env,owner,group,*,current_flat_only=Fals
 
 def providers():
     from gold_release_registry import (Registry,OperationalReview,POLICY,BASE_ROOT,
-        STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode,FLAT_HISTORY_REVIEW_POLICY)
+        STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode,current_exposure_policy)
     from gold_runtime_gate import EntryGate,ROOT
     from gold_control_backend import Backend,RuntimeAdapter,RuntimeObservation
     from gold_maintenance_boundary import maintenance,current_flat_evidence,flat_evidence
@@ -86,7 +86,7 @@ def providers():
         target=BASE_ROOT/release_name(p['commit'])
         verify_target(target,p)
         return evidence_process(target,SOURCE,env,owner,service.pw_gid,current_flat_only=current_flat_only)
-    current_only=p==FLAT_HISTORY_REVIEW_POLICY
+    current_only=current_exposure_policy(p)
     def boundary():
         return maintenance(account=account,owner=owner,
             probe=lambda:evidence(current_flat_only=current_only),

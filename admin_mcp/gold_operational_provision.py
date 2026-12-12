@@ -33,6 +33,69 @@ DASHBOARD_BASE_SHA='bad8fd9ed66d5478b3aefebc9cf7ae7dc4bb72925876db1dbf758d952927
 DASHBOARD_HELPER_BASE_SHA='ba18b3baee8d8614a42aaeb9ba37f1d9d8d559358a32e56d31a4054bde6abe79'
 DASHBOARD_UNIT='nexustrade-dashboard.service'
 
+
+def strategy_policy_state(policy):
+    """Read existing local policy only; creation is an approved apply effect."""
+    from gold_release_registry import V22_REVIEW_POLICY
+    if policy!=V22_REVIEW_POLICY:return None
+    import pwd
+    from gold_maintenance_checkpoint import SOURCE
+    path=SOURCE/'strategy-policy.sqlite';owner=pwd.getpwnam('recovertrading').pw_uid
+    parent=SOURCE.lstat()
+    if SOURCE.resolve()!=SOURCE or not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=owner or parent.st_mode&0o022:
+        raise PermissionError('trusted Gold data directory required')
+    if not os.path.lexists(path):return dict(path=str(path),present=False,owner=owner)
+    info=path.lstat()
+    if (path.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
+            or info.st_uid!=owner or info.st_mode&0o077):
+        raise PermissionError('private stable Gold strategy policy required')
+    registry=strategy_registry(policy)
+    return dict(path=str(path),present=True,owner=owner,device=info.st_dev,inode=info.st_ino,policy=registry.snapshot())
+
+
+def strategy_registry(policy):
+    """Load only the registry from the already verified signed Gold target."""
+    from gold_maintenance_checkpoint import SOURCE
+    raw=strategy_registry_source(policy)
+    namespace={'__name__':'_reviewed_gold_strategy_registry'}
+    exec(compile(raw,'reviewed_strategy_registry.py','exec'),namespace)
+    return namespace['Registry'](SOURCE/'strategy-policy.sqlite')
+
+
+def strategy_registry_source(policy):
+    path=STAGING_ROOT/policy['commit']/'package/research/gold_v22/strategy_registry.py'
+    raw=bounded(path,65536)
+    from gold_release_registry import blob
+    if blob(raw)!=policy['patch_blobs']['research/gold_v22/strategy_registry.py']:
+        raise PermissionError('signed registry source mismatch')
+    return raw
+
+
+def provision_strategy_policy(policy,expected):
+    if expected is None:return
+    if strategy_policy_state(policy)!=expected:raise PermissionError('strategy policy changed after plan')
+    if expected['present']:return  # Preserve all existing modes/revisions/audit.
+    import pwd
+    owner=pwd.getpwnam('recovertrading')
+    if owner.pw_uid!=expected['owner']:raise PermissionError('Gold owner changed')
+    # Never initialize SQLite as root inside a service-writable directory.
+    script="""import os,sys
+path=sys.argv[1]
+fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_RDWR|os.O_NOFOLLOW,0o600)
+os.close(fd)
+namespace={'__name__':'_reviewed_gold_strategy_registry'}
+exec(compile(sys.stdin.buffer.read(),'reviewed_strategy_registry.py','exec'),namespace)
+namespace['Registry'](path).initialize()
+"""
+    subprocess.run(['/usr/bin/python3','-I','-B','-c',script,expected['path']],
+        input=strategy_registry_source(policy),user=owner.pw_uid,group=owner.pw_gid,extra_groups=[],
+        env={'PATH':'/usr/bin:/bin','LANG':'C'},capture_output=True,timeout=20,check=True)
+    verified=strategy_policy_state(policy)
+    if not verified['present']:raise RuntimeError('strategy policy initialization unconfirmed')
+    path=Path(expected['path'])
+    with path.open('rb') as stream:os.fsync(stream.fileno())
+    _sync_dir(path.parent)
+
 def root_console():
     from consolidated_host_installer import root_console as require_console
     require_console()
@@ -106,12 +169,15 @@ def plan(commit,sequence,manifest):
     if (dashboard.get('LoadState')!='loaded' or dashboard.get('ControlPID')!='0'
             or Path(dashboard.get('WorkingDirectory','')).resolve(strict=True)!=DASHBOARD.parents[2]):
         raise PermissionError('recognized stable dashboard reader required')
-    return dict(version=1,admin_commit=commit,sequence=sequence,admin_manifest_sha256=manifest,
+    result=dict(version=1,admin_commit=commit,sequence=sequence,admin_manifest_sha256=manifest,
         gold_commit=policy['commit'],gold_manifest_sha256=policy['manifest_sha256'],
         review_sha256=review['review_sha256'],gold_service=gold,control_units=controls,
         target_present=target.exists(),files={str(path):dict(before=file_state(path),after_sha256=package._sha(raw)) for path,raw in files.items()},
         scope='gold_demo_operational_and_reporting_providers_only',trading_authorized=False,
         dashboard_service=dashboard)
+    from gold_release_registry import V22_REVIEW_POLICY
+    if policy==V22_REVIEW_POLICY:result['strategy_policy']=strategy_policy_state(policy)
+    return result
 
 def verify_target(target,policy):
     stage=STAGING_ROOT/policy['commit']
@@ -169,6 +235,7 @@ def apply(commit,sequence,manifest,expected_plan):
         _private_write(record/'backups.json',canonical(backups))
         _sync_dir(record) # All affected configurations backed up before any replacement.
         materialize(policy)
+        provision_strategy_policy(policy,reviewed.get('strategy_policy'))
         for path,raw in files.items():
             if file_state(path)!=reviewed['files'][str(path)]['before']:raise PermissionError('configuration changed before publication')
             protected_directory(path.parent)

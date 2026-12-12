@@ -61,7 +61,48 @@ FLAT_HISTORY_REVIEW_POLICY = {
     "public_key_sha256": None
 }
 
+V22_REVIEW_POLICY = {
+    "version": 3,
+    "symbol": "XAUTUSD",
+    "environment": "demo",
+    "commit": "ed569713e8bf5051ee73f082f7fade094bb7cd12",
+    "manifest_sha256": "1fc330360efb6a987518944386a0a22ec00d4b4edede67b7fd2da04d8a6dff8f",
+    "base_release": "gold-v21-consolidated-f6950d60adebae02bc16f08b37afb90bc3046d1c",
+    "base_manifest_sha256": "2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb",
+    "base_composite_commit": "f6950d60adebae02bc16f08b37afb90bc3046d1c",
+    "patch_blobs": {
+        "recover_trading/broker.py": "f499956d6468e9115ea6e29a80e8a3a1f83d8588",
+        "recover_trading/gold_v22_entry_policy.py": "27d1429f5266913f76d968c0aeaddd1c3ae2ef6b",
+        "recover_trading/gold_v2_controller.py": "357275c8cfc092f3caa66eca511a364aa844d756",
+        "recover_trading/gold_v2_entry_hours.py": "9a96349437fe03662aa0d60f8af1390bdb5e92c4",
+        "recover_trading/gold_v2_hybrid_worker.py": "b6accb5e8e713c4f44f2fa4859909d183d219295",
+        "recover_trading/gold_v2_mark_controller.py": "ed1e99f73c33b989e11ea99c50ea30d480606dee",
+        "recover_trading/gold_v2_mark_hybrid.py": "be9045fae6eabe5f1abab47a7133781e902ca7d7",
+        "recover_trading/gold_v2_mark_runtime.py": "ccf8c48aeb479e11454d15a097ed437eb802323d",
+        "recover_trading/lifecycle.py": "cee1325e5e0290f1bcc0d648fb62e9775e03b339",
+        "recover_trading/management_executor.py": "c0a924f261e2e6106e831a1d9ce5cf402d6d78db",
+        "research/gold_v22/shadow_pipeline.py": "5db4d8579bc7ca55aa2f037b373c6161f2d8f712",
+        "research/gold_v22/signal_hypotheses.py": "c9b64aa92337a9db1745d8d30557ac433658dced",
+        "research/gold_v22/strategy_registry.py": "de2532ea98b4bdfdb17be1d7c46b96f0d183005f",
+        "tests/test_gold_v22_policy_integration.py": "d2473c7f13572126ff953b510da5742549e5431f",
+        "tests/test_gold_v22_shadow_pipeline.py": "bb0be05593c9fb84d6f202be75130059e6824cea",
+        "tests/test_gold_v2_controller.py": "04a5eeaf8054533eabb467948666b479507ece21",
+        "tests/test_gold_v2_end_to_end.py": "d479e9c1018f4c19f80504c481c62e30818370f9"
+    },
+    "public_key_sha256": None
+}
+
+
+def current_exposure_policy(p):
+    """Preserve the reviewed flat-history reporting policy for its exact child."""
+    return p == FLAT_HISTORY_REVIEW_POLICY or p == V22_REVIEW_POLICY
+
+
 def amendment_paths(p):
+    if p.get("commit") == V22_REVIEW_POLICY["commit"]:
+        if p != V22_REVIEW_POLICY:
+            raise ValueError("exact V2.2 review profile required")
+        return set(V22_REVIEW_POLICY["patch_blobs"])
     if p.get("commit") == FLAT_HISTORY_REVIEW_POLICY["commit"]:
         if p != FLAT_HISTORY_REVIEW_POLICY:
             raise ValueError("exact flat history review profile required")
@@ -161,6 +202,8 @@ def verify_amendment_package(base,candidate,p,*,trust=trusted):
     """Verify a narrow amendment against the exact prior inventory."""
     validate_amendment_policy(p,p["commit"],p["manifest_sha256"])
     paths=amendment_paths(p)
+    if p==V22_REVIEW_POLICY:
+        return verify_v22_package(base,candidate,p,trust=trust)
     if p==FLAT_HISTORY_REVIEW_POLICY:
         return verify_flat_history_package(base,candidate,p,trust=trust)
     oldraw=bounded(base/"composite-review-manifest.json",65536,trust)
@@ -204,6 +247,44 @@ def verify_amendment_package(base,candidate,p,*,trust=trusted):
             elif not path.is_dir():raise ValueError('unexpected file type')
         if actual!=set(inventory)|{manifest_name}:raise ValueError('unlisted amendment pair file')
     return raw,len(before),len(after)
+
+def verify_v22_package(base,candidate,p,*,trust=trusted):
+    """Exact additive V2.2 inventory; existing Admin trust remains mandatory."""
+    if p != V22_REVIEW_POLICY:raise PermissionError("unapproved V2.2 profile")
+    oldname='flat-history-review-manifest.json';newname='gold-v22-runtime-manifest.json'
+    oldraw=bounded(base/oldname,65536,trust);raw=bounded(candidate/newname,65536,trust)
+    if sha(oldraw)!=p['base_manifest_sha256'] or sha(raw)!=p['manifest_sha256']:
+        raise ValueError('V2.2 manifest digest mismatch')
+    old,new=decode(oldraw),decode(raw)
+    expected=dict(schema_version=1,state='unsigned_offline_review_only',symbol='XAUTUSD',scope='demo_only',
+        base_release=p['base_release'],base_manifest_sha256=p['base_manifest_sha256'],
+        candidate_source_commit=p['commit'],changed_paths=sorted(p['patch_blobs']),
+        signature_verified=False,deployment_authorized=False)
+    if (old.get('candidate_source_commit')!=p['base_composite_commit']
+            or old.get('symbol')!='XAUTUSD' or old.get('scope')!='demo_only'
+            or set(new)!=set(expected)|{'sha256'}
+            or any(type(new[k]) is not type(v) or new[k]!=v for k,v in expected.items())):
+        raise ValueError('V2.2 manifest binding mismatch')
+    before,after=old['sha256'],new['sha256'];paths=set(p['patch_blobs'])
+    if (type(before) is not dict or type(after) is not dict or len(before)!=166 or len(after)!=172
+            or set(after)!=set(before)|paths or {k for k in after if after[k]!=before.get(k)}!=paths):
+        raise ValueError('unexpected V2.2 inventory')
+    research={'research/gold_v22/'+n for n in ('strategy_registry.py','signal_hypotheses.py','shadow_pipeline.py')}
+    for location,inventory,name in ((base,before,oldname),(candidate,after,newname)):
+        actual=set()
+        for entry in location.rglob('*'):
+            if entry.is_symlink():raise ValueError('symlink forbidden')
+            if entry.is_file():actual.add(entry.relative_to(location).as_posix())
+            elif not entry.is_dir():raise ValueError('unexpected file type')
+        if actual!=set(inventory)|{name}:raise ValueError('unlisted V2.2 file')
+        for filename,digest in inventory.items():
+            if filename not in research:source_path(filename)
+            payload=bounded(location/filename,2*1024*1024,trust)
+            if sha(payload)!=hex_value(digest,64):raise ValueError('V2.2 file mismatch')
+            if location==candidate and filename in paths and blob(payload)!=p['patch_blobs'][filename]:
+                raise ValueError('V2.2 blob mismatch')
+    return raw,len(before),len(after)
+
 
 def verify_flat_history_package(base,candidate,p,*,trust=trusted):
     """Verify only the exact new Gold demo review; never authorize deployment."""

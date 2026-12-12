@@ -3,7 +3,7 @@ import os,tempfile,unittest
 from pathlib import Path
 from contextlib import contextmanager
 from gold_runtime_gate import EntryGate
-from gold_release_switch import prepare_paused_gate,start_paused,resume_gate,release_name,PYTHON,BASE_ARGS
+from gold_release_switch import prepare_paused_gate,start_paused,resume_gate,release_name,PYTHON,BASE_ARGS,render
 C="a"*40;M="b"*64
 class StartupTests(unittest.TestCase):
     def setUp(self):
@@ -49,3 +49,41 @@ class StartupTests(unittest.TestCase):
         self.valid=False
         with self.assertRaises(PermissionError):self.prepare()
         self.assertFalse((self.root/"entry.json").exists())
+
+    def v22_selector(self):
+        from gold_release_registry import V22_REVIEW_POLICY as policy
+        self.gate=EntryGate(policy['commit'],policy['manifest_sha256'],root=self.root,
+                            trust_root=lambda p:None,owner=os.geteuid())
+        self.prepare()
+        selector=render(self.root,release_name(self.gate.commit),self.gate.commit,self.gate.manifest).decode()
+        return next(line[len('ExecStart='):] for line in selector.splitlines() if line.startswith('ExecStart=') and line!='ExecStart=')
+
+    def selected_call(self,argv):
+        def call(*args):
+            if args[0]=='start':self.starts+=1;self.running=True;return ''
+            return '\n'.join(['ActiveState='+('active' if self.running else 'inactive'),
+                'SubState='+('running' if self.running else 'dead'),'MainPID='+('123' if self.running else '0'),
+                'ControlPID=0','NeedDaemonReload=no','WorkingDirectory='+str(self.root/release_name(self.gate.commit)),
+                'ExecStart={ argv[]='+argv+' ; }'])
+        return call
+
+    def test_v22_signed_selector_starts_with_policy_and_gate_paused(self):
+        argv=self.v22_selector()
+        self.assertIn('--strategy-policy /var/lib/recover-trading/gold-v2-mark-execution/strategy-policy.sqlite',argv)
+        result=self.start(call=self.selected_call(argv))
+        self.assertTrue(result['runtime_identity_verified']);self.assertEqual(self.starts,1)
+        self.assertTrue(self.gate.observe()['paused'])
+
+    def test_v22_missing_or_altered_policy_does_not_start(self):
+        argv=self.v22_selector()
+        option=' --strategy-policy /var/lib/recover-trading/gold-v2-mark-execution/strategy-policy.sqlite'
+        for altered in (argv.replace(option,''),argv.replace('strategy-policy.sqlite','other-policy.sqlite')):
+            with self.subTest(argv=altered),self.assertRaises(PermissionError):
+                self.start(call=self.selected_call(altered))
+            self.assertEqual(self.starts,0);self.assertTrue(self.gate.observe()['paused'])
+
+    def test_v22_failed_runtime_verification_keeps_gate_paused(self):
+        argv=self.v22_selector()
+        with self.assertRaises(RuntimeError):
+            self.start(call=self.selected_call(argv),verify_runtime=lambda *a:False)
+        self.assertEqual(self.starts,1);self.assertTrue(self.gate.observe()['paused'])
