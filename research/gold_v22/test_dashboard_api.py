@@ -114,10 +114,10 @@ class DashboardTests(unittest.TestCase):
         payload=dict(family=A,mode="paused",expected_revision=0,actor="forged")
         self.assertEqual(self.call("POST","/api/gold/strategies/policy",payload)[0],400)
 
-    def test_new_strategy_remains_shadow_or_paused(self):
-        self.assertEqual(self.edit(N,"enabled")[0],400)
-        self.assertEqual(self.edit(N,"paused")[0],200)
-        self.assertEqual(self.edit(N,"shadow",1)[0],200)
+    def test_new_strategy_confirmed_promotion_and_mode_updates(self):
+        self.assertEqual(self.edit(N,"enabled")[0],200)
+        self.assertEqual(self.edit(N,"paused",1)[0],200)
+        self.assertEqual(self.edit(N,"shadow",2)[0],200)
 
     def test_analytics_failure_does_not_change_policy_or_other_routes(self):
         code,body,_=self.call(path=f"/api/gold/strategies/analytics?start={EPOCH}&end={EPOCH+86400}&mode=executed")

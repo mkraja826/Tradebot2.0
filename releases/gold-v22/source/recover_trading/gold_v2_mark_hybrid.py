@@ -7,7 +7,7 @@ from .gold_v2_feed_diagnostics import anomalies
 from .gold_v2_hybrid import MARK_SOURCE
 from concurrent.futures import ThreadPoolExecutor
 
-def observe_mark(demo,reference,stamp,*,capture=None,adaptive_entry=False,v22_shadow=False,strategy_policy=None):
+def observe_mark(demo,reference,stamp,*,capture=None,adaptive_entry=False,v22_shadow=False,strategy_policy=None,v22_entries=False):
     def ref_reader(params):return reference.get("/v2/history/candles",params)
     def demo_reader(params):return demo._request("GET","/v2/history/candles",params=params)["result"]
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -46,7 +46,7 @@ def observe_mark(demo,reference,stamp,*,capture=None,adaptive_entry=False,v22_sh
                     except Exception:pass
     if five_minute:kwargs["five_minute_evidence"]=five_minute
     report=evaluate_mark(primary,peer,fine,stamp,adaptive_entry=adaptive_entry,**kwargs)
-    if v22_shadow:
+    if v22_shadow or (v22_entries and report["status"]=="observed"):
         # Explicit research-worker opt-in. The execution loop does not enable
         # this collection or wait on additional analytics/network requests.
         try:
@@ -66,6 +66,8 @@ def observe_mark(demo,reference,stamp,*,capture=None,adaptive_entry=False,v22_sh
             except Exception:pass  # Missing volume affects VWAP observation only.
             report['v22_shadow']=evaluate(primary,stamp,trade_volume=volume,
                 session=orb_session(stamp),policy=strategy_policy)
+            if v22_entries:
+                append_v22_candidates(report,report['v22_shadow'],primary[300][-1].c)
         except Exception:
             report['v22_shadow']={"status":"unavailable","execution_effect":"none"}
     if capture is not None:
@@ -73,3 +75,29 @@ def observe_mark(demo,reference,stamp,*,capture=None,adaptive_entry=False,v22_sh
     return {"symbol":"XAUTUSD","signal_source":MARK_SOURCE,"as_of":stamp,
             "execution_eligible":False,"mark_report":report,
             "feed_health":health,"peer_feed_health":peer_health}
+
+
+def append_v22_candidates(report, observations, mark_close):
+    """Route existing closed-bar hypotheses through the shared mark entry path.
+
+    Existing corroborated market validation must already pass. Modes are
+    applied under the controller's existing policy lock before scoring.
+    The research observations stay non-executable and separately reported.
+    """
+    from .gold_v22_entry_policy import NEW
+    from .gold_v21_scoring import score
+    if report.get('status') != 'observed':
+        return
+    fast = report['features'].get(300, report['features'].get('300'))
+    atr = fast['atr']
+    for signal in observations.get('signals', []):
+        if (signal.get('family') in NEW and signal.get('status') == 'candidate'
+                and signal.get('direction') in ('LONG', 'SHORT')):
+            report['candidates'].append(dict(family=signal['family'],
+                direction=signal['direction'], atr=atr,
+                reference_close=mark_close,
+                strategy_evidence=signal['evidence'],
+                stop_distance_atr_hypothesis=1.5,target_distance_atr_hypothesis=3.0))
+    report['conflicting_directions'] = len({c['direction'] for c in report['candidates']}) > 1
+    if 'entry_policy' in report:
+        report['entry_scoring'] = score(report)

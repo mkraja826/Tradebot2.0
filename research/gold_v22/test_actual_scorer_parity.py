@@ -3,6 +3,8 @@ import hashlib
 import importlib.util
 import itertools
 import os
+import subprocess
+import types
 from pathlib import Path
 import unittest
 from policy_preview import preview, RETAINED, NEW, EXCLUDED
@@ -12,18 +14,16 @@ DEFAULT = Path(__file__).resolve().parents[2] / "releases/gold-v22/source/recove
 
 
 def load_scorer():
-    path = Path(os.environ.get("GOLD_V21_SCORER_FILE", str(DEFAULT)))
-    data = path.read_bytes().replace(b"\r\n",b"\n")
-    digest = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
-    if digest != BASELINE_BLOB:
-        raise AssertionError("baseline scorer blob mismatch")
-    spec = importlib.util.spec_from_file_location("pinned_gold_v21_scoring", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Keep the exact pinned implementation as the independent oracle.
+    data=subprocess.check_output(['git','show',BASELINE_BLOB],cwd=DEFAULT.parents[4])
+    digest=hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+    if digest != BASELINE_BLOB:raise AssertionError('baseline scorer blob mismatch')
+    module=types.ModuleType('baseline_scorer');exec(compile(data,'baseline_scorer','exec'),module.__dict__)
     return module.score
 
-
 SCORE = load_scorer()
+spec=importlib.util.spec_from_file_location('candidate_scorer',DEFAULT)
+CANDIDATE=importlib.util.module_from_spec(spec);spec.loader.exec_module(CANDIDATE)
 FAMILIES = sorted(RETAINED)
 DIRECTIONS = ("LONG", "SHORT")
 
@@ -54,7 +54,7 @@ class ActualScorerParity(unittest.TestCase):
                 rows = [candidate(f,d) for (f,d),on in zip(pairs,bits) if on]
                 expected = [r for r in rows if p["modes"][r["family"]]=="enabled"]
                 for higher,mid,macro in itertools.product((-1,0,1),(-1,0,1),("observed","missing")):
-                    out = preview(report(rows+noise,higher,mid,macro),p,SCORE)
+                    out = preview(report(rows+noise,higher,mid,macro),p,CANDIDATE.score)
                     self.assertEqual(out["score"], SCORE(report(expected,higher,mid,macro)))
                     self.assertEqual(out["execution_effect"],"none")
                     count += 1
@@ -76,9 +76,14 @@ class ActualScorerParity(unittest.TestCase):
         self.assertEqual(preview(report([r,r]),policy(),SCORE)["score"],
                          preview(report([r]),policy(),SCORE)["score"])
 
-    def test_new_promotion_rejected(self):
-        p=policy();p["modes"][next(iter(NEW))]="enabled"
-        self.assertEqual(preview(report([]),p,SCORE)["status"],"invalid_policy")
+    def test_new_promotion_uses_identical_scoring_and_allocation(self):
+        for family,direction,higher,mid,macro in itertools.product(NEW,DIRECTIONS,(-1,0,1),(-1,0,1),('missing','observed')):
+            actual=CANDIDATE.score(report([candidate(family,direction)],higher,mid,macro))
+            expected=SCORE(report([candidate(FAMILIES[0],direction)],higher,mid,macro))
+            for side in DIRECTIONS:
+                expected['directions'][side]['support']=[family if f==FAMILIES[0] else f for f in expected['directions'][side]['support']]
+                expected['directions'][side]['opposing']=[family if f==FAMILIES[0] else f for f in expected['directions'][side]['opposing']]
+            self.assertEqual(actual,expected)
 
 
 if __name__=="__main__": unittest.main()

@@ -1,7 +1,7 @@
-"""Offline policy prototype; no broker or runtime dependencies.
+"""Persistent six-strategy policy; authentication belongs to the existing API.
 
-Authenticated owner identity must be supplied by a future trusted API.
-No promotion path for new strategies exists in this prototype.
+Defaults preserve the deployed three-enabled/three-shadow policy. Promotion
+requires an explicit owner update after the matching engine is deployed.
 """
 import sqlite3
 from pathlib import Path
@@ -17,7 +17,7 @@ FAMILIES = MappingProxyType({
     "mark_vwap_mean_reversion": "shadow",
     "mark_opening_range_breakout": "shadow",
 })
-UNVALIDATED = frozenset(k for k,v in FAMILIES.items() if v == "shadow")
+NEW = frozenset(k for k,v in FAMILIES.items() if v == "shadow")
 MODES = frozenset(("enabled", "shadow", "paused"))
 
 
@@ -69,8 +69,7 @@ class Registry:
         modes = dict(db.execute("SELECT family,value FROM mode"))
         if (not head or head[0] != VERSION or type(head[1]) is not int or head[1] < 0
                 or set(modes) != set(FAMILIES)
-                or any(v not in MODES for v in modes.values())
-                or any(modes[k] == "enabled" for k in UNVALIDATED)):
+                or any(v not in MODES for v in modes.values())):
             raise PolicyInvalid("invalid_policy")
         return dict(version=VERSION, revision=head[1], modes=modes)
 
@@ -86,8 +85,6 @@ class Registry:
             raise PolicyInvalid("invalid_revision")
         if not isinstance(actor,str) or not actor.strip() or len(actor)>128:
             raise PolicyInvalid("invalid_actor")
-        if family in UNVALIDATED and mode == "enabled":
-            raise PolicyInvalid("promotion_not_implemented")
         with self.transaction(write=True) as db:
             before = self._read(db)
             if before["revision"] != expected_revision:

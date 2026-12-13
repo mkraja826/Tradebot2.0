@@ -4,7 +4,8 @@ from copy import deepcopy
 VERSION = "gold-v21-entry.1"
 FAMILIES = frozenset(("mark_trend_pullback", "mark_structure_breakout",
     "mark_breakout_retest", "mark_range_rejection", "mark_rsi_reversal",
-    "mark_swing_continuation"))
+    "mark_swing_continuation", "mark_volatility_expansion",
+    "mark_vwap_mean_reversion", "mark_opening_range_breakout"))
 MIN_SCORE = 40
 MIN_MARGIN = 8
 

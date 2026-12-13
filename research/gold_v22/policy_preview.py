@@ -9,7 +9,7 @@ EXCLUDED = frozenset(("mark_breakout_retest", "mark_range_rejection", "mark_rsi_
 def preview(report, policy, score):
     """Project reviewed retained candidates into the unchanged V2.1 scorer.
 
-    New families can be observed in shadow only. This is not dispatch authority.
+    Enabled families use the shared scorer. This is not dispatch authority.
     Reporting data is deliberately not part of this function's interface.
     """
     def invalid(reason):
@@ -20,8 +20,7 @@ def preview(report, policy, score):
     rev, modes = policy.get("revision"), policy.get("modes")
     if (type(rev) is not int or rev < 0 or not isinstance(modes, dict)
             or set(modes) != RETAINED | NEW
-            or any(v not in ("enabled", "shadow", "paused") for v in modes.values())
-            or any(modes[k] == "enabled" for k in NEW)):
+            or any(v not in ("enabled", "shadow", "paused") for v in modes.values())):
         return invalid("invalid_policy")
     if (not isinstance(report, dict) or report.get("symbol") != "XAUTUSD"
             or report.get("status") != "observed" or report.get("entry_policy") != "gold-v21-entry.1"
@@ -38,7 +37,7 @@ def preview(report, policy, score):
             continue
         if modes[family] == "shadow":
             shadow.append(deepcopy(row))
-        elif family in RETAINED:
+        elif family in RETAINED | NEW:
             active.append(deepcopy(row))
     projected = deepcopy(report)
     projected["candidates"] = active

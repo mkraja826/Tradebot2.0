@@ -26,8 +26,7 @@ def validate(snapshot):
         raise PolicyUnavailable("invalid_policy")
     modes = snapshot["modes"]
     if (set(modes) != RETAINED | NEW
-            or any(v not in ("enabled","shadow","paused") for v in modes.values())
-            or any(modes[k] == "enabled" for k in NEW)):
+            or any(v not in ("enabled","shadow","paused") for v in modes.values())):
         raise PolicyUnavailable("invalid_policy")
     return snapshot
 
@@ -62,7 +61,7 @@ def hold_policy(path):
 def project_reference(reference,snapshot):
     """Preserve the original envelope, dropping only non-enabled families.
 
-    New families never reach the existing scorer. No new scoring rule.
+    All six enabled families use the existing scorer. No new scoring rule.
     The original reference is not changed. The existing planner remains
     responsible for source, model, quote, timeframe and bracket validation.
     """
@@ -76,7 +75,7 @@ def project_reference(reference,snapshot):
                 or row["family"] not in RETAINED | NEW | EXCLUDED
                 or row.get("direction") not in ("LONG","SHORT")):
             raise PolicyUnavailable("invalid_candidate_report")
-        if row["family"] in RETAINED and modes[row["family"]] == "enabled":
+        if row["family"] in RETAINED | NEW and modes[row["family"]] == "enabled":
             active.append(deepcopy(row))
     projected = deepcopy(reference)
     projected["mark_report"]["candidates"] = active

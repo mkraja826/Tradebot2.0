@@ -53,11 +53,12 @@ class PolicyIntegrationTests(unittest.TestCase):
         with self.assertRaises(PolicyUnavailable):
             with hold_policy(missing): pass
         self.assertFalse(missing.exists())
-    def test_new_strategy_cannot_be_enabled(self):
+    def test_new_strategy_enabled_is_projected(self):
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE mode SET value='enabled' WHERE family=?",(N,))
-        with self.assertRaises(PolicyUnavailable):
-            with hold_policy(self.path): pass
+        with hold_policy(self.path) as policy:
+            projected=project_reference(self.reference(),policy)
+        self.assertIn(N,[r["family"] for r in projected["mark_report"]["candidates"]])
     def test_write_is_serialized(self):
         with hold_policy(self.path):
             with sqlite3.connect(self.path,timeout=.01) as writer:
