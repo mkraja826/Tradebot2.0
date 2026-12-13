@@ -137,3 +137,58 @@ class MultiAnomalyTests(unittest.TestCase):
                 observed=cache.collect(primary,peer,NOW,a,b,*readers)
             self.assertEqual(set(observed),set(times[1:]))
             self.assertEqual(corroborate_five_minute(primary,peer,observed,NOW)["unverified"],times[:1])
+
+class CombinedRangeAgreementTests(unittest.TestCase):
+    def observation(self,r1,r2,*,close1=10000,close2=10000):
+        primary=[Bar(t,10000,10000.05,9999.95,10000,0)
+                 for t in range(NOW-249*300,NOW+1,300)]
+        peer=list(primary)
+        t=primary[140].ts
+        primary[140]=Bar(t,10000,10000+r1,10000,close1,0)
+        peer[140]=Bar(t,10000,10000+r2,10000,close2,0)
+        return primary,peer,t,proofs(primary,peer,[t])
+
+    def test_minor_difference_both_directions(self):
+        for a,b in ((2.6,2),(2,2.6)):
+            with self.subTest(a=a,b=b):
+                primary,peer,t,evidence=self.observation(a,b)
+                x=corroborate_five_minute(primary,peer,evidence,NOW)
+                self.assertEqual(x["corroborated"],[t])
+                self.assertEqual(x["evidence"][0]["range_agreement"],"bounded_absolute")
+
+    def test_large_absolute_difference_rejected(self):
+        primary,peer,t,evidence=self.observation(5.2,4)
+        x=corroborate_five_minute(primary,peer,evidence,NOW)
+        self.assertEqual(x["unverified"],[t])
+        self.assertIsNone(x["evidence"][0]["range_agreement"])
+
+    def test_large_relative_difference_rejected(self):
+        for a,b in ((1.7,1),(1,1.7)):
+            with self.subTest(a=a,b=b):
+                primary,peer,t,evidence=self.observation(a,b)
+                x=corroborate_five_minute(primary,peer,evidence,NOW)
+                self.assertEqual(x["unverified"],[t])
+
+    def test_missing_proof_still_rejected(self):
+        primary,peer,t,evidence=self.observation(2.6,2)
+        x=corroborate_five_minute(primary,peer,{},NOW)
+        self.assertEqual(x["unverified"],[t])
+
+    def test_bad_reconstruction_still_rejected(self):
+        primary,peer,t,evidence=self.observation(2.6,2)
+        a,b=evidence[t]
+        a=[Bar(v.ts,v.o,v.h-.1,v.l,v.c,v.volume) for v in a]
+        x=corroborate_five_minute(primary,peer,{t:(a,b)},NOW)
+        self.assertEqual(x["unverified"],[t])
+
+    def test_original_relative_path_preserved(self):
+        primary,peer,t,evidence=self.observation(20,19)
+        x=corroborate_five_minute(primary,peer,evidence,NOW)
+        self.assertEqual(x["corroborated"],[t])
+        self.assertEqual(x["evidence"][0]["range_agreement"],"relative")
+
+    def test_latest_shock_still_rejected(self):
+        primary,peer,t,evidence=self.observation(2.6,2)
+        primary[-1]=Bar(NOW,10000,10002,10000,10000,0)
+        self.assertEqual(corroborate_five_minute(primary,peer,evidence,NOW)["status"],
+                         "current_true_range_unverified")
