@@ -41,6 +41,24 @@ class DashboardEpochTests(unittest.TestCase):
                 equity_usd=100,wallet_balance_usd=100,available_balance_usd=90,net_posted_trading_cashflow_usd=10)})
         for name,doc in (('current.json',current),('wallet.json',wallet)):(self.exports/name).write_text(json.dumps(doc))
     def read(self):return self.adapter.read_dashboard_exports(self.exports,now=self.f.f.now)
+    def test_deployed_wallet_transactions_and_iso_observation_are_preserved(self):
+        path=self.exports/'wallet.json';doc=json.loads(path.read_text())
+        w=doc['markets']['XAUTUSD']
+        w.update(observed_at='2026-12-13T06:00:00+00:00',transactions=[
+            dict(at=1797141600,type='funding',asset='USD',amount='-0.25',ignored='private'),
+            dict(at=1797141601,type='fee',asset='USD',amount=True),None])
+        path.write_text(json.dumps(doc));data=self.read()['accounts']['GOLD']['wallet']
+        self.assertEqual(data['observed_at'],1797141600)
+        self.assertEqual(data['transactions'],[dict(at=1797141600,type='funding',asset='USD',amount=-0.25)])
+
+    def test_deployed_protective_quantity_is_boolean_evidence(self):
+        path=self.exports/'current.json';doc=json.loads(path.read_text())
+        doc['markets'][0]['legs']=[dict(matching_quantity=x,reduce_only=True,valid_trigger=True,
+            trigger=100,side='sell',type='stop_loss_order') for x in (True,False,1,None)]
+        path.write_text(json.dumps(doc));rows=self.read()['accounts']['GOLD']['execution']['protective_orders']
+        self.assertEqual([r['matching_quantity'] for r in rows],[True,False,None,None])
+        self.assertTrue(all(r['trigger']==100 for r in rows))
+
     def test_zero_session_filters_history_without_resetting_wallet_or_rewriting_exports(self):
         before={p.name:p.read_bytes() for p in self.exports.iterdir()}
         data=self.read();gold=data['accounts']['GOLD']

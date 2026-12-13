@@ -95,3 +95,20 @@ policy suite also encountered existing Windows SQLite cleanup behavior. The
 browser runner required a Chromium binary, so Linux CI is the acceptance
 source for its three-viewpoint browser checks. Do not describe those as passed
 until the actual CI result is recorded.
+
+## Observed deployment compatibility correction
+
+Admin 36d4d69 installed successfully through both genuine passkeys, installation
+plan 2d67af022b7fcb0b4f66230d96e000943f4b2652b55259f5f5955d45a19c8526.
+The subsequent Gold provisioning preflight correctly rejected the current
+dashboard alias: it resolves to recover-gold-pin-v1, rather than the old
+recover-gold-dashboard-01 expected by the provisioner. No Gold cutover occurred.
+
+The correction pins the exact current dashboard directory, retaining the strict
+alias/working-directory and file-digest checks. The signed reader payload now
+matches the actual deployed adapter byte-for-byte (SHA256
+3c75381a60bff22dbd1622ba53056d81de89dac7744452d0b7489487e191484c), preserving
+wallet transactions, ISO observation timestamps and boolean protective-quantity
+evidence. This is a reporting/provisioning correction; the frozen 9e200ea Gold
+source, manifest and archive remain unchanged. New Admin bytes require a fresh
+exact-head review and signature through the same workflow before installation.
