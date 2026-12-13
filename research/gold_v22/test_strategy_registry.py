@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from strategy_registry import Registry, FAMILIES, UNVALIDATED, PolicyConflict, PolicyInvalid
+from strategy_registry import Registry, FAMILIES, NEW, PolicyConflict, PolicyInvalid
 
 
 class RegistryTests(unittest.TestCase):
@@ -36,11 +36,13 @@ class RegistryTests(unittest.TestCase):
             self.registry.change("mark_structure_breakout","paused",expected_revision=0,actor="owner-fixture")
         self.assertEqual(len(self.registry.history()),1)
 
-    def test_new_strategy_promotion_rejected(self):
-        for family in UNVALIDATED:
-            with self.subTest(family=family), self.assertRaises(PolicyInvalid):
-                self.registry.change(family,"enabled",expected_revision=0,actor="owner-fixture")
-        self.assertEqual(self.registry.snapshot()["revision"],0)
+    def test_explicit_promotion_persists_and_audits(self):
+        for revision,family in enumerate(sorted(NEW)):
+            self.registry.change(family,"enabled",expected_revision=revision,actor="owner-fixture")
+        reopened=Registry(self.path)
+        self.assertEqual(set(reopened.snapshot()["modes"].values()),{"enabled"})
+        self.assertEqual(reopened.snapshot()["revision"],3)
+        self.assertEqual(len(reopened.history()),3)
 
     def test_noop_does_not_increment(self):
         self.registry.change("mark_trend_pullback","enabled",expected_revision=0,actor="owner-fixture")

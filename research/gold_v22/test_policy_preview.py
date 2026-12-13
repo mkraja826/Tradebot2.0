@@ -31,9 +31,9 @@ class PreviewTests(unittest.TestCase):
     def test_paused_excluded(self):
         p=policy();p["modes"][A]="paused"
         self.assertEqual(preview(report((A,"LONG"),("mark_rsi_reversal","SHORT")),p,spy)["score"],[])
-    def test_new_enabled_rejected(self):
+    def test_new_enabled_scored(self):
         p=policy();p["modes"][B]="enabled"
-        self.assertEqual(preview(report((B,"LONG")),p,spy)["status"],"invalid_policy")
+        self.assertEqual(preview(report((B,"LONG")),p,spy)["score"],[dict(family=B,direction="LONG")])
     def test_missing_family(self):
         p=policy();del p["modes"][A]
         self.assertEqual(preview(report(),p,spy)["status"],"invalid_policy")

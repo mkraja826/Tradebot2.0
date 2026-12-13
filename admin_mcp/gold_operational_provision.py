@@ -26,7 +26,7 @@ import vm_release as release
 
 UNITS=('recover-gold-control.service','recover-gold-control.socket')
 SYSTEMD=Path('/etc/systemd/system')
-DASHBOARD=Path('/opt/recover-dashboard/releases/recover-gold-dashboard-01/backend/src/tradebot/dashboard_export_adapter.py')
+DASHBOARD=Path('/opt/recover-dashboard/releases/recover-gold-pin-v1/backend/src/tradebot/dashboard_export_adapter.py')
 DASHBOARD_ALIAS=Path('/opt/recover-dashboard/nexustrade-current/backend/src/tradebot/dashboard_export_adapter.py')
 DASHBOARD_BASE_SHA='bad8fd9ed66d5478b3aefebc9cf7ae7dc4bb72925876db1dbf758d952927363e'
 # Exact predecessor retained in the verified a0c57a8 signed recovery inventory.

@@ -129,9 +129,10 @@ def read_dashboard_exports(directory, *, now=None):
             result["wallet"] = {k: _number(w.get(k)) for k in (
                 "equity_usd", "wallet_balance_usd", "available_balance_usd",
                 "net_posted_trading_cashflow_usd")}
+            result["wallet"]["transactions"] = [{"at":_number(x.get("at")),"type":str(x.get("type",""))[:80],"asset":str(x.get("asset",""))[:20],"amount":_number(x.get("amount"))} for x in w["transactions"] if isinstance(x,dict) and _number(x.get("at")) is not None and _number(x.get("amount")) is not None] if isinstance(w.get("transactions"),list) else None
             result["wallet"]["basis"] = "account_postings_not_strategy_pnl"
             result["wallet"]["opening_equity_verified"] = w.get("opening_equity_verified") is True
-            result["wallet"]["observed_at"] = _number(w.get("observed_at"))
+            result["wallet"]["observed_at"] = _timestamp(w.get("observed_at"))
             totals = w.get("posting_totals_usd") or {}
             result["wallet"]["funding_postings_usd"] = _number(totals.get("funding"))
             result["wallet"]["commission_postings_usd"] = _number(totals.get("commission"))
@@ -150,9 +151,9 @@ def read_dashboard_exports(directory, *, now=None):
             "positions": [{k: _number(p.get(k)) for k in
                            ("quantity", "entry_price", "mark_price", "unrealized_pnl")}
                           for p in (row.get("positions") or []) if isinstance(p, dict)],
-            "protective_orders": [{**{k: _number(p.get(k)) for k in ("matching_quantity", "trigger")},
+            "protective_orders": [{**{k: _number(p.get(k)) for k in ("trigger",)},
                                    **{k: p.get(k) if isinstance(p.get(k), bool) else None
-                                      for k in ("reduce_only", "valid_trigger")},
+                                      for k in ("matching_quantity", "reduce_only", "valid_trigger")},
                                    "side": p.get("side") if p.get("side") in ("buy", "sell") else None,
                                    "type": p.get("type") if p.get("type") in ("stop_loss_order", "take_profit_order", "stop_loss", "take_profit") else None}
                                   for p in (row.get("legs") or []) if isinstance(p, dict)],

@@ -60,6 +60,7 @@ class Loop:
                 entry_scan=True
                 capture = {"capture": lambda bars, report: snapshots.append((bars, report))} if self.entry_qa else {}
                 if self.adaptive_entry:capture["adaptive_entry"]=True
+                if getattr(self.controller,"strategy_policy_path",None):capture["v22_entries"]=True
                 stage="observe_mark"
                 reference=observe_mark(self.demo,self.reference,now,**capture)
                 report=reference["mark_report"]

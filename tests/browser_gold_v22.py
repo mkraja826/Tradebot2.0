@@ -66,10 +66,18 @@ def main():
                 card.get_by_role('button',name='Paused',exact=True).click()
                 centre.get_by_text('Confirmed policy revision 1').wait_for()
                 assert card.get_by_role('button',name='Paused',exact=True).get_attribute('aria-pressed')=='true'
+                for revision,name in enumerate(('Volatility Compression & Expansion','VWAP Mean Reversion','Opening Range Breakout'),start=2):
+                    promoted=centre.locator('article').filter(has=page.get_by_role('heading',name=name,exact=True))
+                    promoted.get_by_role('button',name='Enabled',exact=True).click()
+                    centre.get_by_text('Confirmed policy revision '+str(revision)).wait_for()
+                    assert promoted.get_by_role('button',name='Enabled',exact=True).get_attribute('aria-pressed')=='true'
+                card.get_by_role('button',name='Enabled',exact=True).click()
+                centre.get_by_text('Confirmed policy revision 5').wait_for()
+                assert set(state['policy']['modes'].values())=={'enabled'}
                 state['fail']=True
                 card.get_by_role('button',name='Shadow',exact=True).click()
                 page.get_by_role('alert').filter(has_text='not confirmed').wait_for()
-                assert state['policy']['modes'][IDS[0]]=='paused'
+                assert state['policy']['modes'][IDS[0]]=='enabled'
                 page.get_by_label('Strategy performance type').select_option('shadow')
                 centre.get_by_text('Showing shadow results only.',exact=False).wait_for()
                 assert 'executed' in modes_seen and 'shadow' in modes_seen

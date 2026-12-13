@@ -23,8 +23,12 @@ def sha(raw):return hashlib.sha256(raw).hexdigest()
 def reporting_origin(policy):
     """A chained amendment retains the original authenticated reporting epoch."""
     from gold_release_registry import (validate_policy,FLAT_HISTORY_REVIEW_POLICY,COMBINED_REVIEW_POLICY,
-        ADAPTIVE_SL_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY,v22_review_policy)
+        ADAPTIVE_SL_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY,v22_review_policy)
     p=validate_policy(policy,policy['commit'],policy['manifest_sha256'])
+    if p==SIX_STRATEGY_REVIEW_POLICY:
+        if (p['base_composite_commit'],p['base_manifest_sha256'])!=(ADAPTIVE_SL_REVIEW_POLICY['commit'],ADAPTIVE_SL_REVIEW_POLICY['manifest_sha256']):
+            raise PermissionError('six strategy reporting ancestry mismatch')
+        p=ADAPTIVE_SL_REVIEW_POLICY
     if p==ADAPTIVE_SL_REVIEW_POLICY:
         if (p['base_composite_commit'],p['base_manifest_sha256'])!=(ACTIVE_V22_REVIEW_POLICY['commit'],ACTIVE_V22_REVIEW_POLICY['manifest_sha256']):
             raise PermissionError('adaptive SL reporting ancestry mismatch')

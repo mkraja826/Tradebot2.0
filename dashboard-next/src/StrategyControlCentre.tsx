@@ -88,7 +88,7 @@ export function StrategyControlCentre(p: Props) {
   const enabled = p.policy ? STRATEGIES.filter(([id])=>p.policy?.modes[id]==="enabled").length : null;
   const locked = !!(p.preview || p.readOnly || !p.policyFresh || !p.policy || !p.onModeRequest || pending);
   async function change(family:Family,mode:Mode) {
-    if (locked || !p.policy || !p.onModeRequest || (NEW.has(family)&&mode==="enabled")) return;
+    if (locked || !p.policy || !p.onModeRequest) return;
     if(p.policy.modes[family]===mode) return;
     setPending(family);setError(null);
     try { await p.onModeRequest({family,mode,expected_revision:p.policy.revision}); }
@@ -141,9 +141,9 @@ export function StrategyControlCentre(p: Props) {
           <p className="my-2 text-xs text-slate-400">Last signal: {m?.last_signal?m.last_signal.direction+" · "+new Date(m.last_signal.closed_at*1000).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"Unavailable"}</p>
           <p className="text-xs text-slate-400">{m?m.verified+" verified · "+m.unknown+" unknown · "+m.wins+" wins · "+m.losses+" losses · "+m.breakeven+" breakeven":"No verified report for this period."}</p>
           <div className="mt-3 flex gap-2" aria-label={name+" strategy mode"}>
-            {MODES.map(v=><button key={v} type="button" aria-pressed={mode===v} disabled={locked||(NEW.has(id)&&v==="enabled")} onClick={()=>void change(id,v)} className={"flex-1 rounded border px-2 py-2 text-xs disabled:opacity-50 "+(mode===v?"border-violet-400 bg-violet-950":"border-slate-700")}>{LABEL[v]}</button>)}
+            {MODES.map(v=><button key={v} type="button" aria-pressed={mode===v} disabled={locked} onClick={()=>void change(id,v)} className={"flex-1 rounded border px-2 py-2 text-xs disabled:opacity-50 "+(mode===v?"border-violet-400 bg-violet-950":"border-slate-700")}>{LABEL[v]}</button>)}
           </div>
-          {NEW.has(id)&&<p className="mt-2 text-xs text-slate-400">Research-only until separately validated and approved.</p>}
+          {NEW.has(id)&&<p className="mt-2 text-xs text-slate-400">Uses the shared entry intelligence and position management when enabled.</p>}
         </article>;
       })}
     </div>
