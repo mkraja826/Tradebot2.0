@@ -47,7 +47,7 @@ class AdaptiveSLReleaseTests(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('adaptive_sl_builder',ROOT/'releases/gold-v22/package_review.py')
         builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
         with tempfile.TemporaryDirectory() as directory:
-            cls.report=builder.build_operational(ROOT,directory)
+            cls.report=builder.build_operational(ROOT,directory,commit=P["commit"])
             with tarfile.open(Path(directory)/'gold-v22-runtime.tar') as archive:
                 cls.after={m.name:archive.extractfile(m).read() for m in archive if m.isfile()}
 
@@ -70,7 +70,7 @@ class AdaptiveSLReleaseTests(unittest.TestCase):
 
     def test_exact_active_rollback_identity_and_binding(self):
         self.assertEqual((P['base_composite_commit'],P['base_manifest_sha256']),(PRIOR['commit'],PRIOR['manifest_sha256']))
-        doc=json.loads((ROOT/'admin_mcp/GOLD-REVIEW-BINDING.json').read_bytes())
+        doc=json.loads(subprocess.check_output(['git','show','bf1c3df0cef211f550592c1c070a76bd60ccdfec:admin_mcp/GOLD-REVIEW-BINDING.json'],cwd=ROOT))
         self.assertEqual(doc,dict(version=1,scope='gold_demo_review_binding',gold_policy=P))
 
     def test_tampered_candidate_or_rollback_files_are_rejected(self):
