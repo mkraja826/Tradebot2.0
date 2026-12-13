@@ -41,7 +41,7 @@ def build(root, output):
     for name in ['enrollment_ingress.py','enrollment_key_cache.py']:
         payload['dashboard/backend/src/admin_mcp/'+name]=code['admin_mcp/'+name]
     manifest=dict(version=1,scope='gold_v22_demo_review_only',source_commit=commit,
-        symbol='XAUTUSD',environment='demo',new_strategies='shadow_only',
+        symbol='XAUTUSD',environment='demo',new_strategies='explicit_owner_promotion',
         trading_authorized=False,signature_verified=False,
         baseline_gold='f6950d60adebae02bc16f08b37afb90bc3046d1c',
         baseline_gold_manifest_sha256='2784f150a753160c42b7aff838828154101d59993db055e9e1cef1a02e1ce9bb',
@@ -64,6 +64,7 @@ def build(root, output):
 
 
 OPERATIONAL_SOURCES={
+    '9e200ea60122aea8000f8d0bc6677ffaaddda4ea':('bf57c55160963e241e5301d79c1495fe0c545af5','six-strategy-runtime-manifest.review.json'),
     'ded6a33ed8b62b93844738b9754e304b5309fed8':('e5c0e2169185db092d15a805fe3bef34a0d17051','runtime-manifest.json'),
     'ed569713e8bf5051ee73f082f7fade094bb7cd12':('c97e508dac56b134940cabb63c07ef82e53550a4','runtime-manifest.json'),
     '90b612e2d90b2b1dafd39d08e0032704ecaddc8d':('e5c0e2169185db092d15a805fe3bef34a0d17051','adaptive-sl-runtime-manifest.review.json'),
@@ -71,7 +72,10 @@ OPERATIONAL_SOURCES={
 ADAPTIVE_SL_COMMIT='90b612e2d90b2b1dafd39d08e0032704ecaddc8d'
 
 
-def build_operational(root,output,*,commit=ADAPTIVE_SL_COMMIT):
+SIX_STRATEGY_COMMIT='9e200ea60122aea8000f8d0bc6677ffaaddda4ea'
+
+
+def build_operational(root,output,*,commit=SIX_STRATEGY_COMMIT):
     """Materialize the frozen engine candidate, not the moving Admin commit."""
     root=Path(root).resolve();output=Path(output)
     if commit not in OPERATIONAL_SOURCES:raise ValueError('exact reviewed operational source required')
@@ -89,7 +93,7 @@ def build_operational(root,output,*,commit=ADAPTIVE_SL_COMMIT):
     if (manifest['candidate_source_commit']!=commit or manifest['sha256']!={n:hashlib.sha256(v).hexdigest() for n,v in sorted(payload.items())}):
         raise ValueError('frozen V2.2 inventory mismatch')
     canonical=json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()
-    if commit==ADAPTIVE_SL_COMMIT and manifest_raw!=canonical:
+    if commit in (ADAPTIVE_SL_COMMIT,SIX_STRATEGY_COMMIT) and manifest_raw!=canonical:
         raise ValueError('canonical frozen V2.2 manifest required')
     manifest_raw=canonical
     payload['gold-v22-runtime-manifest.json']=manifest_raw

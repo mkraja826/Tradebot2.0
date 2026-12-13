@@ -113,7 +113,23 @@ ADAPTIVE_SL_REVIEW_POLICY = {
         'tests/test_gold_v21_management_window.py':'150a5e8f0aeb369a565f6c2b06bb834632a1dbf1',
         'tests/test_gold_v2_management_adapter.py':'bd7183c57b102599ced5884eea4fda20d22d6d56'},
     'public_key_sha256':None}
-V22_REVIEW_PROFILES=(V22_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY,ADAPTIVE_SL_REVIEW_POLICY)
+SIX_STRATEGY_REVIEW_POLICY = {'base_composite_commit': '90b612e2d90b2b1dafd39d08e0032704ecaddc8d',
+ 'base_manifest_sha256': '053894fecc8477fea6ebea4b5565e10088b69ab69c95459146189664abcfcbb2',
+ 'base_release': 'gold-v21-consolidated-90b612e2d90b2b1dafd39d08e0032704ecaddc8d',
+ 'commit': '9e200ea60122aea8000f8d0bc6677ffaaddda4ea',
+ 'environment': 'demo',
+ 'manifest_sha256': '6a5608ed2295026992ccf63b0618e17e8fb52b671e05884056392cf69554f6ba',
+ 'patch_blobs': {'recover_trading/gold_v21_scoring.py': '55186b1d6fe14e9e85ba07baa052280104f589b8',
+                 'recover_trading/gold_v22_entry_policy.py': '705f124b66e55648de6bb64cffad26751b84f733',
+                 'recover_trading/gold_v2_mark_hybrid.py': '5b347e0db4b5e6d161caba8bb601ea9f18c7013a',
+                 'recover_trading/gold_v2_mark_runtime.py': '419cd7867657d3362f3cd524e3b5966eee715425',
+                 'research/gold_v22/strategy_registry.py': 'd231512deb8195a9a58fde601a292499799fae92',
+                 'tests/test_gold_v22_policy_integration.py': 'd1cb2be3f257f1af99c041d61f91e94599c4c063',
+                 'tests/test_gold_v22_six_strategy.py': 'bd3f42e4a0d92c4aa8d8fa2c1a0fd06965b6c3fe'},
+ 'public_key_sha256': None,
+ 'symbol': 'XAUTUSD',
+ 'version': 3}
+V22_REVIEW_PROFILES=(V22_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY,ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY)
 
 
 def v22_review_policy(p):
@@ -233,7 +249,7 @@ def verify_amendment_package(base,candidate,p,*,trust=trusted):
     """Verify a narrow amendment against the exact prior inventory."""
     validate_amendment_policy(p,p["commit"],p["manifest_sha256"])
     paths=amendment_paths(p)
-    if p==ADAPTIVE_SL_REVIEW_POLICY:
+    if p in (ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY):
         return verify_adaptive_sl_package(base,candidate,p,trust=trust)
     if p in (V22_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY):
         return verify_v22_package(base,candidate,p,trust=trust)
@@ -320,9 +336,9 @@ def verify_v22_package(base,candidate,p,*,trust=trusted):
 
 
 def verify_adaptive_sl_package(base,candidate,p,*,trust=trusted):
-    """Verify four changed files against the exact active V2.2 rollback pair."""
-    if p!=ADAPTIVE_SL_REVIEW_POLICY:raise PermissionError('unapproved adaptive SL profile')
-    prior=ACTIVE_V22_REVIEW_POLICY
+    """Verify an exact chained V2.2 inventory against its immediate rollback pair."""
+    if p not in (ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY):raise PermissionError('unapproved V2.2 successor profile')
+    prior=ADAPTIVE_SL_REVIEW_POLICY if p==SIX_STRATEGY_REVIEW_POLICY else ACTIVE_V22_REVIEW_POLICY
     if (p['base_composite_commit'],p['base_manifest_sha256'])!=(prior['commit'],prior['manifest_sha256']):
         raise PermissionError('adaptive SL rollback identity mismatch')
     name='gold-v22-runtime-manifest.json'
@@ -330,18 +346,22 @@ def verify_adaptive_sl_package(base,candidate,p,*,trust=trusted):
     if sha(oldraw)!=p['base_manifest_sha256'] or sha(raw)!=p['manifest_sha256']:
         raise ValueError('adaptive SL manifest digest mismatch')
     old,new=decode(oldraw),decode(raw)
-    for doc,identity,paths in ((old,prior,set(prior['patch_blobs'])),
-            (new,p,set(prior['patch_blobs'])|set(p['patch_blobs']))):
+    inherited=set(prior['patch_blobs'])
+    if p==SIX_STRATEGY_REVIEW_POLICY:inherited |= set(ACTIVE_V22_REVIEW_POLICY['patch_blobs'])
+    for doc,identity,paths in ((old,prior,inherited),
+            (new,p,inherited|set(p['patch_blobs']))):
         expected=dict(schema_version=1,state='unsigned_offline_review_only',symbol='XAUTUSD',scope='demo_only',
-            base_release=prior['base_release'],base_manifest_sha256=prior['base_manifest_sha256'],
+            base_release=ACTIVE_V22_REVIEW_POLICY['base_release'],base_manifest_sha256=ACTIVE_V22_REVIEW_POLICY['base_manifest_sha256'],
             candidate_source_commit=identity['commit'],changed_paths=sorted(paths),
             signature_verified=False,deployment_authorized=False)
         if (type(doc) is not dict or set(doc)!=set(expected)|{'sha256'}
                 or any(type(doc[k]) is not type(v) or doc[k]!=v for k,v in expected.items())):
             raise ValueError('adaptive SL manifest binding mismatch')
     before,after=old['sha256'],new['sha256'];paths=set(p['patch_blobs'])
-    if (type(before) is not dict or type(after) is not dict or len(before)!=172 or len(after)!=172
-            or set(before)!=set(after) or {n for n in after if before[n]!=after[n]}!=paths):
+    additions={'tests/test_gold_v22_six_strategy.py'} if p==SIX_STRATEGY_REVIEW_POLICY else set()
+    if (type(before) is not dict or type(after) is not dict or len(before)!=172 or len(after)!=172+len(additions)
+            or set(after)-set(before)!=additions or set(before)-set(after)
+            or {n for n in after if before.get(n)!=after[n]}!=paths):
         raise ValueError('unexpected adaptive SL inventory change')
     research={'research/gold_v22/'+n for n in ('strategy_registry.py','signal_hypotheses.py','shadow_pipeline.py')}
     for location,inventory in ((base,before),(candidate,after)):
