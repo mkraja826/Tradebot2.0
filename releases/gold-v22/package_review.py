@@ -64,6 +64,7 @@ def build(root, output):
 
 
 OPERATIONAL_SOURCES={
+    'f06fcbc5920dce1a34ddff94bbccb153be89ec6b':('346d6de83c9d884ffa51a574618672934c2b3c29','volatility-advisory-runtime-manifest.review.json'),
     '9e200ea60122aea8000f8d0bc6677ffaaddda4ea':('bf57c55160963e241e5301d79c1495fe0c545af5','six-strategy-runtime-manifest.review.json'),
     'ded6a33ed8b62b93844738b9754e304b5309fed8':('e5c0e2169185db092d15a805fe3bef34a0d17051','runtime-manifest.json'),
     'ed569713e8bf5051ee73f082f7fade094bb7cd12':('c97e508dac56b134940cabb63c07ef82e53550a4','runtime-manifest.json'),
@@ -73,9 +74,10 @@ ADAPTIVE_SL_COMMIT='90b612e2d90b2b1dafd39d08e0032704ecaddc8d'
 
 
 SIX_STRATEGY_COMMIT='9e200ea60122aea8000f8d0bc6677ffaaddda4ea'
+VOLATILITY_ADVISORY_COMMIT='f06fcbc5920dce1a34ddff94bbccb153be89ec6b'
 
 
-def build_operational(root,output,*,commit=SIX_STRATEGY_COMMIT):
+def build_operational(root,output,*,commit=VOLATILITY_ADVISORY_COMMIT):
     """Materialize the frozen engine candidate, not the moving Admin commit."""
     root=Path(root).resolve();output=Path(output)
     if commit not in OPERATIONAL_SOURCES:raise ValueError('exact reviewed operational source required')
@@ -93,7 +95,7 @@ def build_operational(root,output,*,commit=SIX_STRATEGY_COMMIT):
     if (manifest['candidate_source_commit']!=commit or manifest['sha256']!={n:hashlib.sha256(v).hexdigest() for n,v in sorted(payload.items())}):
         raise ValueError('frozen V2.2 inventory mismatch')
     canonical=json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()
-    if commit in (ADAPTIVE_SL_COMMIT,SIX_STRATEGY_COMMIT) and manifest_raw!=canonical:
+    if commit in (ADAPTIVE_SL_COMMIT,SIX_STRATEGY_COMMIT,VOLATILITY_ADVISORY_COMMIT) and manifest_raw!=canonical:
         raise ValueError('canonical frozen V2.2 manifest required')
     manifest_raw=canonical
     payload['gold-v22-runtime-manifest.json']=manifest_raw
