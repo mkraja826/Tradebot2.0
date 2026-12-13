@@ -1,0 +1,20 @@
+{
+  "baseline_revision": 0,
+  "deployment_authorized": false,
+  "desired_modes": {
+    "mark_opening_range_breakout": "enabled",
+    "mark_structure_breakout": "enabled",
+    "mark_swing_continuation": "enabled",
+    "mark_trend_pullback": "enabled",
+    "mark_volatility_expansion": "enabled",
+    "mark_vwap_mean_reversion": "enabled"
+  },
+  "engine_commit": "9e200ea60122aea8000f8d0bc6677ffaaddda4ea",
+  "excluded_families": [
+    "mark_breakout_retest",
+    "mark_range_rejection",
+    "mark_rsi_reversal"
+  ],
+  "reporting_epoch_ist": "2026-12-01",
+  "version": "gold-v22-policy.1"
+}
