@@ -65,8 +65,12 @@ def strategy_registry(policy):
 def strategy_registry_source(policy):
     path=STAGING_ROOT/policy['commit']/'package/research/gold_v22/strategy_registry.py'
     raw=bounded(path,65536)
-    from gold_release_registry import blob,ADAPTIVE_SL_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY
-    provenance=ACTIVE_V22_REVIEW_POLICY if policy==ADAPTIVE_SL_REVIEW_POLICY else policy
+    from gold_release_registry import (blob,ADAPTIVE_SL_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY,
+        SIX_STRATEGY_REVIEW_POLICY,VOLATILITY_ADVISORY_REVIEW_POLICY)
+    if policy==VOLATILITY_ADVISORY_REVIEW_POLICY:
+        provenance=SIX_STRATEGY_REVIEW_POLICY
+    else:
+        provenance=ACTIVE_V22_REVIEW_POLICY if policy==ADAPTIVE_SL_REVIEW_POLICY else policy
     if blob(raw)!=provenance['patch_blobs']['research/gold_v22/strategy_registry.py']:
         raise PermissionError('signed registry source mismatch')
     return raw
