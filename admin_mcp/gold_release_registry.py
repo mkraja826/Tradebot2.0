@@ -135,7 +135,7 @@ VOLATILITY_ADVISORY_REVIEW_POLICY = {
     "base_release": "gold-v21-consolidated-9e200ea60122aea8000f8d0bc6677ffaaddda4ea",
     "commit": "f06fcbc5920dce1a34ddff94bbccb153be89ec6b",
     "environment": "demo",
-    "manifest_sha256": "0339ed6cf9da98e896660ae96931aa92c82c41cdfff86a24b3f1631dd7aba006",
+    "manifest_sha256": "46662372c062b7142c5a708231a415c69e4b9bfa726191a2480029d45bf1ecd7",
     "patch_blobs": {
         "recover_trading/gold_v2_mark_hybrid.py": "ad3d2ac551c64f798009dc2936cbc7eb2a6d5c13",
         "recover_trading/gold_v2_mark_model.py": "6c53879273486e4ba7dc4938df347f1ac1df0527",
