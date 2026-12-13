@@ -6,6 +6,70 @@ from .gold_v2_engine import quality
 from .gold_v2_feed_diagnostics import anomalies
 from .gold_v2_hybrid import MARK_SOURCE
 from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic
+
+# Bounded, process-local proof cache. Native candle and preceding candle
+# identities are part of each key; a revised candle cannot reuse old proof.
+# The model rechecks exact aggregation and every cross-feed tolerance.
+class FiveMinuteEvidence:
+    def __init__(self, *, clock=monotonic):
+        self.clock=clock
+        self.cache=OrderedDict()
+        self.sources=None
+        self.cursor=None
+        self.lock=Lock()
+
+    def collect(self, primary, peer, stamp, reference, demo, ref_reader, demo_reader):
+        if (quality(primary,300,stamp)!="historical_extreme_range_unverified"
+                or quality(peer,300,stamp) not in ("observed","historical_extreme_range_unverified")):
+            return {}
+        flags=anomalies(primary)
+        if not flags or any(f["close_timestamp"]==primary[-1].ts for f in flags):
+            return {}
+        left={b.ts:i for i,b in enumerate(primary)}
+        right={b.ts:i for i,b in enumerate(peer)}
+        keys={}
+        for f in flags:
+            t=f["close_timestamp"];i=left[t];j=right.get(t)
+            if i>0 and j is not None and j>0:
+                keys[t]=(primary[i-1],primary[i],peer[j-1],peer[j])
+        with self.lock:
+            if self.sources is None or self.sources[0] is not reference or self.sources[1] is not demo:
+                self.cache.clear()
+                self.cursor=None
+                self.sources=(reference,demo)
+            now=self.clock()
+            active=set(keys.values())
+            for key,(at,_) in list(self.cache.items()):
+                if key not in active or now-at>=300:
+                    del self.cache[key]
+            missing=sorted(t for t,key in keys.items() if key not in self.cache)
+            if self.cursor is not None:
+                missing=[t for t in missing if t>self.cursor]+[t for t in missing if t<=self.cursor]
+            batch=missing[:4]  # At most eight extra public GETs per scan.
+            if batch:
+                self.cursor=batch[-1]
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    pending={t:(pool.submit(collect_exact,ref_reader,"1m",60,t,5),
+                                pool.submit(collect_exact,demo_reader,"1m",60,t,5))
+                             for t in batch}
+                    for t,(a,b) in pending.items():
+                        try:
+                            proof=(tuple(a.result()),tuple(b.result()))
+                            self.cache[keys[t]]=(self.clock(),proof)
+                        except Exception:
+                            # Missing evidence remains missing. Rotation prevents
+                            # one failed fetch from starving the remaining flags.
+                            pass
+                while len(self.cache)>250:
+                    self.cache.popitem(last=False)
+            now=self.clock()
+            return {t:self.cache[key][1] for t,key in keys.items()
+                    if key in self.cache and now-self.cache[key][0]<300}
+
+_FIVE_MINUTE_EVIDENCE=FiveMinuteEvidence()
 
 def observe_mark(demo,reference,stamp,*,capture=None,adaptive_entry=False,v22_shadow=False,strategy_policy=None,v22_entries=False):
     def ref_reader(params):return reference.get("/v2/history/candles",params)
@@ -31,19 +95,8 @@ def observe_mark(demo,reference,stamp,*,capture=None,adaptive_entry=False,v22_sh
                     try:hourly[t]=(a.result(),b.result())
                     except Exception:pass
     kwargs={"hourly_evidence":hourly} if hourly else {}
-    five_minute={}; bars=primary.get(300,[])
-    if quality(bars,300,stamp)=="historical_extreme_range_unverified":
-        flags=anomalies(bars)
-        # Bound request volume; excessive anomalies fail closed.
-        if len(flags)<=4 and all(x["close_timestamp"]!=bars[-1].ts for x in flags):
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                pending={x["close_timestamp"]:(
-                    pool.submit(collect_exact,ref_reader,"1m",60,x["close_timestamp"],5),
-                    pool.submit(collect_exact,demo_reader,"1m",60,x["close_timestamp"],5))
-                    for x in flags}
-                for t,(a,b) in pending.items():
-                    try:five_minute[t]=(a.result(),b.result())
-                    except Exception:pass
+    five_minute=_FIVE_MINUTE_EVIDENCE.collect(primary.get(300,[]),peer.get(300,[]),stamp,
+        reference,demo,ref_reader,demo_reader)
     if five_minute:kwargs["five_minute_evidence"]=five_minute
     report=evaluate_mark(primary,peer,fine,stamp,adaptive_entry=adaptive_entry,**kwargs)
     if v22_shadow or (v22_entries and report["status"]=="observed"):
