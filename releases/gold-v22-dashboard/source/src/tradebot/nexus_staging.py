@@ -194,7 +194,8 @@ def main(argv=None):
     if args.gold_strategy_policy:
         from research.gold_v22.dashboard.backend import configured, mount
         api = configured(args.gold_strategy_policy,state.storage_maintenance,args.gold_strategy_analytics)
-        handler = mount(handler,api,args.allowed_host)
+        ui = Path(args.react_dir)/"strategy-controls.html"
+        handler = mount(handler,api,args.allowed_host,ui=ui if ui.is_file() else None)
     server = ThreadingHTTPServer(("127.0.0.1", args.port),handler)
     print("NexusTrade staging on loopback 127.0.0.1:" + str(args.port) +
           " (broker_readonly=" + str(args.broker_readonly) + ")", flush=True)

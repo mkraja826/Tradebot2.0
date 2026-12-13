@@ -114,6 +114,29 @@ class DashboardTests(unittest.TestCase):
         payload=dict(family=A,mode="paused",expected_revision=0,actor="forged")
         self.assertEqual(self.call("POST","/api/gold/strategies/policy",payload)[0],400)
 
+    def test_existing_pin_session_is_required_with_valid_access_assertion(self):
+        self.api.session_authorized = lambda headers: headers.get("Cookie")=="fixture-pin=valid"
+        self.assertEqual(self.call()[0],403)
+        self.assertEqual(self.edit()[0],403)
+        self.assertEqual(self.registry.snapshot()["revision"],0)
+        self.assertEqual(self.call(headers={"Cookie":"fixture-pin=valid"})[0],200)
+        self.assertEqual(self.edit(headers={"Cookie":"fixture-pin=valid"})[0],200)
+
+    def test_control_page_uses_same_owner_and_pin_authorization(self):
+        self.close_server()
+        page=Path(self.tmp.name)/"strategy-controls.html"
+        page.write_text("<html>Strategy controls</html>")
+        self.api.session_authorized = lambda headers: headers.get("Cookie")=="fixture-pin=valid"
+        self.server=ThreadingHTTPServer(("127.0.0.1",0),mount(ExistingHandler,self.api,["tradingbot.micirql.com"],ui=page))
+        self.thread=Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
+        self.assertEqual(self.call(path="/strategy-controls")[0],403)
+        self.assertEqual(self.call(path="/strategy-controls",headers={"Cookie":"fixture-pin=valid","Cf-Access-Jwt-Assertion":""})[0],403)
+        conn=HTTPConnection("127.0.0.1",self.server.server_port,timeout=8)
+        conn.request("GET","/strategy-controls",headers={"Host":"tradingbot.micirql.com","Cookie":"fixture-pin=valid","Cf-Access-Jwt-Assertion":self.token()})
+        response=conn.getresponse()
+        self.assertEqual(response.status,200)
+        self.assertIn(b"Strategy controls",response.read());conn.close()
+
     def test_new_strategy_confirmed_promotion_and_mode_updates(self):
         self.assertEqual(self.edit(N,"enabled")[0],200)
         self.assertEqual(self.edit(N,"paused",1)[0],200)
