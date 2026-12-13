@@ -6,7 +6,8 @@ import shutil
 import tempfile
 import unittest
 from gold_release_registry import (SIX_STRATEGY_REVIEW_POLICY as POLICY,
-    ADAPTIVE_SL_REVIEW_POLICY as PRIOR,verify_adaptive_sl_package,validate_policy,blob)
+    ADAPTIVE_SL_REVIEW_POLICY as PRIOR,VOLATILITY_ADVISORY_REVIEW_POLICY as SUCCESSOR,
+    verify_adaptive_sl_package,validate_policy,blob)
 from gold_reporting_session import reporting_origin
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -19,7 +20,7 @@ class SixStrategyReleaseTests(unittest.TestCase):
         import tarfile
         cls.scratch=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.scratch.cleanup)
         cls.root=Path(cls.scratch.name)
-        for key,commit in (('prior',PRIOR['commit']),('candidate',POLICY['commit'])):
+        for key,commit in (('prior',PRIOR['commit']),('candidate',POLICY['commit']),('successor',SUCCESSOR['commit'])):
             out=cls.root/(key+'-archive');pack.build_operational(ROOT,out,commit=commit)
             target=cls.root/key;target.mkdir()
             with tarfile.open(out/'gold-v22-runtime.tar') as tar:
@@ -40,10 +41,27 @@ class SixStrategyReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads(raw)['candidate_source_commit'],POLICY['commit'])
         self.assertEqual(blob((self.candidate/'research/gold_v22/strategy_registry.py').read_bytes()),POLICY['patch_blobs']['research/gold_v22/strategy_registry.py'])
         binding=json.loads((ROOT/'admin_mcp/GOLD-REVIEW-BINDING.json').read_text())
-        self.assertEqual(binding['gold_policy'],POLICY)
+        self.assertEqual(binding['gold_policy'],SUCCESSOR)
+        self.assertEqual(SUCCESSOR['base_composite_commit'],POLICY['commit'])
+        self.assertEqual(SUCCESSOR['base_manifest_sha256'],POLICY['manifest_sha256'])
 
     def test_reporting_origin_is_unchanged(self):
         self.assertEqual(reporting_origin(POLICY),reporting_origin(PRIOR))
+        self.assertEqual(reporting_origin(SUCCESSOR),reporting_origin(POLICY))
+
+    def test_complete_frozen_successor(self):
+        raw,before,after=verify_adaptive_sl_package(self.root/'candidate',self.root/'successor',
+            SUCCESSOR,trust=lambda p:p)
+        self.assertEqual((before,after),(173,174))
+        self.assertEqual(json.loads(raw)['candidate_source_commit'],SUCCESSOR['commit'])
+        self.assertEqual(blob((self.root/'successor'/'research/gold_v22/strategy_registry.py').read_bytes()),
+                         POLICY['patch_blobs']['research/gold_v22/strategy_registry.py'])
+
+    def test_successor_unlisted_payload_is_rejected(self):
+        target=Path(self.tmp.name)/'successor';shutil.copytree(self.root/'successor',target)
+        (target/'tests/unlisted.py').write_text('pass')
+        with self.assertRaises(ValueError):
+            verify_adaptive_sl_package(self.root/'candidate',target,SUCCESSOR,trust=lambda p:p)
 
     def test_payload_tamper_is_rejected(self):
         (self.candidate/'recover_trading/gold_v21_scoring.py').write_bytes(b'not reviewed')
