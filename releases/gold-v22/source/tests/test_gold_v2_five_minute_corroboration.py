@@ -39,3 +39,101 @@ class FiveMinuteTests(unittest.TestCase):
         x=evaluate_mark({300:b,900:frame(900),3600:frame(3600)},{300:b},[],NOW,five_minute_evidence={t:(f,f)})
         self.assertEqual(x["status"],"observed")
         self.assertFalse(x["execution_eligible"])
+
+def multiple():
+    primary=frame(300)
+    peer=[Bar(b.ts,100,101.5,98.5,100,0) for b in primary]
+    times=[]
+    for i in range(50,207,12):
+        t=primary[i].ts
+        # 21 > 8*2 on primary, but 21 < 8*3 on the peer.
+        primary[i]=peer[i]=Bar(t,100,120,99,100,0)
+        times.append(t)
+    return primary,peer,times
+
+def minute_proof(b):
+    return [Bar(t,b.o,b.h,b.l,b.c,0) for t in range(b.ts-240,b.ts+1,60)]
+
+def proofs(primary,peer,times):
+    a={b.ts:b for b in primary};b={v.ts:v for v in peer}
+    return {t:(minute_proof(a[t]),minute_proof(b[t])) for t in times}
+
+class MultiAnomalyTests(unittest.TestCase):
+    def test_fourteen_reconstructed_different_labels(self):
+        from recover_trading.gold_v2_feed_diagnostics import anomalies
+        primary,peer,times=multiple()
+        self.assertEqual(len(times),14)
+        self.assertEqual(len(anomalies(primary)),14)
+        self.assertEqual(anomalies(peer),[])
+        x=corroborate_five_minute(primary,peer,proofs(primary,peer,times),NOW)
+        self.assertEqual(x["status"],"historical_volatility_corroborated")
+        self.assertEqual(x["corroborated"],times)
+        self.assertTrue(all(not e["peer_anomaly"] for e in x["evidence"]))
+
+    def test_incomplete_batch_remains_unverified(self):
+        primary,peer,times=multiple()
+        x=corroborate_five_minute(primary,peer,proofs(primary,peer,times[:4]),NOW)
+        self.assertEqual(x["status"],"historical_extreme_range_unverified")
+        self.assertEqual(x["corroborated"],times[:4])
+        self.assertEqual(x["unverified"],times[4:])
+
+    def test_range_ratio_not_relaxed(self):
+        primary,peer,times=multiple()
+        i=next(i for i,b in enumerate(peer) if b.ts==times[-1])
+        peer[i]=Bar(times[-1],100,115,99,100,0)
+        x=corroborate_five_minute(primary,peer,proofs(primary,peer,times),NOW)
+        self.assertEqual(x["status"],"historical_extreme_range_unverified")
+        self.assertEqual(x["unverified"],times[-1:])
+
+    def test_structural_fault_still_rejected(self):
+        primary,peer,times=multiple()
+        evidence=proofs(primary,peer,times)
+        primary[1]=Bar(primary[1].ts,100,98,99,100,0)
+        self.assertEqual(corroborate_five_minute(primary,peer,evidence,NOW)["status"],"invalid_ohlcv")
+
+    def test_bounded_cache_and_native_revision(self):
+        from unittest.mock import patch
+        from recover_trading.gold_v2_mark_hybrid import FiveMinuteEvidence
+        primary,peer,times=multiple()
+        a,b=object(),object()
+        readers=(object(),object())
+        now=[10]
+        cache=FiveMinuteEvidence(clock=lambda:now[0])
+        calls=[]
+        def collect(reader,name,sec,t,count):
+            calls.append((reader,t))
+            self.assertEqual((name,sec,count),("1m",60,5))
+            source=primary if reader is readers[0] else peer
+            return minute_proof(next(v for v in source if v.ts==t))
+        with patch("recover_trading.gold_v2_mark_hybrid.collect_exact",side_effect=collect):
+            for i,expected in enumerate((4,8,12,14)):
+                prev=len(calls)
+                observed=cache.collect(primary,peer,NOW,a,b,*readers)
+                self.assertEqual(len(observed),expected)
+                self.assertLessEqual(len(calls)-prev,8)
+                now[0]+=15
+            prev=len(calls)
+            self.assertEqual(len(cache.collect(primary,peer,NOW,a,b,*readers)),14)
+            self.assertEqual(len(calls),prev)
+            i=next(i for i,v in enumerate(primary) if v.ts==times[0])
+            primary[i]=Bar(times[0],100,121,99,100,0)
+            cache.collect(primary,peer,NOW,a,b,*readers)
+            self.assertEqual(len(calls)-prev,2)
+            now[0]+=301
+            self.assertEqual(len(cache.collect(primary,peer,NOW,a,b,*readers)),4)
+            self.assertEqual(len(cache.collect(primary,peer,NOW,object(),b,*readers)),4)
+
+    def test_missing_request_does_not_starve_other_flags(self):
+        from unittest.mock import patch
+        from recover_trading.gold_v2_mark_hybrid import FiveMinuteEvidence
+        primary,peer,times=multiple()
+        a,b=object(),object();readers=(object(),object())
+        cache=FiveMinuteEvidence(clock=lambda:1)
+        def collect(reader,name,sec,t,count):
+            if t==times[0]:raise ValueError("missing")
+            return minute_proof(next(v for v in primary if v.ts==t))
+        with patch("recover_trading.gold_v2_mark_hybrid.collect_exact",side_effect=collect):
+            for _ in range(5):
+                observed=cache.collect(primary,peer,NOW,a,b,*readers)
+            self.assertEqual(set(observed),set(times[1:]))
+            self.assertEqual(corroborate_five_minute(primary,peer,observed,NOW)["unverified"],times[:1])
