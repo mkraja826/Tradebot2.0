@@ -5,7 +5,7 @@ from pathlib import Path
 CONFIG=Path('/etc/recover-trading/gold-v23-runtime.json')
 DATA=Path('/var/lib/recover-trading/gold-v23-execution')
 OLD=Path('/var/lib/recover-trading/gold-v2-mark-execution/strategy-policy.sqlite')
-NAMES=('v23-execution-operational.sqlite','settings.sqlite','v23-tape-operational.sqlite')
+NAMES=('v23-execution-operational.sqlite','settings.sqlite','v23-tape-operational.sqlite','v23-learning-operational.sqlite')
 PY='/usr/bin/python3'
 FAMILIES={'mark_trend_pullback','mark_swing_continuation','mark_structure_breakout',
           'mark_volatility_expansion','mark_vwap_mean_reversion','mark_opening_range_breakout'}
@@ -23,6 +23,7 @@ from research.gold_v23.operational_entry import config_value
 from research.gold_v23.demo_execution import Journal
 from research.gold_v23.live_tape import Tape
 from research.gold_v23.strategy_control import Registry
+from research.gold_v23.strategy_memory import Ledger
 p=json.load(sys.stdin)
 scope,_=config_value(p['configuration'])
 root=Path(sys.argv[2])
@@ -32,7 +33,9 @@ Journal(root/'v23-execution-operational.sqlite',scope)
 r=Registry(root/'settings.sqlite',account=scope.account_id,environment=scope.environment,symbol=scope.symbol)
 state=r.initialize(initial_modes=p['modes'])
 Tape(root/'v23-tape-operational.sqlite',scope)
-for n in ('v23-execution-operational.sqlite','settings.sqlite','v23-tape-operational.sqlite'):
+with Ledger(root/'v23-learning-operational.sqlite',account_id=scope.account_id,environment=scope.environment,symbol=scope.symbol):
+    pass
+for n in ('v23-execution-operational.sqlite','settings.sqlite','v23-tape-operational.sqlite','v23-learning-operational.sqlite'):
     with closing(sqlite3.connect((root/n).as_uri()+'?mode=ro',uri=True)) as db:
         if db.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:raise RuntimeError('database integrity failed')
 print(json.dumps(state,sort_keys=True))
@@ -49,20 +52,25 @@ from research.gold_v23.operational_entry import config_value
 from research.gold_v23.execution_contract import canonical
 from research.gold_v23.demo_execution import APP_ID as EXEC_ID
 from research.gold_v23.live_tape import APP_ID as TAPE_ID
+from research.gold_v23.strategy_memory import APP_ID as LEARNING_ID,SCHEMA as LEARNING_SCHEMA
 from research.gold_v23.strategy_control import Registry
 scope,_=config_value(json.load(sys.stdin))
 root=Path(sys.argv[2])
 for name,app,query in (
     ('v23-execution-operational.sqlite',EXEC_ID,'SELECT scope FROM state WHERE id=1'),
     ('v23-tape-operational.sqlite',TAPE_ID,'SELECT value FROM scope'),
-    ('settings.sqlite',None,None)):
+    ('settings.sqlite',None,None),
+    ('v23-learning-operational.sqlite',LEARNING_ID,'SELECT account,environment,symbol FROM scope WHERE id=1')):
     with closing(sqlite3.connect((root/name).as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
         db.execute('PRAGMA query_only=ON')
         if db.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:
             raise ValueError('existing database integrity failed')
-        if app is not None and (db.execute('PRAGMA application_id').fetchone()[0]!=app
-                or db.execute(query).fetchall()!=[(canonical(scope.__dict__),)]):
-            raise ValueError('existing database scope mismatch')
+        if app is not None:
+            wanted=[(scope.account_id,scope.environment,scope.symbol)] if app==LEARNING_ID else [(canonical(scope.__dict__),)]
+            if db.execute('PRAGMA application_id').fetchone()[0]!=app or db.execute(query).fetchall()!=wanted:
+                raise ValueError('existing database scope mismatch')
+            if app==LEARNING_ID and db.execute('PRAGMA user_version').fetchone()!=(LEARNING_SCHEMA,):
+                raise ValueError('unsupported learning database schema')
 state=Registry(root/'settings.sqlite',account=scope.account_id,
     environment=scope.environment,symbol=scope.symbol).snapshot()
 print(json.dumps(state,sort_keys=True))
