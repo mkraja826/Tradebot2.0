@@ -107,6 +107,25 @@ are not exchange quotes, and actual losses may exceed modeled stop risk.
 Weights and multipliers are research defaults, not optimized parameters.
 
 M14 validation: 215 tests passed in a combined isolated run (26 new + 189 prior).
-No live integration or deployment. Next: M15 profit retention intelligence,
-shared data adapters, persistent ownership, replay and lifecycle integration;
-keep current V2.2 frozen.
+No live integration or deployment.
+
+M15 Profit Retention Intelligence: immutable fixed-quantity demo XAUTUSD episodes
+with strategy/version and trade identity. Gross observed MFE/MAE from actual fill
+and executable-side quotes (long bid, short ask), with chronological observations.
+Net peak/current/realized P&L deduct actual entry fee, contemporaneous estimated
+exit costs or actual exit fee, and signed cumulative funding. Giveback, net capture,
+net R and exit attribution are separate metrics. Capture is undefined without a
+positive net peak; negative capture identifies profitable episodes turned into losses.
+Closed-trade summaries group by family/version and report quote coverage, net P&L,
+excursions, wins, giveback and peak-weighted capture. Duplicate IDs are rejected.
+Six distinct protection priors activate at different net R and retention fractions.
+Advisory tightening requires fresh evidence and a normal maintain decision from the
+originating strategy; never override exits or amendments, widen stops, change TP,
+or cross quote/mark/target. No order transmission. Samples are not continuous
+market coverage; estimated protection is not guaranteed execution. Full-position
+single-entry/exit episodes only; partial fill/reduction aggregation, provenance,
+persistence and lifecycle wiring remain pending. Priors require replay calibration.
+
+M15 validation: 243 tests passed in a combined isolated run (28 new + 215 prior).
+Next: M16 loss recovery intelligence, shared data adapters, persistent ownership,
+replay and lifecycle integration; keep current V2.2 frozen.
