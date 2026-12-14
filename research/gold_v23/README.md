@@ -127,5 +127,22 @@ single-entry/exit episodes only; partial fill/reduction aggregation, provenance,
 persistence and lifecycle wiring remain pending. Priors require replay calibration.
 
 M15 validation: 243 tests passed in a combined isolated run (28 new + 215 prior).
-Next: M16 loss recovery intelligence, shared data adapters, persistent ownership,
+M16 Loss Recovery Intelligence: immutable closed-episode reviews classified from
+observed net/gross P&L, positive peak evidence and strategy-specific exit reasons.
+Compact caller-supplied memory keyed by strategy family, version, direction and
+native stable setup identity; duplicate trade IDs and future history rejected.
+Failed setup IDs cannot repeat; numeric setup revisions must advance relative to
+failed revisions on the same side. Candidate duplicates remain subject to M13.
+Each strategy has its own consecutive-loss risk factors: first/repeated losses
+0.85/0.60, 0.80/0.55, 0.80/0.55, 0.70/0.45, 0.70/0.45, 0.75/0.50 in registry order.
+Nonnegative result resets the streak but not failed-setup history. Fresh candidates
+use ordinary M13 scoring and M14 sizing, then only reduce the selected allocation.
+No loss-dollar escalation, martingale, leverage change, quantity rounding up, or
+SL/TP alteration; other strategies retain independent evaluation. No broker access.
+Classification is evidence-based, not causal proof. Memory is in-process only;
+verified episode/setup linkage, stable revisions, chronological complete history,
+account identity provenance, persistence and replay calibration remain pending.
+
+M16 validation: 268 tests passed in a combined isolated run (25 new + 243 prior).
+Next: M17 independent strategy memory, shared data adapters, persistent ownership,
 replay and lifecycle integration; keep current V2.2 frozen.
