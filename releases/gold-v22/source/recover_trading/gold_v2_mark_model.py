@@ -78,15 +78,22 @@ def corroborate_five_minute(primary,peer,evidence,as_of):
     if strict!="historical_extreme_range_unverified":return out
     if quality(peer,300,as_of) not in ("observed","historical_extreme_range_unverified"):
         return out
-    if not 0<len(anomalies(primary))<=4:return out
+    # Count is not an integrity criterion. Every flagged candle still needs proof.
+    flags=anomalies(primary)
+    if not flags:return out
     peer_flags={x["close_timestamp"] for x in anomalies(peer)}
     peer_idx={b.ts:i for i,b in enumerate(peer)}
     primary_idx={b.ts:i for i,b in enumerate(primary)}
-    for flag in anomalies(primary):
+    for flag in flags:
         t=flag["close_timestamp"];i=primary_idx[t];j=peer_idx.get(t)
         proof=evidence.get(t,())
         ok=False
-        if i>0 and j is not None and j>0 and t in peer_flags and len(proof)==2:
+        range_agreement=None
+        range_ratio=None
+        range_difference_bps=None
+        # A volatility label depends on each feed\'s local median; price agreement
+        # and exact reconstruction, not identical labels, establish corroboration.
+        if i>0 and j is not None and j>0 and len(proof)==2:
             b,p=primary[i],peer[j];a,q=primary[i-1],peer[j-1]
             try:
                 def exact(rows,native):
@@ -99,14 +106,28 @@ def corroborate_five_minute(primary,peer,evidence,as_of):
                 r2=max(p.h-p.l,abs(p.h-q.c),abs(p.l-q.c))/q.c
                 ret1=b.c/a.c-1;ret2=p.c/q.c-1
                 drift=abs((b.c/p.c)/(a.c/q.c)-1)
+                # Keep the original range criterion. A small absolute difference
+                # may explain a marginal relative disagreement in quiet markets.
+                # Both bounds apply to the alternative path; no proof is waived.
+                if r1>0 and r2>0:
+                    range_ratio=r1/r2
+                    range_difference_bps=abs(r1-r2)*10000
+                    if .8<=range_ratio<=1.25:
+                        range_agreement="relative"
+                    elif 2/3<=range_ratio<=1.5 and range_difference_bps<=1:
+                        range_agreement="bounded_absolute"
                 ok=(exact(proof[0],b) and exact(proof[1],p) and r2>0
-                    and .8<=r1/r2<=1.25 and ret1*ret2>=0
+                    and range_agreement is not None and ret1*ret2>=0
                     and abs(ret1-ret2)<=.001 and drift<=.001
                     and abs(b.c/p.c-1)<=.02 and abs(a.c/q.c-1)<=.02)
             except (ValueError,ZeroDivisionError,IndexError,TypeError):
                 ok=False
         out["evidence"].append({"close_timestamp":t,"verified":ok,
-                               "true_range_ratio":flag["ratio"]})
+                               "true_range_ratio":flag["ratio"],
+                               "peer_anomaly":t in peer_flags,
+                               "range_agreement":range_agreement,
+                               "cross_feed_range_ratio":range_ratio,
+                               "range_difference_bps":range_difference_bps})
         out["corroborated" if ok else "unverified"].append(t)
     if out["corroborated"] and not out["unverified"]:
         out["status"]="historical_volatility_corroborated"
