@@ -447,3 +447,14 @@ M30_READINESS_REPORT.md, M30_READINESS_SUMMARY.json,
 M30_READINESS_RUNBOOK.md and M30_SIGNING_STATEMENT.json. Frozen V2.2
 observation remains intact. Operational adapter, real evidence, signature,
 migration/rollback and deployment approval remain pending.
+
+Demo execution bridge supplement: normalized evidence/wire contract,
+durable strategy-owned execution journal, native adaptive management,
+explicit legacy Delta India Demo client binding, injected-transport tests,
+fee-based close records and restart loss-recovery memory. 627/627 tests
+passed (18 new +609 prior), zero emitted ResourceWarnings. No real client
+constructed or invoked. See EXECUTION_BRIDGE_REPORT.md and
+EXECUTION_BRIDGE_REVIEW.json. Raw authenticated broker normalization,
+exclusive runtime ownership, operational feed, M17/actual dashboard
+projection and deployment acceptance remain pending. RC.1 unchanged;
+no activation, exchange orders or deployment.

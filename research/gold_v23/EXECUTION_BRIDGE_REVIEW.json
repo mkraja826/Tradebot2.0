@@ -1,0 +1,42 @@
+{
+  "statement": {
+    "version": "gold-v23-demo-bridge.1",
+    "baseline_revision": "2e430657b94bf63d34007603caa34d07c3c06783",
+    "rc1_bundle_sha256": "1f20fa5459c627ea1f5cba3d1b885e2a7d9b9d914f06816e43f2a8994b1e3ed5",
+    "scope": "delta_india_demo:XAUTUSD",
+    "files": [
+      {
+        "path": "research/gold_v23/demo_execution.py",
+        "bytes": 21209,
+        "sha256": "c254caeb0a4bbde0e3e24f67cdd2b4b430362b1a4aed8bdd8c23587cc896581b"
+      },
+      {
+        "path": "research/gold_v23/execution_contract.py",
+        "bytes": 7249,
+        "sha256": "ead7f491157c8b2a2108e8d3fce44a288250eed12cede391871b5af9e5dbb504"
+      },
+      {
+        "path": "research/gold_v23/legacy_demo_transport.py",
+        "bytes": 4499,
+        "sha256": "777d69e64fade92e1af6b727640fe76bf46dd16527130fa379d539703d414f4c"
+      },
+      {
+        "path": "research/gold_v23/tests/test_demo_execution.py",
+        "bytes": 15250,
+        "sha256": "57da458a69c6b0e109876091ef8560f2dd4253fe51c1ceb2d3d1ca1c3d3e3b76"
+      },
+      {
+        "path": "research/gold_v23/EXECUTION_BRIDGE_REPORT.md",
+        "bytes": 4941,
+        "sha256": "c8e72ff0eb6211a0307baabd4b0586c170f33c9f6c0f5d9730d3f631c8772eee"
+      }
+    ],
+    "tests_passed": 627,
+    "resource_warnings": 0,
+    "signature_verified": false,
+    "operational_execution_ready": false,
+    "deployment_authorized": false,
+    "orders_submitted": 0
+  },
+  "statement_sha256": "dd2401657c1b1999a415938d1855f07b9c99585e936d34765fda7cdf1c933d4e"
+}
