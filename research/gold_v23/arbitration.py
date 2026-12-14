@@ -10,6 +10,7 @@ from . import (trend_pullback as tp, swing_continuation as sw,
                vwap_mean_reversion as vw, opening_range_breakout as orb)
 from .contracts import EntryPlan, finite
 from .market_features import Features, Economics, Regime, classify
+from .macro_intelligence import MacroContext, Adjustment, evaluate, adjustment
 
 VERSION="gold-v23-arbitration.1"
 # Canonical order is part of the versioned deterministic tie-break.
@@ -45,6 +46,8 @@ class Ranked:
     regime_fit: int
     net_reward_risk: float
     fee_efficiency: float
+    base_score: int|None=None
+    macro_adjustment: Adjustment|None=None
 
 @dataclass(frozen=True)
 class Diagnostic:
@@ -61,6 +64,7 @@ class Result:
     diagnostics: tuple[Diagnostic,...]
     version: str=VERSION
     execution_effect: str="none"
+    macro_context: MacroContext|None=None
 
 def same(a,b):
     return finite(a,b) and abs(a-b)<=max(1e-8,abs(b)*1e-10)
@@ -144,7 +148,7 @@ def score(family,side,regime,rr,eff):
     points=round(45*min(rr/3,1)+25*eff+30*fit/100,6)
     return round(points*100),fit
 
-def arbitrate(f: Features,e: Economics,candidates,*,modes=None)->Result:
+def arbitrate(f: Features,e: Economics,candidates,*,modes=None,macro=None)->Result:
     """Call each matching independent planner; rank only its eligible proposals.
     Enabled and shadow are separate: shadow ranks are visible but never selected.
     One candidate per family/side per boundary; conflicting duplicates are isolated.
@@ -154,6 +158,11 @@ def arbitrate(f: Features,e: Economics,candidates,*,modes=None)->Result:
     if not isinstance(e,Economics) or not e.valid():
         return Result("invalid_economics",None,None,(),())
     regime=classify(f)
+    # Optional macro context must never disable otherwise eligible candidates.
+    try:
+        context=evaluate(macro,as_of=f.as_of) if macro is not None else None
+    except (ValueError,TypeError,ArithmeticError,AttributeError):
+        context=evaluate(None,as_of=f.as_of)
     modes={} if modes is None else modes
     if (not isinstance(modes,dict) or any(k not in _LOOKUP or v not in ("enabled","shadow","disabled")
                                          for k,v in modes.items())):
@@ -194,11 +203,17 @@ def arbitrate(f: Features,e: Economics,candidates,*,modes=None)->Result:
                 continue
             rr,eff=metrics
             points,fit=score(family,side,regime,rr,eff)
-            ranked.append(Ranked(family,side,mode,p,points,fit,rr,eff))
+            if context is None:
+                ranked.append(Ranked(family,side,mode,p,points,fit,rr,eff))
+            else:
+                adj=adjustment(context,family,side)
+                adjusted=max(0,min(10000,points+adj.score_delta))
+                ranked.append(Ranked(family,side,mode,p,adjusted,fit,rr,eff,points,adj))
         except (ValueError,TypeError,ArithmeticError,AttributeError):
             diag.append(Diagnostic(family,side,"candidate_evaluation_error"))
     ranked.sort(key=lambda r:(-r.score,-r.net_reward_risk,-r.fee_efficiency,_ORDER[r.family],r.side))
     diag.sort(key=lambda d:(d.family,d.side,d.reason))
     winner=next((r for r in ranked if r.mode=="enabled"),None)
-    return Result("selected" if winner else "no_enabled_opportunity",regime,winner,tuple(ranked),tuple(diag))
+    return Result("selected" if winner else "no_enabled_opportunity",regime,winner,tuple(ranked),tuple(diag),macro_context=context)
+
 
