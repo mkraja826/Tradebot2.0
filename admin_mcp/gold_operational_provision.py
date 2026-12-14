@@ -241,8 +241,15 @@ def dashboard_files(payload):
 def plan(commit,sequence,manifest):
     policy,review,files=inputs(commit,sequence,manifest)
     gold=unit_state(UNIT)
-    if (gold.get('ControlPID')!='0' or gold.get('WorkingDirectory') not in
-            (str(BASE_ROOT/(policy['base_release'] if policy.get('version') in (3,4) else BASELINE)),str(BASE_ROOT/release_name(policy['commit'])))):
+    previous=None
+    allowed={str(BASE_ROOT/(policy['base_release'] if policy.get('version') in (3,4) else BASELINE)),
+             str(BASE_ROOT/release_name(policy['commit']))}
+    if policy.get('version')==4 and os.path.lexists(v23_namespace.DATA):
+        # The previous release is verified using its own signed envelope,
+        # not inferred from the selected directory name or original base.
+        previous,_=v23_previous_binding(policy)
+        allowed={str(BASE_ROOT/release_name(previous['commit']))}
+    if gold.get('ControlPID')!='0' or gold.get('WorkingDirectory') not in allowed:
         raise PermissionError('recognized stable Gold runtime required')
     controls={name:unit_state(name) for name in UNITS}
     if any(state.get('ActiveState') not in ('inactive','failed') or
@@ -263,7 +270,20 @@ def plan(commit,sequence,manifest):
         dashboard_service=dashboard)
     from gold_release_registry import v22_review_policy
     if v22_review_policy(policy):result['strategy_policy']=strategy_policy_state(policy)
-    if policy.get('version')==4:result['v23_namespace']=v23_namespace.plan(policy,BASE_ROOT/policy['base_release'])
+    if policy.get('version')==4:
+        if previous is None:
+            result['v23_namespace']=v23_namespace.plan(policy,BASE_ROOT/policy['base_release'])
+        else:
+            source=BASE_ROOT/release_name(previous['commit'])
+            result['v23_namespace']=v23_namespace.reuse_plan(policy,previous,source)
+            result['v23_transition']=dict(
+                integrity_base_commit=policy['base_composite_commit'],
+                integrity_base_manifest=policy['base_manifest_sha256'],
+                predecessor_commit=previous['commit'],
+                predecessor_manifest=previous['manifest_sha256'],
+                candidate_commit=policy['commit'],
+                candidate_manifest=policy['manifest_sha256'],
+                backend_transition_ready=False)
     return result
 
 def verify_target(target,policy):
@@ -305,6 +325,11 @@ def apply(commit,sequence,manifest,expected_plan):
     with activation_lock():
         reviewed=plan(commit,sequence,manifest)
         if package._sha(canonical(reviewed))!=expected_plan:raise PermissionError('reviewed provisioning plan changed')
+        # Do not publish new policy or bridge files until the signed runtime
+        # transition backend can address and verify this exact predecessor.
+        # First-install behavior is unchanged.
+        if 'v23_transition' in reviewed:
+            raise PermissionError('V2.3 predecessor deployment backend not yet integrated')
         policy,_,files=inputs(commit,sequence,manifest)
         if not ROOT.exists():ROOT.mkdir(mode=0o755);ROOT.chmod(0o755)
         protected_directory(ROOT)
