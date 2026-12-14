@@ -92,4 +92,69 @@ class PredecessorTests(unittest.TestCase):
     def test_changed_storage_code_rejected(self):
         with self.assertRaisesRegex(PermissionError,'persistent storage code differs'):self.verify_fixture(changed_storage=True)
 
+
+    def test_backend_pair_uses_verified_predecessor(self):
+        from types import SimpleNamespace
+        from gold_control_backend import RuntimeAdapter
+        a=RuntimeAdapter.__new__(RuntimeAdapter)
+        a.commit=self.p['commit'];a.manifest=self.p['manifest_sha256']
+        a.amendment_policy=self.p;a.runtime=SimpleNamespace(releases=self.root)
+        a.ledger=self.root/'receipts.sqlite';a.release_trust=lambda p:p;a.release_directory=lambda p:p
+        a.release_report=lambda:{'fixture':True}
+        pair={'journal_compatible':True,'prior_release':self.p['base_release']}
+        with patch.object(t,'verify_pair',return_value=pair), \
+             patch.object(t,'verified_v23_predecessor',return_value=self.prior) as verified:
+            result=a.amendment_pair_preflight(self.p)
+            self.assertEqual(result['prior_release'],selector.release_name(self.prior['commit']))
+            self.assertEqual(result['predecessor_manifest_sha256'],self.prior['manifest_sha256'])
+            verified.assert_called_once_with(self.p,root=self.root,registry_root=self.root,
+                trust=a.release_trust,directory=a.release_directory)
+            self.assertTrue(a.verify_target(self.root/result['prior_release'],result['prior_release'],
+                self.prior['commit'],self.prior['manifest_sha256']))
+            with self.assertRaisesRegex(PermissionError,'target binding'):
+                a.verify_target(self.root/self.p['base_release'],self.p['base_release'],
+                    g.V23_BASE_COMMIT,g.V23_BASE_MANIFEST)
+
+    def test_backend_rejects_unverified_predecessor(self):
+        from types import SimpleNamespace
+        from gold_control_backend import RuntimeAdapter
+        a=RuntimeAdapter.__new__(RuntimeAdapter)
+        a.runtime=SimpleNamespace(releases=self.root)
+        a.ledger=self.root/'receipts.sqlite';a.release_trust=lambda p:p;a.release_directory=lambda p:p
+        a.release_report=lambda:{'fixture':True}
+        with patch.object(t,'verify_pair',return_value={'journal_compatible':True}), \
+             patch.object(t,'verified_v23_predecessor',side_effect=PermissionError('unsigned predecessor')):
+            with self.assertRaisesRegex(PermissionError,'unsigned predecessor'):
+                a.amendment_pair_preflight(self.p)
+
+    def test_backend_selector_and_observer_use_immediate_v23_source(self):
+        from types import SimpleNamespace
+        from gold_control_backend import RuntimeAdapter,RuntimeObservation
+        from gold_runtime_gate import EntryGate
+        policy=self.root/'policy.json';policy.write_text(json.dumps(self.p))
+        old_scope=g.v23_scope
+        def scope(c,m):return old_scope(c,m,policy_path=policy,trust=lambda x:x)
+        a=RuntimeAdapter.__new__(RuntimeAdapter)
+        a.commit=self.p['commit'];a.manifest=self.p['manifest_sha256'];a.amendment_policy=self.p
+        a.unit_dir=self.root/'unit';a.unit_dir.mkdir()
+        a.release_trust=lambda p:p
+        old=self.prior['commit'];md=self.prior['manifest_sha256']
+        name=selector.release_name(old)
+        gate=EntryGate(a.commit,a.manifest,root=self.root,trust_root=lambda p:p)
+        state={'WorkingDirectory':str(self.root/name)}
+        a.runtime=RuntimeObservation(gate,account='12345',owner=0,releases=self.root,
+            source=self.root,locks=self.root,call=lambda *args:'',clock=lambda:1)
+        with patch.object(g,'v23_scope',side_effect=scope), \
+             patch.object(selector,'unit_state',return_value=state):
+            raw=selector.render(self.root,name,old,md)
+            (a.unit_dir/selector.SELECTOR).write_bytes(raw)
+            state['ExecStart']='{ argv[]='+' '.join(selector.runtime_argv(old,md))+' ; }'
+            self.assertEqual(a.selector_state()[1],name)
+            selected=a.selected_runtime()
+            self.assertEqual((selected.gate.commit,selected.gate.manifest),(old,md))
+            self.assertIsNot(selected,a.runtime)
+            state['WorkingDirectory']=str(self.root/self.p['base_release'])
+            with self.assertRaisesRegex(PermissionError,'unrecognized Gold selector'):
+                a.selector_state()
+
 if __name__=='__main__':unittest.main()
