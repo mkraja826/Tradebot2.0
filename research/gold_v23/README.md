@@ -144,5 +144,24 @@ verified episode/setup linkage, stable revisions, chronological complete history
 account identity provenance, persistence and replay calibration remain pending.
 
 M16 validation: 268 tests passed in a combined isolated run (25 new + 243 prior).
-Next: M17 independent strategy memory, shared data adapters, persistent ownership,
+M17 Independent Strategy Memory: explicit new SQLite research ledger, scoped to
+one caller-supplied Delta India demo XAUTUSD account. Application ID and schema
+version checked; foreign databases rejected. One immutable scalar row per closed
+M15 episode with original setup ID, family/version, side, entry snapshot regime,
+opening reference sessions, planned entry/SL/TP, actual fills, quantity, ATR,
+fees/funding, risk, gross/net P&L, excursions, net peak and M16 loss classification.
+No raw candle/quote duplication. Transactional idempotent retries; conflicting
+trade ID rejected without overwrite. Indexed as-of queries prevent future closed
+trade leakage in replay. SQL summaries by family/version and entry regime (or
+all regimes), net expectancy via mean net R, profit factor, peak-weighted capture,
+giveback, quote coverage and loss counts. Restore typed M16 Memory after restart.
+Rollback journal, FULL synchronous commits, integrity check, tested interrupted
+transaction rollback. All six actual planners covered. Synthetic 1,000-trade
+ledger measured 360448 bytes (352 KiB), including SQLite indexes; actual growth
+varies. No live database paths or migrations, no automatic parameter updates.
+Closed fixed-quantity episodes only; true account/setup provenance, open-position
+recovery, complete observation coverage, backup policy and live integration pending.
+
+M17 validation: 289 tests passed in a combined isolated run (21 new + 268 prior).
+Next: M18 macro intelligence, shared data adapters, persistent position ownership,
 replay and lifecycle integration; keep current V2.2 frozen.
