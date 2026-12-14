@@ -1,0 +1,204 @@
+"""Deterministic offline ranking of independent Gold V2.3 strategy proposals.
+
+Scores are bounded research heuristics, not success probabilities or calibrated
+expectancy. Only planners create SL/TP; arbitration does not modify their plans.
+No broker, database, service or order submission dependencies.
+"""
+from dataclasses import dataclass
+from . import (trend_pullback as tp, swing_continuation as sw,
+               structure_breakout as sb, volatility_expansion as ve,
+               vwap_mean_reversion as vw, opening_range_breakout as orb)
+from .contracts import EntryPlan, finite
+from .market_features import Features, Economics, Regime, classify
+
+VERSION="gold-v23-arbitration.1"
+# Canonical order is part of the versioned deterministic tie-break.
+REGISTRY=((tp.FAMILY,tp.VERSION,tp.PullbackSetup,tp.plan),
+          (sw.FAMILY,sw.VERSION,sw.SwingSetup,sw.plan),
+          (sb.FAMILY,sb.VERSION,sb.BreakoutSetup,sb.plan),
+          (ve.FAMILY,ve.VERSION,ve.ExpansionSetup,ve.plan),
+          (vw.FAMILY,vw.VERSION,vw.ReversionSetup,vw.plan),
+          (orb.FAMILY,orb.VERSION,orb.OrbSetup,orb.plan))
+FAMILIES=tuple(row[0] for row in REGISTRY)
+_LOOKUP={row[0]:row[1:] for row in REGISTRY}
+_ORDER={family:i for i,family in enumerate(FAMILIES)}
+# Research suitability priors in registry order: not measured success rates.
+FIT={"trend":(90,90,65,60,25,55),
+     "range":(35,30,55,35,95,45),
+     "compression":(35,35,70,60,60,60),
+     "expansion":(60,85,90,95,20,75),
+     "mixed":(55,55,55,55,55,55)}
+
+@dataclass(frozen=True)
+class Candidate:
+    family: str
+    boundary: int
+    setup: object
+
+@dataclass(frozen=True)
+class Ranked:
+    family: str
+    side: int
+    mode: str
+    plan: EntryPlan
+    score: int
+    regime_fit: int
+    net_reward_risk: float
+    fee_efficiency: float
+
+@dataclass(frozen=True)
+class Diagnostic:
+    family: str
+    side: int
+    reason: str
+
+@dataclass(frozen=True)
+class Result:
+    status: str
+    regime: Regime|None
+    selected: Ranked|None
+    ranked: tuple[Ranked,...]
+    diagnostics: tuple[Diagnostic,...]
+    version: str=VERSION
+    execution_effect: str="none"
+
+def same(a,b):
+    return finite(a,b) and abs(a-b)<=max(1e-8,abs(b)*1e-10)
+
+def pairs_equal(*pairs):
+    return all(same(a,b) for a,b in pairs)
+
+def consistent(c: Candidate,f: Features)->bool:
+    """Bind common evidence to one closed snapshot. Other setup-specific fields
+    remain the responsibility of the adapter; this is not provenance verification.
+    """
+    x=c.setup
+    if (type(c.boundary) is not int or c.boundary!=f.boundary
+        or type(x.side) is not int or x.side not in (-1,1)
+        or not pairs_equal((x.entry,f.entry(x.side)),(x.atr,f.atr))):
+        return False
+    if c.family==tp.FAMILY:
+        return (x.mid_direction==f.mid_direction and pairs_equal(
+            (x.hourly_ema20,f.hourly_ema20),(x.hourly_ema50,f.hourly_ema50),
+            (x.adx15,f.adx15),(x.ema9,f.ema9),(x.ema21,f.ema21),
+            (x.prior_close,f.prior_close),(x.last_close,f.close)))
+    if c.family==sw.FAMILY:
+        return pairs_equal((x.ema9,f.ema9),(x.ema21,f.ema21),(x.adx,f.adx5),
+                           (x.macd,f.macd),(x.prior_macd,f.prior_macd),
+                           (x.prior_close,f.prior_close),(x.close,f.close))
+    if c.family==sb.FAMILY:
+        bar=x.retest if x.mode=="retest" else x.breakout
+        return (isinstance(bar,sb.Bar) and bar.boundary==f.boundary
+                and pairs_equal((bar.close,f.close),(x.prior_atr,f.prior_atr))
+                and (x.mode=="retest" or same(x.prior_close,f.prior_close)))
+    if c.family==ve.FAMILY:
+        return pairs_equal((x.prior_atr,f.prior_atr),(x.prior_band_width,f.prior_bandwidth),
+                           (x.band_width,f.bandwidth),(x.compression_percentile,f.compression_percentile),
+                           (x.prior_close,f.prior_close),(x.close,f.close),(x.spread,f.spread))
+    if c.family==vw.FAMILY:
+        return (isinstance(x.vwap,vw.Vwap) and isinstance(x.prior_vwap,vw.Vwap)
+                and x.vwap.boundary==f.boundary and x.prior_vwap.boundary==f.boundary-300
+                and pairs_equal((x.vwap.value,f.vwap),(x.prior_vwap.value,f.prior_vwap),
+                                (x.adx,f.adx5),(x.prior_atr,f.prior_atr),
+                                (x.prior_close,f.prior_close),(x.close,f.close),(x.spread,f.spread)))
+    if c.family==orb.FAMILY:
+        return (isinstance(x.range,orb.OpeningRange) and x.range.window in f.sessions
+                and isinstance(x.acceptance,orb.Bar) and isinstance(x.breakout,orb.Bar)
+                and x.as_of==f.as_of and x.acceptance.end==f.boundary
+                and pairs_equal((x.acceptance.close,f.close),(x.breakout.close,f.prior_close),
+                                (x.vwap,f.vwap),(x.spread,f.spread)))
+    return False
+
+def economics(p,e,f,family,version,side):
+    """Independently recompute fees and risk, never trust a caller-supplied score."""
+    if (not isinstance(p,EntryPlan) or p.family!=family or p.version!=version
+        or type(p.side) is not int or p.side!=side or type(p.contracts) is not int
+        or not 1<=p.contracts<=e.max_contracts
+        or not finite(p.entry,p.stop,p.target,p.atr,p.risk_usd,p.net_reward_usd,p.costs_per_unit)
+        or min(p.entry,p.stop,p.target,p.atr)<=0
+        or not pairs_equal((p.entry,f.entry(side)),(p.atr,f.atr),(p.costs_per_unit,e.costs))):
+        return None
+    gross=side*(p.target-p.entry)
+    loss=side*(p.entry-p.stop)
+    if loss<=0 or gross<=e.costs:
+        return None
+    risk=(loss+e.costs)*p.contracts*e.contract_units
+    reward=(gross-e.costs)*p.contracts*e.contract_units
+    if (not finite(risk,reward) or risk<=0 or reward<=0
+        or risk>e.risk_budget_usd+1e-8 or not pairs_equal((p.risk_usd,risk),(p.net_reward_usd,reward))):
+        return None
+    rr=reward/risk
+    eff=(gross-e.costs)/gross
+    return (rr,eff) if finite(rr,eff) else None
+
+def score(family,side,regime,rr,eff):
+    fit=FIT[regime.primary][_ORDER[family]]
+    if family==orb.FAMILY and regime.active_openings:
+        fit=max(fit,90)
+    if regime.trend_side and side!=regime.trend_side and family!=vw.FAMILY:
+        fit=max(0,fit-20)
+    if regime.thin_liquidity:
+        fit=max(0,fit-25)
+    # Integer points: net R:R 45%, retained gross reward 25%, suitability 30%.
+    # Cap R:R at 3 rather than rewarding implausibly distant targets without bound.
+    points=round(45*min(rr/3,1)+25*eff+30*fit/100,6)
+    return round(points*100),fit
+
+def arbitrate(f: Features,e: Economics,candidates,*,modes=None)->Result:
+    """Call each matching independent planner; rank only its eligible proposals.
+    Enabled and shadow are separate: shadow ranks are visible but never selected.
+    One candidate per family/side per boundary; conflicting duplicates are isolated.
+    """
+    if not isinstance(f,Features) or not f.valid():
+        return Result("invalid_features",None,None,(),())
+    if not isinstance(e,Economics) or not e.valid():
+        return Result("invalid_economics",None,None,(),())
+    regime=classify(f)
+    modes={} if modes is None else modes
+    if (not isinstance(modes,dict) or any(k not in _LOOKUP or v not in ("enabled","shadow","disabled")
+                                         for k,v in modes.items())):
+        return Result("invalid_modes",regime,None,(),())
+    grouped={}
+    diag=[]
+    for c in candidates:
+        if not isinstance(c,Candidate) or not isinstance(c.family,str) or c.family not in _LOOKUP:
+            diag.append(Diagnostic("unknown",0,"unknown_candidate"))
+            continue
+        version,cls,planner=_LOOKUP[c.family]
+        if not isinstance(c.setup,cls) or type(c.setup.side) is not int or c.setup.side not in (-1,1):
+            diag.append(Diagnostic(c.family,0,"wrong_setup_type_or_side"))
+            continue
+        grouped.setdefault((c.family,c.setup.side),[]).append(c)
+    ranked=[]
+    for (family,side),group in sorted(grouped.items(),key=lambda kv:(_ORDER[kv[0][0]],kv[0][1])):
+        mode=modes.get(family,"enabled")
+        if mode=="disabled":
+            diag.append(Diagnostic(family,side,"disabled"))
+            continue
+        if len(group)!=1:
+            diag.append(Diagnostic(family,side,"duplicate_candidate"))
+            continue
+        c=group[0]
+        version,cls,planner=_LOOKUP[family]
+        try:
+            if not consistent(c,f):
+                diag.append(Diagnostic(family,side,"snapshot_mismatch_or_missing_feature"))
+                continue
+            p=planner(c.setup,**e.kwargs())
+            if p is None:
+                diag.append(Diagnostic(family,side,"strategy_declined"))
+                continue
+            metrics=economics(p,e,f,family,version,side)
+            if metrics is None:
+                diag.append(Diagnostic(family,side,"plan_economics_mismatch"))
+                continue
+            rr,eff=metrics
+            points,fit=score(family,side,regime,rr,eff)
+            ranked.append(Ranked(family,side,mode,p,points,fit,rr,eff))
+        except (ValueError,TypeError,ArithmeticError,AttributeError):
+            diag.append(Diagnostic(family,side,"candidate_evaluation_error"))
+    ranked.sort(key=lambda r:(-r.score,-r.net_reward_risk,-r.fee_efficiency,_ORDER[r.family],r.side))
+    diag.sort(key=lambda d:(d.family,d.side,d.reason))
+    winner=next((r for r in ranked if r.mode=="enabled"),None)
+    return Result("selected" if winner else "no_enabled_opportunity",regime,winner,tuple(ranked),tuple(diag))
+
