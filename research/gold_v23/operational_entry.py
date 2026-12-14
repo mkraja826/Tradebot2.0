@@ -8,6 +8,7 @@ Preflight performs read-only exchange observations without changing journals.
 import argparse,hashlib,json,os,re,signal,stat,threading,tempfile
 from pathlib import Path,PurePosixPath
 from dataclasses import fields
+from decimal import Decimal
 from .historical_backtest import Config
 from .release_runtime import parse
 from .execution_contract import Scope
@@ -149,7 +150,7 @@ def main(argv=None):
         from recover_trading.broker import DeltaDemo
         from recover_trading.gold_runtime_gate import EntryGate
         gold,btc,main_id,key,secret,allocation=config(os.environ)
-        if scope.account_id!=gold or model.margin_fraction!=allocation:
+        if scope.account_id!=gold or Decimal(str(model.margin_fraction))!=allocation:
             raise ValueError("existing_gold_account_and_allocation_required")
         broker=DeltaDemo(key,secret)
         journal,registry,tape=existing_namespace(DATA_ROOT,scope)

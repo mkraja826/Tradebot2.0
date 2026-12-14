@@ -50,3 +50,13 @@ class SwitchTests(unittest.TestCase):
         def no_reload(*args):return "" if args[0]=="daemon-reload" else original(*args)
         with self.assertRaises(RuntimeError):self.switch(call=no_reload)
         self.assertIn(b"--entry-gate-commit",self.path.read_bytes())
+
+    def test_v23_namespace_write_scope_is_removed_by_legacy_rollback_selector(self):
+        from unittest.mock import patch
+        import gold_release_registry as registry
+        with patch.object(registry,'v23_scope',side_effect=lambda c,m:(c,m)==(C,M)):
+            selected=render(self.root,release_name(C),C,M)
+            self.assertIn(b'ReadWritePaths=/var/lib/recover-trading/gold-v23-execution\n',selected)
+            prior=render(self.root,release_name(registry.V23_BASE_COMMIT),registry.V23_BASE_COMMIT,registry.V23_BASE_MANIFEST)
+            self.assertNotIn(b'ReadWritePaths=',prior)
+            self.assertIn(b'recover_trading.gold_v2_mark_runtime',prior)

@@ -775,9 +775,11 @@ class RuntimeAdapter(MaintenanceAdapter):
             raise PermissionError('runtime identity unverified')
         base=hex_value(release.get('base_manifest_sha256'),64);review_digest=None;reporting_digest=None
         if expected['action']=='gold_resume':
+            resume_statuses=('entry_scanning_paused','entry_boundary_already_observed','no_candidate')
+            if (getattr(self,'amendment_policy',None) or {}).get('version')==4:
+                resume_statuses+=('protected_entry_paused',)
             if (raw['outstanding_episodes']!=0 or not flat
-                    or after['gate']['paused'] is not True or after.get('controller_status') not in
-                    ('entry_scanning_paused','entry_boundary_already_observed','no_candidate')
+                    or after['gate']['paused'] is not True or after.get('controller_status') not in resume_statuses
                     or (not current_only and raw.get('journal_reconciliation_verified') is not True)
                     or self.review is None or self.reporting is None):
                 raise PermissionError('verified flat paused runtime and reviewed reporting session required')

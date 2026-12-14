@@ -150,6 +150,7 @@ def inputs(commit,sequence,manifest):
     return policy,review,files
 
 BRIDGE_DIR=Path('/opt/recover-dashboard/strategy-policy-bridge')
+BRIDGE_UNIT_BASE_SHA='a2faf8fa8c2f8c9873b561edafb7cac425589d6ae7541ae4e39fc3ca16811e81'
 V23_DASHBOARD_SOURCES={
     'dashboard_launcher.py':('gold_v23_dashboard_launcher.py','c423e6cba92b0512ea1819424df0ee996c556b9b4b94a17ae092c790dc4bd89c'),
     'policy_bridge.py':('gold_strategy_policy_bridge.py','0099d5d23ac031bbaa5b67349d3bae67a593e411fb9a299498a5e549ffd4eac3'),
@@ -162,6 +163,13 @@ def render_v23_dashboard_source(raw,commit):
     path=str(BASE_ROOT/release_name(commit))
     return raw.replace(b'V23_PACKAGE=None',('V23_PACKAGE='+repr(path)).encode('ascii'))
 
+def render_v23_bridge_unit(raw):
+    """Preserve existing arguments and sandbox; add one fixed writable path."""
+    suffix=b'\n[Service]\nReadWritePaths=/var/lib/recover-trading/gold-v23-execution\n'
+    if package._sha(raw)==BRIDGE_UNIT_BASE_SHA:return raw+suffix
+    if raw.endswith(suffix) and package._sha(raw[:-len(suffix)])==BRIDGE_UNIT_BASE_SHA:return raw
+    raise PermissionError('existing policy bridge unit differs from reviewed baseline')
+
 def v23_dashboard_files(payload,policy):
     # Existing unit arguments and PIN-aware backend are unchanged. The signed
     # launcher and bridge are rendered with the exact verified release path.
@@ -173,6 +181,8 @@ def v23_dashboard_files(payload,policy):
         if old is None or old['sha256'] not in (baseline,package._sha(raw)):
             raise PermissionError('dashboard bridge differs from reviewed baseline')
         files[target]=raw
+    unit=SYSTEMD/'recover-strategy-policy-bridge.service'
+    files[unit]=render_v23_bridge_unit(bounded(unit,16384))
     return files
 
 def dashboard_files(payload):
