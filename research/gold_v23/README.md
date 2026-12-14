@@ -314,3 +314,40 @@ browser runtime and actual PIN acceptance pending. Full signal provenance,
 closed-trade adaptive amendment history, partial-position review and independent
 broker reconciliation remain pending. No live dashboard or engine deployment.
 Next: M23 storage and system monitoring.
+
+M23 Storage and System Monitoring: read-only Linux host resource snapshots
+using statvfs, /proc/stat CPU counter deltas (minimum one-second interval),
+and /proc/meminfo MemAvailable. Host-wide measurements, not engine-specific
+CPU/RAM. Disk used/total excludes reserved blocks from used; available space
+is shown separately. Explicit configured database file paths only (max 32);
+stat regular files and SQLite WAL/SHM/rollback sidecars, compare logical and
+allocated sizes, no SQL, recursive scan, cleanup, checkpoint or vacuum.
+Symlink paths rejected. Bounded in-process growth cache (120 samples per file,
+at most one retained sample per minute); hourly rate estimated over oldest
+retained sample to current observation, minimum 60 seconds; negative growth
+is permitted, history resets on restart/missing file/backward timestamp.
+Inventory is partial and not whole-disk usage. File sizes may vary during
+concurrent writes; no atomic filesystem snapshot.
+Explicit demo XAUTUSD health provider supplies service status/restarts,
+controller and market/scanner timestamps; no default live provider, service
+management or broker verification. Missing/future/stale health data warnings
+are isolated from host metrics. Initial configurable advisory thresholds:
+disk 80% or less than 2 GiB available, CPU 90%, memory 85%, growth 100 MiB/h,
+market/scanner/service age greater than 60 seconds. All diagnostics are
+warnings only; no automatic deletion, service restart or trading shutdown.
+Authenticated GET-only page /system-monitor-v23 and API /api/gold/v23/system
+reuse existing PIN-aware owner auth. Same-origin page, CSS/JS, cross-navigation,
+no client-supplied paths or action endpoints. Future optional mount:
+system_api.mount(handler, SystemAPI(Monitor(account_id=verified_demo_account,
+environment="delta_india_demo", symbol="XAUTUSD", disk_path=provisioned_path,
+databases=approved_file_inventory, health_provider=trusted_health_provider),
+existing_pin_aware_strategy_api), allowed_hosts=...).
+M23 validation: 416 Python tests passed together (20 new + 396 prior).
+Tests cover resource calculations, bounded growth, stale/missing/scope evidence,
+read-only routes, and all five dashboard mounts. Full suite emitted SQLite
+unclosed-connection ResourceWarnings; investigate fixture/connection lifetime
+before release. M23 file-size monitor does not open SQLite connections.
+Node/NodeJS unavailable; browser runtime and actual PIN acceptance pending.
+No deployment or production data changes. Live provider, inventory provisioning,
+historical persistent resource trends and engine-specific telemetry pending.
+Next: M24 independent strategy testing.
