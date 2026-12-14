@@ -137,3 +137,88 @@ class Tests(unittest.TestCase):
         self.assertTrue((self.dest/R/"manifest.json").is_file())
         self.assertEqual([p.name for p in self.dest.iterdir()],[R])
         with self.assertRaises(FileExistsError):self.run_checkpoint()
+
+
+class V23CheckpointTests(unittest.TestCase):
+    setUp=Tests.setUp
+    guard=Tests.guard
+    run_checkpoint=Tests.run_checkpoint
+
+    def make_v23(self):
+        self.v23=self.root/'v23';self.v23.mkdir(mode=0o700)
+        self.scope=dict(account_id='123',product_id=777,environment='delta_india_demo',symbol='XAUTUSD')
+        raw=json.dumps(self.scope,sort_keys=True,separators=(',',':'))
+        for name,app in zip(checkpoint_module.V23_JOURNALS,(0x47532833,0x47562319,0x47532354)):
+            path=self.v23/name
+            with closing(sqlite3.connect(path)) as db,db:
+                db.execute('PRAGMA application_id='+str(app))
+                if name==checkpoint_module.V23_JOURNALS[0]:
+                    db.execute('CREATE TABLE state(id,scope)');db.execute('INSERT INTO state VALUES(1,?)',(raw,))
+                elif name==checkpoint_module.V23_JOURNALS[1]:
+                    db.execute('PRAGMA user_version=1')
+                    db.execute('CREATE TABLE head(id,account,environment,symbol)')
+                    db.execute("INSERT INTO head VALUES(1,'123','delta_india_demo','XAUTUSD')")
+                else:
+                    db.execute('CREATE TABLE scope(value)');db.execute('INSERT INTO scope VALUES(?)',(raw,))
+            path.chmod(0o600)
+
+    def run_v23(self,**kw):
+        args=dict(v23_source=self.v23,product_id=777);args.update(kw)
+        return self.run_checkpoint(**args)
+
+    def test_six_files_preserved_and_verified_by_receipt(self):
+        from gold_control_backend import verified_checkpoint
+        from gold_control_client import binding,EFFECTS
+        self.make_v23()
+        paths=checkpoint_module.checkpoint_paths(self.src,self.v23)
+        before={n:p.read_bytes() for n,p in paths.items()}
+        result=self.run_v23();self.assertEqual(result['files'],6)
+        root=self.dest/R
+        manifest=json.loads((root/'manifest.json').read_bytes())
+        self.assertEqual(manifest['version'],2)
+        self.assertEqual(set(manifest['source_identity']),set(paths))
+        self.assertFalse(result['restoration_authorized'])
+        for n,p in paths.items():
+            self.assertEqual(before[n],p.read_bytes())
+            self.assertEqual(before[n],(root/n).read_bytes())
+        ledger=self.root/'receipt.sqlite'
+        receipt=dict(binding('gold_checkpoint',C,M),request_id=R,fingerprint='d'*64,
+            status='succeeded',execution_effect=EFFECTS['gold_checkpoint'],postcondition_verified=True,
+            state_digest='e'*64,checkpoint_manifest_sha256=result['checkpoint_manifest_sha256'])
+        with closing(sqlite3.connect(ledger)) as db,db:
+            db.execute('CREATE TABLE gold_control_claims(request_id,fingerprint,result,action,claimed_at)')
+            db.execute('INSERT INTO gold_control_claims VALUES(?,?,?,?,?)',(R,'d'*64,json.dumps(receipt),'gold_checkpoint',1))
+        args=dict(trust=lambda p:p,v23_source=self.v23,v23_scope=self.scope)
+        report=verified_checkpoint(ledger,self.dest,self.src,C,M,**args)
+        self.assertTrue(report['source_unchanged'])
+        with self.assertRaises(PermissionError):
+            verified_checkpoint(ledger,self.dest,self.src,C,M,trust=lambda p:p)
+        with self.assertRaises(PermissionError):
+            verified_checkpoint(ledger,self.dest,self.src,C,M,**dict(args,v23_scope=dict(self.scope,product_id=778)))
+        os.utime(self.v23/'settings.sqlite',None)
+        with self.assertRaises(PermissionError):
+            verified_checkpoint(ledger,self.dest,self.src,C,M,**args)
+        self.assertFalse(verified_checkpoint(ledger,self.dest,self.src,C,M,require_source_match=False,**args)['source_unchanged'])
+
+    def test_wrong_product_rejected(self):
+        self.make_v23()
+        with self.assertRaisesRegex(PermissionError,'scope mismatch'):self.run_v23(product_id=778)
+        self.assertEqual(list(self.dest.iterdir()),[])
+
+    def test_v23_sidecar_rejected(self):
+        self.make_v23();(self.v23/'settings.sqlite-wal').touch()
+        with self.assertRaisesRegex(PermissionError,'sidecar'):self.run_v23()
+        self.assertEqual(list(self.dest.iterdir()),[])
+
+    def test_v23_file_permission_rejected(self):
+        self.make_v23();(self.v23/'settings.sqlite').chmod(0o644)
+        with self.assertRaisesRegex(PermissionError,'private V2.3 journal'):self.run_v23()
+        self.assertEqual(list(self.dest.iterdir()),[])
+
+    def test_v23_backup_corruption_not_published(self):
+        self.make_v23();original=checkpoint_module.digest_file
+        def bad(path,deadline):
+            return '0'*64 if path.name=='settings.sqlite' else original(path,deadline)
+        with patch.object(checkpoint_module,'digest_file',side_effect=bad):
+            with self.assertRaises(ValueError):self.run_v23()
+        self.assertEqual(list(self.dest.iterdir()),[])
