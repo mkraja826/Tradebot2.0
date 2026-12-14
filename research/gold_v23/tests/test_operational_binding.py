@@ -104,6 +104,26 @@ class BindingTests(unittest.TestCase):
         self.b.account=999
         self.assertIsNone(self.collector.collect(leverage=20).snapshot)
         self.assertNotIn("submit",self.b.calls)
+    def test_product_scoped_flat_sentinel(self):
+        for price in (None,0,"0"):
+            self.b.rows={"size":0,"entry_price":price}
+            self.collector_flat()
+    def test_unscoped_nonflat_and_malformed_flat_rejected(self):
+        for rows in ({"size":2,"entry_price":100},
+                     {"size":0,"entry_price":100},
+                     {"size":0,"entry_price":0,"unexpected":1},
+                     {"size":False,"entry_price":0},
+                     [{"size":0,"entry_price":0}],
+                     {"size":0,"entry_price":0,"product_id":999}):
+            self.b.rows=rows
+            self.assertIsNone(self.collector.collect(leverage=20).snapshot,rows)
+    def test_flat_sentinel_to_empty_list_consistent(self):
+        with patch.object(self.b,"positions",side_effect=[{"size":0,"entry_price":0},[]]):
+            self.collector_flat()
+    def test_flat_sentinel_to_nonflat_rejected(self):
+        with patch.object(self.b,"positions",side_effect=[{"size":0,"entry_price":0},
+                [{"product_id":777,"size":1,"entry_price":"100","margin_mode":"isolated"}]]):
+            self.assertIsNone(self.collector.collect(leverage=20).snapshot)
     def test_unowned_and_incomplete_orders(self):
         self.b.rows=[dict(product_id=777,size=2,entry_price=100,margin_mode="isolated")]
         self.assertIsNone(self.collector.collect(leverage=20).snapshot)
