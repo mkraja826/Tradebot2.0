@@ -19,7 +19,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(n.validate_modes(dict(revision=3,modes=modes)),modes)
         for invalid in ({},dict(modes,extra='enabled'),dict(modes,mark_trend_pullback='unknown')):
             with self.assertRaises(ValueError):n.validate_modes(dict(revision=3,modes=invalid))
-    def test_three_databases_preserve_modes_and_refuse_reinitialization(self):
+    def test_four_databases_preserve_modes_and_refuse_reinitialization(self):
         modes={k:'enabled' for k in n.FAMILIES};modes['mark_vwap_mean_reversion']='shadow';modes['mark_structure_breakout']='disabled'
         with tempfile.TemporaryDirectory() as tmp:
             args=[sys.executable,'-I','-B','-c',n.INIT,str(ROOT),tmp]
@@ -67,6 +67,8 @@ class ReuseTests(unittest.TestCase):
         before=self.inventory()
         plan=self.review()
         self.assertEqual(plan['mode'],'reuse_existing')
+        self.assertEqual(set(plan['database_names']),set(n.NAMES))
+        self.assertIn('v23-learning-operational.sqlite',plan['database_identities'])
         self.assertEqual(plan['settings']['revision'],0)
         self.assertEqual(plan['modes']['mark_vwap_mean_reversion'],'shadow')
         with tempfile.TemporaryDirectory() as record:
@@ -93,3 +95,21 @@ class ReuseTests(unittest.TestCase):
     def test_unexpected_database_file_rejected(self):
         (self.data/'unexpected.sqlite').touch()
         with self.assertRaisesRegex(ValueError,'unexpected V2.3 namespace contents'):self.review()
+
+    def test_learning_scope_rejected_without_modification(self):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.data/'v23-learning-operational.sqlite')) as db,db:
+            db.execute("UPDATE scope SET account='99999' WHERE id=1")
+        before=self.inventory()
+        with self.assertRaises(subprocess.CalledProcessError):self.review()
+        self.assertEqual(before,self.inventory())
+
+    def test_learning_schema_rejected_without_modification(self):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.data/'v23-learning-operational.sqlite')) as db,db:
+            db.execute("PRAGMA user_version=99")
+        before=self.inventory()
+        with self.assertRaises(subprocess.CalledProcessError):self.review()
+        self.assertEqual(before,self.inventory())
