@@ -90,7 +90,7 @@ def score_factor(score: int)->float:
     return .25+.75*score/10000
 
 def allocate(f: Features,e: Economics,candidates,capital: DemoCapital,
-             policy: RiskPolicy,*,modes=None)->AllocationResult:
+             policy: RiskPolicy,*,modes=None,macro=None)->AllocationResult:
     """Re-run M13 using identical snapshot/economics; size only its winner.
 
     Never change strategy, entry, SL, TP, version or increase original quantity.
@@ -105,7 +105,7 @@ def allocate(f: Features,e: Economics,candidates,capital: DemoCapital,
         return AllocationResult("existing_exposure_or_pending_entry")
     if not isinstance(policy,RiskPolicy) or not policy.valid():
         return AllocationResult("invalid_risk_policy")
-    result=arbitrate(f,e,candidates,modes=modes)
+    result=arbitrate(f,e,candidates,modes=modes,macro=macro)
     if result.selected is None:
         return AllocationResult(result.status,result)
     winner=result.selected
@@ -152,4 +152,5 @@ def allocate(f: Features,e: Economics,candidates,capital: DemoCapital,
             tuple(sorted(k for k,v in caps.items() if v==q))))
     except (ValueError,TypeError,ArithmeticError,KeyError,AttributeError):
         return AllocationResult("invalid_allocation_economics",result)
+
 
