@@ -381,3 +381,16 @@ reported. See M25_BACKTEST_REPORT.md and M25_BACKTEST_SUMMARY.json for actual
 replay evidence, assumptions and limitations. 18 new tests and 526 previous
 tests passed together (544/544), zero emitted ResourceWarnings. No live adapter,
 production data changes, or deployment. Next: M26 walk-forward validation.
+
+M26 rolling walk-forward validation: fixed-policy training-reference runs
+and disjoint evaluation folds with earlier feature-only warmup, isolated
+capital/positions, slice-bounded causal replay and fold boundary checks.
+Advisory sample counts, train/evaluation expectancy comparisons, cost stress,
+pooled nonoverlapping evaluation and regime summaries, worst fold drawdown.
+Same M25 archive fingerprint (previously examined, not untouched holdout).
+Four full folds, 3,456 evaluation bars, 141 unused tail; three Trend Pullback
+and six Structure Breakout simulated evaluation trades. All families lack
+robustness evidence. No tuning, forced trades or deployment. 12 new + 544
+previous tests passed (556/556), zero emitted ResourceWarnings. See
+M26_WALK_FORWARD_REPORT.md and M26_WALK_FORWARD_SUMMARY.json.
+Next: M27 shadow trading validation.

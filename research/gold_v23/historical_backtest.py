@@ -221,14 +221,20 @@ def summary(trades):
         mean_mfe_usd=sum(r["mfe_usd"] for r in trades)/n if n else None,
         mean_mae_usd=sum(r["mae_usd"] for r in trades)/n if n else None)
 
-def run(bars,adapter,config,*,include_trades=True):
+def run(bars,adapter,config,*,include_trades=True,trade_start=None):
     """Adapter receives only immutable completed-bar prefix (bounded window).
     Its feature derivation is trusted code, not a sandbox. No future data passed.
     """
     config.validate();bars=tuple(bars);validate(bars)
+    # Earlier bars are feature warm-up only: no signals, positions or metrics.
+    if trade_start is None:trade_start=bars[0].start
+    if type(trade_start) is not int or trade_start%STEP or not bars[0].start<=trade_start<bars[-1].end:
+        raise ValueError("invalid_trade_start")
+    warmup=(trade_start-bars[0].start)//STEP
     states={f:dict(equity=config.initial_equity,high=config.initial_equity,drawdown=0.,drawdown_pct=0.,
         active=None,pending=None,trades=[],signals=0,declined=0,fill_rejected=0,evidence_bars=0) for f in FAMILIES}
     for i,b in enumerate(bars):
+        if b.start<trade_start:continue
         hist=bars[max(0,i+1-config.history_bars):i+1]
         for family,st in states.items():
             a=st["active"]
@@ -295,6 +301,7 @@ def run(bars,adapter,config,*,include_trades=True):
             target_updates=sum(x[1]=="target" for r in trades for x in r["amendments"]),
             trade_history=trades if include_trades else None))
     return dict(version=VERSION,environment=config.environment,symbol=config.symbol,config=asdict(config),
-        bars=len(bars),start=bars[0].start,end=bars[-1].end,
+        bars=len(bars)-warmup,start=trade_start,end=bars[-1].end,
+        warmup_bars=warmup,
         execution_effect="none",historical_broker_verified=False,strategies=output)
 
