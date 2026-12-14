@@ -3,7 +3,8 @@
 Baseline: f06fcbc5920dce1a34ddff94bbccb153be89ec6b.
 This directory is advisory/research-only and is not imported by the V2.2 runtime.
 Implemented research policies: Trend Pullback (M07), Swing Continuation (M08),
-Structure Breakout (M09), and Volatility Expansion (M10). All use pure entry planning and strategy-owned
+Structure Breakout (M09), Volatility Expansion (M10), and VWAP Mean Reversion (M11).
+All use pure entry planning and strategy-owned
 advisory lifecycle decisions.
 No exchange access, executable order submission, database migrations or service changes.
 All inputs must be derived from completed observations in a future integration adapter.
@@ -40,9 +41,20 @@ independent exits. Cycle revision and evidence require a future adapter.
 Thresholds are uncalibrated hypotheses and costs must include execution costs
 and applicable funding without double-counting spread.
 
-Validation: 29 Volatility Expansion tests and 69 regression tests (27 Structure
-Breakout, 24 Swing Continuation, 18 Trend Pullback) passed in separate isolated
-runs. No historical profitability validation or execution integration.
+VWAP Mean Reversion: volume-weighted mean and population deviation from supplied
+trade prints; no mark-price pseudo-volume. Completed-bar deviation-band reclaim,
+higher-low/lower-high reversal confirmation, RSI recovery, low ADX, flat VWAP,
+ATR/spread checks and stable failed-reversal revision. Cost-aware position sizing,
+structural recovery-swing trailing, cost breakeven, and target contraction toward
+current equilibrium without chasing it away. Independent exits for invalidation,
+adverse trend, giveback, equilibrium, eroded reward, time and session reset.
+Trade-print provenance, full session coverage, deduplication, feature derivation
+and persistent reversal identity remain future adapter responsibilities.
 
-Next: VWAP Mean Reversion and Opening Range Breakout.
+Validation: 33 VWAP Mean Reversion tests and 98 regression tests (29 Volatility
+Expansion, 27 Structure Breakout, 24 Swing Continuation, 18 Trend Pullback)
+passed in separate isolated runs. No historical profitability validation or
+execution integration.
+
+Next: Opening Range Breakout.
 Keep current V2.2 frozen.
