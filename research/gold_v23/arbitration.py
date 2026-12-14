@@ -110,7 +110,7 @@ def consistent(c: Candidate,f: Features)->bool:
                 and isinstance(x.acceptance,orb.Bar) and isinstance(x.breakout,orb.Bar)
                 and x.as_of==f.as_of and x.acceptance.end==f.boundary
                 and pairs_equal((x.acceptance.close,f.close),(x.breakout.close,f.prior_close),
-                                (x.vwap,f.vwap),(x.spread,f.spread)))
+                                (x.vwap,dict(f.session_vwaps).get(x.range.window,f.vwap)),(x.spread,f.spread)))
     return False
 
 def economics(p,e,f,family,version,side):

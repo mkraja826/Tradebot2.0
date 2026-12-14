@@ -1,0 +1,663 @@
+{
+  "reports": {
+    "independent": {
+      "version": "gold-v23-shadow.1",
+      "environment": "delta_india_demo",
+      "symbol": "XAUTUSD",
+      "mode": "archive",
+      "source": "M27 archived XAUTUSD subset",
+      "observations": 1584,
+      "last_observed": 1796418600,
+      "history_bars": 720,
+      "strategies": [
+        {
+          "family": "mark_opening_range_breakout",
+          "version": "gold-v23-opening-range-breakout.1",
+          "status": "insufficient_evidence",
+          "trades": 0,
+          "wins": 0,
+          "losses": 0,
+          "breakevens": 0,
+          "profit_factor": null,
+          "profit_factor_status": "no_trades",
+          "net_usd": null,
+          "equity_usd": 1000,
+          "max_drawdown_usd": null,
+          "evidence_bars": 0,
+          "candidate_attempts": 0,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 0,
+          "retention_updates": 0,
+          "loss_counts": {},
+          "regime_results": {},
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 0,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_structure_breakout",
+          "version": "gold-v23-structure-breakout.1",
+          "status": "simulated",
+          "trades": 2,
+          "wins": 1,
+          "losses": 1,
+          "breakevens": 0,
+          "win_rate": 0.5,
+          "profit_factor": 0.16596805421279912,
+          "profit_factor_status": "defined",
+          "net_usd": -2.438921750219818,
+          "gross_usd": -0.9378346427507911,
+          "fees_usd": 1.4882041420659875,
+          "funding_usd": 0.01288296540303932,
+          "modeled_adverse_execution_usd": 1.014684642750388,
+          "mean_mfe_usd": 3.23382433912494,
+          "mean_mae_usd": 2.069147329625373,
+          "equity_usd": 997.5610782497802,
+          "max_drawdown_usd": 4.108307906778691,
+          "max_drawdown_fraction": 0.004101460984589351,
+          "evidence_bars": 945,
+          "candidate_attempts": 1886,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 1,
+          "retention_updates": 0,
+          "capture_fraction": 0.08301776448007352,
+          "giveback_usd": 6.818885946159694,
+          "loss_counts": {
+            "protective_stop_loss": 1,
+            "win": 1
+          },
+          "regime_results": {
+            "mixed": {
+              "trades": 2,
+              "net_usd": -2.438921750219818,
+              "win_rate": 0.5,
+              "profit_factor": 0.16596805421279912
+            }
+          },
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 1,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_swing_continuation",
+          "version": "gold-v23-swing-continuation.1",
+          "status": "no_trades",
+          "trades": 0,
+          "wins": 0,
+          "losses": 0,
+          "breakevens": 0,
+          "profit_factor": null,
+          "profit_factor_status": "no_trades",
+          "net_usd": null,
+          "equity_usd": 1000,
+          "max_drawdown_usd": 0.0,
+          "max_drawdown_fraction": 0.0,
+          "evidence_bars": 945,
+          "candidate_attempts": 1498,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 0,
+          "retention_updates": 0,
+          "loss_counts": {},
+          "regime_results": {},
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 0,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_trend_pullback",
+          "version": "gold-v23-trend-pullback.1",
+          "status": "simulated",
+          "trades": 4,
+          "wins": 3,
+          "losses": 1,
+          "breakevens": 0,
+          "win_rate": 0.75,
+          "profit_factor": 2.1190462173805655,
+          "profit_factor_status": "defined",
+          "net_usd": 3.1680156585648387,
+          "gross_usd": 6.424676695749113,
+          "fees_usd": 3.1110834423965725,
+          "funding_usd": 0.14557759478770183,
+          "modeled_adverse_execution_usd": 2.1211933042504314,
+          "mean_mfe_usd": 5.660271625937408,
+          "mean_mae_usd": 2.0206191592503187,
+          "equity_usd": 1003.168015658565,
+          "max_drawdown_usd": 8.601817205132647,
+          "max_drawdown_fraction": 0.008552417662228902,
+          "evidence_bars": 945,
+          "candidate_attempts": 1812,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 1,
+          "retention_updates": 0,
+          "capture_fraction": 0.16293615904767916,
+          "giveback_usd": 16.275278433311957,
+          "loss_counts": {
+            "win": 3,
+            "positive_peak_giveback": 1
+          },
+          "regime_results": {
+            "trend": {
+              "trades": 2,
+              "net_usd": 1.95327515088471,
+              "win_rate": 1.0,
+              "profit_factor": null
+            },
+            "mixed": {
+              "trades": 2,
+              "net_usd": 1.214740507680129,
+              "win_rate": 0.5,
+              "profit_factor": 1.4290858747946351
+            }
+          },
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 21,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_volatility_expansion",
+          "version": "gold-v23-volatility-expansion.1",
+          "status": "no_trades",
+          "trades": 0,
+          "wins": 0,
+          "losses": 0,
+          "breakevens": 0,
+          "profit_factor": null,
+          "profit_factor_status": "no_trades",
+          "net_usd": null,
+          "equity_usd": 1000,
+          "max_drawdown_usd": 0.0,
+          "max_drawdown_fraction": 0.0,
+          "evidence_bars": 945,
+          "candidate_attempts": 452,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 0,
+          "retention_updates": 0,
+          "loss_counts": {},
+          "regime_results": {},
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 0,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_vwap_mean_reversion",
+          "version": "gold-v23-vwap-mean-reversion.1",
+          "status": "insufficient_evidence",
+          "trades": 0,
+          "wins": 0,
+          "losses": 0,
+          "breakevens": 0,
+          "profit_factor": null,
+          "profit_factor_status": "no_trades",
+          "net_usd": null,
+          "equity_usd": 1000,
+          "max_drawdown_usd": null,
+          "evidence_bars": 0,
+          "candidate_attempts": 0,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 0,
+          "retention_updates": 0,
+          "loss_counts": {},
+          "regime_results": {},
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 0,
+          "target_updates": 0
+        }
+      ],
+      "warning_counts": {
+        "feature_evidence_missing:mark_opening_range_breakout": 945,
+        "feature_evidence_missing:mark_vwap_mean_reversion": 945,
+        "macro:missing_or_mismatched_snapshot": 945,
+        "shared_features_missing": 639
+      },
+      "integration": {
+        "boundary": 1796418600,
+        "capital_model": "separate_family_portfolios",
+        "diagnostics": [
+          {
+            "candidates": [
+              {
+                "family": "mark_trend_pullback",
+                "reason": "strategy_declined",
+                "side": -1
+              },
+              {
+                "family": "mark_trend_pullback",
+                "reason": "strategy_declined",
+                "side": 1
+              }
+            ],
+            "family": "mark_trend_pullback",
+            "ranked": [],
+            "rejected": [],
+            "status": "no_enabled_opportunity"
+          },
+          {
+            "candidates": [
+              {
+                "family": "mark_swing_continuation",
+                "reason": "strategy_declined",
+                "side": -1
+              }
+            ],
+            "family": "mark_swing_continuation",
+            "ranked": [],
+            "rejected": [],
+            "status": "no_enabled_opportunity"
+          },
+          {
+            "candidates": [
+              {
+                "family": "mark_structure_breakout",
+                "reason": "strategy_declined",
+                "side": -1
+              },
+              {
+                "family": "mark_structure_breakout",
+                "reason": "strategy_declined",
+                "side": 1
+              }
+            ],
+            "family": "mark_structure_breakout",
+            "ranked": [],
+            "rejected": [],
+            "status": "no_enabled_opportunity"
+          },
+          {
+            "candidates": [
+              {
+                "family": "mark_volatility_expansion",
+                "reason": "strategy_declined",
+                "side": -1
+              },
+              {
+                "family": "mark_volatility_expansion",
+                "reason": "strategy_declined",
+                "side": 1
+              }
+            ],
+            "family": "mark_volatility_expansion",
+            "ranked": [],
+            "rejected": [],
+            "status": "no_enabled_opportunity"
+          }
+        ],
+        "lane": "independent",
+        "macro": {
+          "as_of": 1796418600,
+          "calendar_known": false,
+          "confidence": 0.0,
+          "coverage": 0.0,
+          "diagnostics": [
+            "missing_or_mismatched_snapshot"
+          ],
+          "direction": 0.0,
+          "event_risk": 0.0,
+          "signals": [],
+          "version": "gold-v23-macro.1"
+        },
+        "owner": null,
+        "policy_revision": 0,
+        "selected": [],
+        "shared_equity_usd": null
+      },
+      "execution_effect": "none",
+      "broker_verified": false,
+      "runtime_connected": false,
+      "ledger_record_count": 6,
+      "projection_coverage_match": true
+    },
+    "shared": {
+      "version": "gold-v23-shadow.1",
+      "environment": "delta_india_demo",
+      "symbol": "XAUTUSD",
+      "mode": "archive",
+      "source": "M27 archived XAUTUSD subset",
+      "observations": 1584,
+      "last_observed": 1796418600,
+      "history_bars": 720,
+      "strategies": [
+        {
+          "family": "mark_opening_range_breakout",
+          "version": "gold-v23-opening-range-breakout.1",
+          "status": "insufficient_evidence",
+          "trades": 0,
+          "wins": 0,
+          "losses": 0,
+          "breakevens": 0,
+          "profit_factor": null,
+          "profit_factor_status": "no_trades",
+          "net_usd": null,
+          "equity_usd": 1000,
+          "max_drawdown_usd": null,
+          "evidence_bars": 0,
+          "candidate_attempts": 0,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 0,
+          "retention_updates": 0,
+          "loss_counts": {},
+          "regime_results": {},
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 0,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_structure_breakout",
+          "version": "gold-v23-structure-breakout.1",
+          "status": "simulated",
+          "trades": 2,
+          "wins": 1,
+          "losses": 1,
+          "breakevens": 0,
+          "win_rate": 0.5,
+          "profit_factor": 0.1663078589679791,
+          "profit_factor_status": "defined",
+          "net_usd": -2.442389059185916,
+          "gross_usd": -0.9372732007507936,
+          "fees_usd": 1.4921913604389276,
+          "funding_usd": 0.012924497996194531,
+          "modeled_adverse_execution_usd": 1.0174032007503893,
+          "mean_mfe_usd": 3.2463747569999395,
+          "mean_mae_usd": 2.075077074375374,
+          "equity_usd": 997.557610940814,
+          "max_drawdown_usd": 4.124252180673011,
+          "max_drawdown_fraction": 0.004117327399560602,
+          "evidence_bars": 945,
+          "candidate_attempts": 1886,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 1,
+          "retention_updates": 0,
+          "capture_fraction": 0.0830177644800735,
+          "giveback_usd": 6.842359163770449,
+          "loss_counts": {
+            "protective_stop_loss": 1,
+            "win": 1
+          },
+          "regime_results": {
+            "mixed": {
+              "trades": 2,
+              "net_usd": -2.442389059185916,
+              "win_rate": 0.5,
+              "profit_factor": 0.1663078589679791
+            }
+          },
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 1,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_swing_continuation",
+          "version": "gold-v23-swing-continuation.1",
+          "status": "no_trades",
+          "trades": 0,
+          "wins": 0,
+          "losses": 0,
+          "breakevens": 0,
+          "profit_factor": null,
+          "profit_factor_status": "no_trades",
+          "net_usd": null,
+          "equity_usd": 1000,
+          "max_drawdown_usd": 0.0,
+          "max_drawdown_fraction": 0.0,
+          "evidence_bars": 945,
+          "candidate_attempts": 1498,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 0,
+          "retention_updates": 0,
+          "loss_counts": {},
+          "regime_results": {},
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 0,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_trend_pullback",
+          "version": "gold-v23-trend-pullback.1",
+          "status": "simulated",
+          "trades": 4,
+          "wins": 3,
+          "losses": 1,
+          "breakevens": 0,
+          "win_rate": 0.75,
+          "profit_factor": 2.1202371369967414,
+          "profit_factor_status": "defined",
+          "net_usd": 3.1626505438344914,
+          "gross_usd": 6.414338599749115,
+          "fees_usd": 3.106269983308938,
+          "funding_usd": 0.14541807260568543,
+          "modeled_adverse_execution_usd": 2.1179114002504313,
+          "mean_mfe_usd": 5.651515064874909,
+          "mean_mae_usd": 2.017864083750318,
+          "equity_usd": 1003.1626505438346,
+          "max_drawdown_usd": 8.587679906072253,
+          "max_drawdown_fraction": 0.008538361552537546,
+          "evidence_bars": 945,
+          "candidate_attempts": 1812,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 1,
+          "retention_updates": 0,
+          "capture_fraction": 0.16291258462932995,
+          "giveback_usd": 16.25052463247478,
+          "loss_counts": {
+            "win": 3,
+            "positive_peak_giveback": 1
+          },
+          "regime_results": {
+            "trend": {
+              "trades": 2,
+              "net_usd": 1.95327515088471,
+              "win_rate": 1.0,
+              "profit_factor": null
+            },
+            "mixed": {
+              "trades": 2,
+              "net_usd": 1.2093753929497817,
+              "win_rate": 0.5,
+              "profit_factor": 1.4283708266136126
+            }
+          },
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 21,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_volatility_expansion",
+          "version": "gold-v23-volatility-expansion.1",
+          "status": "no_trades",
+          "trades": 0,
+          "wins": 0,
+          "losses": 0,
+          "breakevens": 0,
+          "profit_factor": null,
+          "profit_factor_status": "no_trades",
+          "net_usd": null,
+          "equity_usd": 1000,
+          "max_drawdown_usd": 0.0,
+          "max_drawdown_fraction": 0.0,
+          "evidence_bars": 945,
+          "candidate_attempts": 452,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 0,
+          "retention_updates": 0,
+          "loss_counts": {},
+          "regime_results": {},
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 0,
+          "target_updates": 0
+        },
+        {
+          "family": "mark_vwap_mean_reversion",
+          "version": "gold-v23-vwap-mean-reversion.1",
+          "status": "insufficient_evidence",
+          "trades": 0,
+          "wins": 0,
+          "losses": 0,
+          "breakevens": 0,
+          "profit_factor": null,
+          "profit_factor_status": "no_trades",
+          "net_usd": null,
+          "equity_usd": 1000,
+          "max_drawdown_usd": null,
+          "evidence_bars": 0,
+          "candidate_attempts": 0,
+          "declined": 0,
+          "fill_rejected": 0,
+          "recovery_repeats": 0,
+          "recovery_reductions": 0,
+          "retention_updates": 0,
+          "loss_counts": {},
+          "regime_results": {},
+          "open_position": false,
+          "pending_signal": false,
+          "stop_updates": 0,
+          "target_updates": 0
+        }
+      ],
+      "warning_counts": {
+        "feature_evidence_missing:mark_opening_range_breakout": 945,
+        "feature_evidence_missing:mark_vwap_mean_reversion": 945,
+        "macro:missing_or_mismatched_snapshot": 945,
+        "shared_features_missing": 639
+      },
+      "integration": {
+        "boundary": 1796418600,
+        "capital_model": "single_shared_portfolio",
+        "diagnostics": [
+          {
+            "candidates": [
+              {
+                "family": "mark_structure_breakout",
+                "reason": "strategy_declined",
+                "side": -1
+              },
+              {
+                "family": "mark_structure_breakout",
+                "reason": "strategy_declined",
+                "side": 1
+              },
+              {
+                "family": "mark_swing_continuation",
+                "reason": "strategy_declined",
+                "side": -1
+              },
+              {
+                "family": "mark_trend_pullback",
+                "reason": "strategy_declined",
+                "side": -1
+              },
+              {
+                "family": "mark_trend_pullback",
+                "reason": "strategy_declined",
+                "side": 1
+              },
+              {
+                "family": "mark_volatility_expansion",
+                "reason": "strategy_declined",
+                "side": -1
+              },
+              {
+                "family": "mark_volatility_expansion",
+                "reason": "strategy_declined",
+                "side": 1
+              }
+            ],
+            "family": null,
+            "ranked": [],
+            "rejected": [],
+            "status": "no_enabled_opportunity"
+          }
+        ],
+        "lane": "shared",
+        "macro": {
+          "as_of": 1796418600,
+          "calendar_known": false,
+          "confidence": 0.0,
+          "coverage": 0.0,
+          "diagnostics": [
+            "missing_or_mismatched_snapshot"
+          ],
+          "direction": 0.0,
+          "event_risk": 0.0,
+          "signals": [],
+          "version": "gold-v23-macro.1"
+        },
+        "owner": null,
+        "policy_revision": 0,
+        "selected": [],
+        "shared_equity_usd": 1000.7202614846483,
+        "shared_marked_equity_usd": 1000.7202614846483,
+        "shared_max_drawdown_fraction": 0.011451142537457167,
+        "shared_max_drawdown_usd": 11.517285379097643
+      },
+      "execution_effect": "none",
+      "broker_verified": false,
+      "runtime_connected": false,
+      "ledger_record_count": 6,
+      "projection_coverage_match": true
+    }
+  },
+  "db_sizes": {
+    "learning-shared.sqlite": 20480,
+    "shadow-shared.sqlite": 303104,
+    "learning-independent.sqlite": 20480,
+    "shadow-independent.sqlite": 303104,
+    "settings.sqlite": 16384
+  },
+  "observations": 1584,
+  "restart_after": 792,
+  "input_sha256": "45ba07f58baa4bfdcdd53d4831d37390feb54f9f2d64b9a22ccd91963119c6cb",
+  "input_start": 1795943400,
+  "input_end": 1796418600,
+  "config": {
+    "initial_equity": 1000,
+    "risk_fraction": 0.01,
+    "margin_fraction": 0.2,
+    "leverage": 20,
+    "tick": 0.01,
+    "contract_units": 0.001,
+    "max_contracts": 10000,
+    "commission_bps": 1.1,
+    "half_spread_bps": 0.25,
+    "slippage_bps": 0.5,
+    "funding_bps_per_8h": 1.0,
+    "history_bars": 720
+  },
+  "test_summary": {
+    "new_tests": 16,
+    "previous_tests": 569,
+    "passed": 585,
+    "resource_warnings": 0
+  }
+}

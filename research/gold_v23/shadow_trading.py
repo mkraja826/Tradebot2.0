@@ -16,6 +16,7 @@ from .backtest_features import NativeAdapter
 from .arbitration import REGISTRY,Candidate
 from .contracts import EntryPlan,Position,Decision,finite,tick_ceil,tick_floor
 from .strategy_memory import scope
+from .market_features import Features
 
 VERSION="gold-v23-shadow.1"
 APP_ID=0x47532733
@@ -28,16 +29,21 @@ class Pending:
     plan:EntryPlan
     signal_at:int
     risk_factor:float
+    entry_features:Features|None=None
+    selection:dict|None=None
 
 @dataclass
 class ShadowPosition:
     active:bt.Active
     episode:pr.Episode
     risk_factor:float
+    entry_features:Features|None=None
+    selection:dict|None=None
+    last_decision:Decision|None=None
 
 # Explicit whitelist, no pickle or dynamic class imports.
 CLASSES=(bt.Bar,bt.Signal,bt.Active,EntryPlan,Position,pr.Episode,lr.Review,lr.SetupKey,
-    Pending,ShadowPosition,sb.Bar,sb.BreakoutPlan,ve.ExpansionPlan,vw.Vwap,vw.TradePrint,
+    Pending,ShadowPosition,Features,Decision,sb.Bar,sb.BreakoutPlan,ve.ExpansionPlan,vw.Vwap,vw.TradePrint,
     vw.ReversionPlan,orb.Bar,orb.Session,orb.OpeningRange,orb.OrbPlan,
     *(cls for _,_,cls,_ in REGISTRY))
 TYPES={c.__module__+"."+c.__name__:c for c in CLASSES}
@@ -107,7 +113,7 @@ def retention(sp,d,b,c):
     return Decision("update_stop","shadow_profit_retention",stop=stop)
 
 class Shadow:
-    def __init__(self,path,*,account_id,config,source,mode,adapter_factory=NativeAdapter):
+    def __init__(self,path,*,account_id,config,source,mode,adapter_factory=NativeAdapter,coordinator=None):
         config.validate()
         self.account=scope(account_id,config.environment,config.symbol)
         if not isinstance(source,str) or not source.strip() or len(source)>128 or mode not in ("archive","forward_observation"):
@@ -115,8 +121,10 @@ class Shadow:
         self.path=Path(path).absolute()
         if not self.path.name.startswith("shadow-") or self.path.suffix!=".sqlite" or any(p.is_symlink() for p in (self.path,*self.path.parents)):
             raise ValueError("dedicated_shadow_path_required")
-        self.config=config;self.source=source;self.mode=mode;self.factory=adapter_factory
+        self.config=config;self.source=source;self.mode=mode;self.factory=adapter_factory;self.coordinator=coordinator
         self.identity=dumps(dict(account=self.account,config=asdict(config),source=source,mode=mode,version=VERSION))
+        if coordinator is not None:
+            self.identity=dumps(dict(base=self.identity,lane=coordinator.lane,policy_identity=coordinator.identity))
         created=False
         try:
             fd=os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd);created=True
@@ -145,7 +153,7 @@ class Shadow:
         if row is None or row[0]!=self.identity:raise ValueError("shadow_identity_mismatch")
         return loads(row[1])
 
-    def ingest(self,b,*,observed_at):
+    def ingest(self,b,*,observed_at,macro=None):
         # Warning-only input rejection: no invented bars, no mutation to live state.
         def result(status,warnings=(),closed=0):
             return dict(status=status,warnings=[dict(code=w,severity="warning") for w in warnings],
@@ -166,20 +174,31 @@ class Shadow:
             if self.mode=="forward_observation" and observed_at-b.end>60:warnings.add("late_observation")
             history=(history+(b,))[-c.history_bars:]
             adapter=self.factory()
+            coordinator=self.coordinator
+            settings=coordinator.settings(state,warnings) if coordinator else None
             for family,st in state["portfolios"].items():
                 sp=st["active"]
                 if st["pending"] is not None:
                     pending=st["pending"];st["pending"]=None
                     if pending.signal_at!=b.start:raise ValueError("pending_boundary_mismatch")
-                    adjusted=replace(c,risk_fraction=c.risk_fraction*pending.risk_factor)
+                    equity=coordinator.equity(state,family) if coordinator else st["equity"]
+                    cap=c.risk_fraction*pending.risk_factor
+                    if pending.selection is not None and equity>0:
+                        budget=pending.selection["risk_budget_usd"]
+                        if coordinator and settings:
+                            weight=dict(settings["weights"])[family]
+                            budget*=min(1.,weight/pending.selection["family_weight"])
+                        cap=min(cap,budget/equity)
+                    adjusted=replace(c,risk_fraction=cap)
                     expired=hasattr(pending.plan,"window") and b.start>=pending.plan.window.entry_cutoff
-                    a=None if expired else bt.open_position(pending.signal,pending.plan,b,pending.signal_at,st["equity"],adjusted)
+                    allowed=not coordinator or coordinator.entry_allowed(settings,family)
+                    a=None if expired or not allowed or equity<=0 else bt.open_position(pending.signal,pending.plan,b,pending.signal_at,equity,adjusted)
                     if a is None:st["fill_rejected"]+=1
                     else:
                         ep=pr.open_episode(f"{family}:{a.signal_at}:{a.position.plan.side}",a.position.plan,
                             fill=a.position.fill,contract_units=c.contract_units,opened_at=a.opened,
                             entry_fee_usd=a.entry_fee,environment=c.environment,symbol=c.symbol)
-                        sp=ShadowPosition(a,ep,pending.risk_factor)
+                        sp=ShadowPosition(a,ep,pending.risk_factor,pending.entry_features,pending.selection)
                 if sp:
                     a=sp.active
                     if (a.position.plan.family,a.position.plan.version)!=(family,pr.OWNERS[family]) or a.position.plan!=sp.episode.plan:
@@ -196,6 +215,9 @@ class Shadow:
                         except (ValueError,TypeError,ArithmeticError,AttributeError):
                             warnings.add("loss_review_unavailable:"+family)
                         r["loss_classification"]=review.label if review else None
+                        if sp.entry_features is not None:
+                            r["learning_evidence"]=dict(episode=ep,signal=a.signal,features=sp.entry_features)
+                            r["selection"]=sp.selection
                         db.execute("INSERT INTO trades VALUES(?,?,?,?,?)",(r["trade_id"],family,ts,dumps(r),dumps(review) if review else None))
                         st["equity"]+=r["net_usd"];sp=None;closed+=1
                     else:
@@ -209,6 +231,7 @@ class Shadow:
                             d=adapter.manage(family,history,a,c)
                             if not isinstance(d,Decision):raise ValueError("bad_decision")
                             d=retention(sp,d,b,c)
+                            sp.last_decision=d
                             n=len(a.amendments);bt.amend(a,d,b,c)
                             if len(a.amendments)>n and d.reason=="shadow_profit_retention":st["retention_updates"]+=1
                         except (ValueError,TypeError,ArithmeticError,AttributeError):
@@ -218,6 +241,7 @@ class Shadow:
                 st["high"]=max(st["high"],mark);dd=st["high"]-mark
                 st["drawdown"]=max(st["drawdown"],dd)
                 st["drawdown_fraction"]=max(st["drawdown_fraction"],dd/st["high"])
+                if coordinator:continue
                 try:
                     available=adapter.available(family,history)
                 except (ValueError,TypeError,ArithmeticError,AttributeError):
@@ -256,6 +280,8 @@ class Shadow:
                         if selected.risk_factor<1:st["recovery_reductions"]+=1
                 except (ValueError,TypeError,ArithmeticError,AttributeError):
                     warnings.add("signal_evidence_unavailable:"+family)
+            if coordinator:
+                coordinator.select(state,db,history,adapter,c,settings,macro,warnings)
             for w in warnings:state["warning_counts"][w]=state["warning_counts"].get(w,0)+1
             state.update(history=history,last_observed=observed_at,observations=state["observations"]+1)
             db.execute("UPDATE snapshot SET state=? WHERE id=1",(dumps(state),))
@@ -267,6 +293,7 @@ class Shadow:
             state=self._check(db);out=[]
             for f,st in state["portfolios"].items():
                 records=[loads(r[0]) for r in db.execute("SELECT payload FROM trades WHERE family=? ORDER BY closed_at,trade_id",(f,))]
+                for r in records:r.pop("learning_evidence",None)
                 sp=st["active"];positive=[r for r in records if r["peak_net_usd"]>0]
                 peak=sum(r["peak_net_usd"] for r in positive)
                 labels={}
@@ -287,6 +314,7 @@ class Shadow:
                     trade_history=records))
             return dict(version=VERSION,environment=self.config.environment,symbol=self.config.symbol,mode=self.mode,
                 source=self.source,observations=state["observations"],last_observed=state["last_observed"],
-                history_bars=len(state["history"]),strategies=out,warning_counts=state["warning_counts"],execution_effect="none",
+                history_bars=len(state["history"]),strategies=out,warning_counts=state["warning_counts"],
+                integration=state.get("integration"),execution_effect="none",
                 broker_verified=False,runtime_connected=False)
 

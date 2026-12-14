@@ -153,7 +153,9 @@ class NativeAdapter:
             and vwap_at(bars,w.start,bars[-1].end) is not None for w in x.windows)
         return True
     def spread(self,b,c):return b.close*2*c.half_spread_bps/10000
-    def regime(self,bars,x,c):
+    def features(self,bars,c):
+        x=self.context(bars)
+        if x is None:return None
         b=bars[-1]
         f=Features(b.end,b.end,b.close,bars[-2].close,x.atr,b.close-self.spread(b,c)/2,
             b.close+self.spread(b,c)/2,prior_atr=x.prior_atr,ema9=x.ema9,ema21=x.ema21,
@@ -161,10 +163,13 @@ class NativeAdapter:
             adx5=x.adx5,adx15=x.adx15,macd=x.macd,prior_macd=x.prior_macd,
             bandwidth=x.width,prior_bandwidth=x.prior_width,compression_percentile=x.percentile,
             vwap=x.vwap.value if x.vwap else None,prior_vwap=x.prior_vwap.value if x.prior_vwap else None,
-            sessions=x.windows)
+            sessions=x.windows,session_vwaps=tuple((w,v.value) for w in x.windows
+                if (v:=vwap_at(bars,w.start,b.end)) is not None))
         # sessions may contain multiple dates for one family in edge cases;
         # windows are at most 3h long and do not overlap same session name.
-        return classify(f).primary
+        return f
+    def regime(self,bars,x,c):
+        return classify(self.features(bars,c)).primary
     def signals(self,family,bars,c):
         x=self.context(bars)
         if x is None:return ()

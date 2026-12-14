@@ -32,6 +32,7 @@ class Features:
     vwap: float|None=None
     prior_vwap: float|None=None
     sessions: tuple[Session,...]=()
+    session_vwaps: tuple[tuple[Session,float],...]=()
 
     @property
     def spread(self):
@@ -60,7 +61,11 @@ class Features:
         if self.mid_direction is not None and (type(self.mid_direction) is not int or self.mid_direction not in (-1,0,1)):
             return False
         return (type(self.sessions) is tuple and all(valid_session(w) for w in self.sessions)
-                and len({w.name for w in self.sessions})==len(self.sessions))
+                and len({w.name for w in self.sessions})==len(self.sessions)
+                and type(self.session_vwaps) is tuple
+                and all(type(row) is tuple and len(row)==2 and row[0] in self.sessions
+                        and finite(row[1]) and row[1]>0 for row in self.session_vwaps)
+                and len({row[0] for row in self.session_vwaps})==len(self.session_vwaps))
 
 @dataclass(frozen=True)
 class Economics:

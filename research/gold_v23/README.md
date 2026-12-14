@@ -407,3 +407,15 @@ candle-based families without trades, two tape-dependent families unmeasured.
 See M27_SHADOW_REPORT.md and M27_SHADOW_SUMMARY.json. No live forward feed,
 production DB provision, dashboard mount or deployment. Next: M28 full system
 integration.
+
+M28 full system integration: integration.py composes the six native strategies,
+M13/M14/M15/M16/M17/M18/M19 controls and intelligence with M27 persistent
+shadow lifecycle. Independent family portfolios and single-owner shared
+arbitration lane, separate ledgers, causal common features with session VWAP
+mapping, warning-only projection diagnostics, shared policy and optional
+five authenticated dashboard mounts. Archive pilot 1,584 observations per lane,
+six simulated closed trades and matching M17 records each; restarted halfway
+and final state recovered. 585/585 Python tests passed (16 new + 569 prior),
+zero emitted ResourceWarnings. No live forward feed, production auth
+acceptance, exchange orders or deployment. See M28_INTEGRATION_REPORT.md and
+M28_INTEGRATION_SUMMARY.json. Next: M29 consolidated release packaging.
