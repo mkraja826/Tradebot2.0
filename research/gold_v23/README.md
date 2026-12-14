@@ -419,3 +419,17 @@ and final state recovered. 585/585 Python tests passed (16 new + 569 prior),
 zero emitted ResourceWarnings. No live forward feed, production auth
 acceptance, exchange orders or deployment. See M28_INTEGRATION_REPORT.md and
 M28_INTEGRATION_SUMMARY.json. Next: M29 consolidated release packaging.
+
+M29 consolidated offline release candidate gold-v23-rc.1: explicit 81-file
+payload inventory plus manifest, deterministic 704,485-byte ZIP, SHA-256
+integrity checks, standard-library dependency preflight, strict demo config,
+bounded archive and supplied-observation adapters, quiescent isolated V2.3
+SQLite restore rehearsal, optional existing authenticated dashboard mounts,
+advisory storage budget. 598/598 tests passed from extracted package (13 new
++585 prior), zero emitted ResourceWarnings. Actual 864-bar archive subset
+rehearsal and restored state/learning coverage verified, source hashes
+unchanged. See RELEASE_RUNBOOK.md, RELEASE_MANIFEST.json,
+M29_RELEASE_REPORT.md and M29_RELEASE_SUMMARY.json. No exchange execution
+adapter, independent signature, live forward feed, production PIN/browser
+acceptance or V2.2 operational migration. Not deployed. M30 operational
+acceptance prerequisites remain; no automatic activation.

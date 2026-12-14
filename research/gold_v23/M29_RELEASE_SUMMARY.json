@@ -1,0 +1,162 @@
+{
+  "bundle": {
+    "bundle_sha256": "1f20fa5459c627ea1f5cba3d1b885e2a7d9b9d914f06816e43f2a8994b1e3ed5",
+    "manifest_sha256": "ff732cf38e352039e9e66c7edb8d8e79175056e613a3c4a8dfe088f779da2466",
+    "files": 81,
+    "bundle_bytes": 704485,
+    "manifest_bytes": 12517,
+    "execution_effect": "none"
+  },
+  "verification": {
+    "status": "verified",
+    "files": 81,
+    "bundle_sha256": "1f20fa5459c627ea1f5cba3d1b885e2a7d9b9d914f06816e43f2a8994b1e3ed5",
+    "manifest_sha256": "ff732cf38e352039e9e66c7edb8d8e79175056e613a3c4a8dfe088f779da2466",
+    "bytes": 704485,
+    "signature_verified": false,
+    "execution_effect": "none"
+  },
+  "dependencies": {
+    "python": "3.13.5",
+    "sqlite": "3.46.1",
+    "timezone_data": "available",
+    "external_python_packages": [],
+    "execution_effect": "none"
+  },
+  "storage": {
+    "active_estimate_bytes": 305397760,
+    "required_free_bytes": 3063676928,
+    "available_free_bytes": 7998963712,
+    "total_bytes": 31460429824,
+    "used_bytes": 22055657472,
+    "assumptions": {
+      "trades_per_day_per_lane": 100,
+      "days": 90,
+      "bytes_per_trade": 16384,
+      "backup_copies": 2,
+      "reserve_bytes": 2147483648,
+      "bundle_bytes": 2097152
+    },
+    "warnings": [],
+    "execution_effect": "none",
+    "growth_guaranteed": false
+  },
+  "release": "gold-v23-rc.1",
+  "baseline_revision": "e6d2b391a0df1c977e6a94d19addf8af28350cce",
+  "test_summary": {
+    "previous_tests": 585,
+    "new_tests": 13,
+    "extracted_package_passed": 598,
+    "resource_warnings": 0,
+    "node_available": false,
+    "js_syntax_checked": false,
+    "production_auth_verified": false
+  },
+  "archive_rehearsal": {
+    "start": 1795943400,
+    "end": 1796202600,
+    "processed": 864,
+    "source_copy_sha256": "bc34c7bc74f7db727d05850afefd6c923401605b7f04278b49601223b06f4971",
+    "source_unchanged": true,
+    "restored_state_matches": true,
+    "source_db_hashes_unchanged": true,
+    "policy_matches": true,
+    "warnings_count": 2628,
+    "lanes": {
+      "independent": {
+        "observations": 864,
+        "ledger_records": 2,
+        "open_positions": 0,
+        "pending_entries": 0,
+        "strategy_rows": [
+          {
+            "family": "mark_opening_range_breakout",
+            "status": "insufficient_evidence",
+            "trades": 0,
+            "net_usd": null
+          },
+          {
+            "family": "mark_structure_breakout",
+            "status": "no_trades",
+            "trades": 0,
+            "net_usd": null
+          },
+          {
+            "family": "mark_swing_continuation",
+            "status": "no_trades",
+            "trades": 0,
+            "net_usd": null
+          },
+          {
+            "family": "mark_trend_pullback",
+            "status": "simulated",
+            "trades": 2,
+            "net_usd": 1.95327515088471
+          },
+          {
+            "family": "mark_volatility_expansion",
+            "status": "no_trades",
+            "trades": 0,
+            "net_usd": null
+          },
+          {
+            "family": "mark_vwap_mean_reversion",
+            "status": "insufficient_evidence",
+            "trades": 0,
+            "net_usd": null
+          }
+        ]
+      },
+      "shared": {
+        "observations": 864,
+        "ledger_records": 2,
+        "open_positions": 0,
+        "pending_entries": 0,
+        "strategy_rows": [
+          {
+            "family": "mark_opening_range_breakout",
+            "status": "insufficient_evidence",
+            "trades": 0,
+            "net_usd": null
+          },
+          {
+            "family": "mark_structure_breakout",
+            "status": "no_trades",
+            "trades": 0,
+            "net_usd": null
+          },
+          {
+            "family": "mark_swing_continuation",
+            "status": "no_trades",
+            "trades": 0,
+            "net_usd": null
+          },
+          {
+            "family": "mark_trend_pullback",
+            "status": "simulated",
+            "trades": 2,
+            "net_usd": 1.95327515088471
+          },
+          {
+            "family": "mark_volatility_expansion",
+            "status": "no_trades",
+            "trades": 0,
+            "net_usd": null
+          },
+          {
+            "family": "mark_vwap_mean_reversion",
+            "status": "insufficient_evidence",
+            "trades": 0,
+            "net_usd": null
+          }
+        ]
+      }
+    },
+    "db_bytes": 630784
+  },
+  "source_bar_sha256": "6d9fa0c1078fb049dfc66ef10ee705b6b942d93783d6450ee09e306e8833a5c1",
+  "deployed": false,
+  "order_submission": false,
+  "signature_verified": false,
+  "operational_execution_ready": false
+}

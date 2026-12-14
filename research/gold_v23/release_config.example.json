@@ -1,0 +1,31 @@
+{
+  "release": "gold-v23-rc.1",
+  "account_id": "demo-shadow-rehearsal",
+  "source": "explicit-archived-xautusd",
+  "mode": "archive",
+  "order_submission": false,
+  "model": {
+    "environment": "delta_india_demo",
+    "symbol": "XAUTUSD",
+    "initial_equity": 1000,
+    "risk_fraction": 0.01,
+    "margin_fraction": 0.2,
+    "leverage": 20,
+    "tick": 0.01,
+    "contract_units": 0.001,
+    "max_contracts": 10000,
+    "commission_bps": 1.1,
+    "half_spread_bps": 0.25,
+    "slippage_bps": 0.5,
+    "funding_bps_per_8h": 1.0,
+    "history_bars": 720
+  },
+  "initial_modes": {
+    "mark_trend_pullback": "shadow",
+    "mark_swing_continuation": "shadow",
+    "mark_structure_breakout": "shadow",
+    "mark_volatility_expansion": "shadow",
+    "mark_vwap_mean_reversion": "shadow",
+    "mark_opening_range_breakout": "shadow"
+  }
+}
