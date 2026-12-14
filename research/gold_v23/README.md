@@ -188,3 +188,36 @@ completeness, point-in-time archival and historical calibration remain pending.
 M18 validation: 317 tests passed in a combined isolated run (28 new + 289 prior).
 Next: M19 strategy control panel, dashboard read models, shared data adapters,
 persistent position ownership, replay and lifecycle integration; keep V2.2 frozen.
+
+M19 Independent Strategy Control Panel: a separate, explicitly initialized demo
+XAUTUSD settings SQLite registry with six modes (enabled/shadow/disabled per
+family), independent risk multipliers (1..100% of base risk, default M14 weights),
+revision compare-and-swap, no-op handling and compact actor/time/old/new audit.
+Existing foreign/V2.2 databases are not migrated or initialized. All six initial
+modes must be explicitly supplied during future commissioning; no live defaults.
+The browser page, CSS and JS use same-origin requests, confirmed saves, revision
+conflict refresh and paginated audit, with no optimistic runtime status.
+The optional M19 route mount reuses the existing PIN-aware dashboard StrategyAPI
+authorize method and StorageMaintenance same-origin/CSRF write authorization.
+No independent listener or new credential mechanism. The base V2.2 branch has
+an older Access-only API; do not mount M19 until the existing PIN-aware adapter
+from the deployed dashboard is available and verified. No edits to PIN enrollment,
+session storage, access config, V2.2 launcher or existing strategy policy.
+
+Future dashboard integration (explicit release wiring, not performed):
+construct Registry with a NEW provisioned V2.3 path and verified demo account,
+initialize once with six explicitly approved modes, then construct
+ControlAPI(registry, existing_pin_aware_strategy_api) and wrap the existing
+dashboard handler with control_api.mount(handler, api, allowed_hosts=...).
+Add a navigation link to /strategy-controls-v23 only after authenticated
+acceptance. The API namespace /api/gold/v23/strategies is separate from V2.2.
+No runtime change is implied by saving settings. research_inputs returns one
+consistent revision/modes/weights snapshot for future M13/M14/M16 research calls.
+Policy reads must not change existing position ownership or exit management.
+
+M19 validation: 336 tests passed in a combined isolated run (19 new + 317 prior).
+HTTP mount tests used a loopback server with a simulated existing PIN/owner/CSRF
+adapter; real signed access/PIN session and browser end-to-end acceptance,
+navigation wiring, production backend mount, account provenance and runtime
+policy consumption remain pending. No deployment or existing database edits.
+Next: M20 strategy analytics and dashboard read models.
