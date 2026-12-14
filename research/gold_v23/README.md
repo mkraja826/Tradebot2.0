@@ -68,5 +68,27 @@ Pullback) passed in separate isolated runs, including London/New York DST tests.
 All six standalone research policies implemented. No historical profitability
 validation or execution integration.
 
-Next: shared feature and cost adapters, strategy arbitration, persistent position
+M13 Intelligent Strategy Arbitration: immutable common completed-bar snapshot,
+side-specific bid/ask entry reference, explicit commission/adverse-execution/
+funding estimates per gold unit, shared risk budget and quantity cap. All six
+existing independent planners are registered and called without changing their
+entry or management rules. Common supplied features must match the snapshot;
+missing optional features decline only dependent candidates. Duplicate
+family/side candidates are isolated. Invalid common inputs return diagnostics.
+Market regime labels (trend/range/compression/expansion/mixed) and wide-spread
+proxy plus active supplied reference opening windows inform suitability priors.
+Score: 45% net reward/risk (capped at 3R), 25% gross target reward retained after
+estimated costs, 30% regime fit. Rank by score, net reward/risk, fee efficiency,
+canonical family order and side. Enabled candidates may be selected; shadow
+candidates rank for comparison only, disabled candidates do not plan. Recompute
+risk and net reward independently and preserve original strategy plan/version.
+Selection is advisory only, not a probability, profitability claim or order.
+No global minimum score or adaptive capital allocation was introduced.
+
+M13 validation: 189 tests passed in a combined isolated run (25 arbitration +
+164 existing strategy tests); real planner calls for all six covered. Raw feed
+feature derivation, actual cost/venue provenance, persistent mode and position
+ownership, live execution integration and historical calibration remain pending.
+
+Next: M14 adaptive risk allocation, shared data adapters, persistent position
 ownership, replay and lifecycle integration tests; keep current V2.2 frozen.
