@@ -112,20 +112,45 @@ def corroborate_five_minute(primary,peer,evidence,as_of):
         out["status"]="historical_volatility_corroborated"
     return out
 
-def evaluate_mark(primary,peer,fine,as_of,*,adaptive_entry=False,hourly_evidence=None,five_minute_evidence=None):
-    """Separate mark-only candidate families; no volume, no order, no quality override."""
+# For the Gold V2.2 entry observation only. Structural input failures
+# remain distinct from market behaviour. Existing management and legacy
+# research continue using their original quality policy.
+def entry_observation_quality(bars,peer,seconds,as_of):
+    strict=quality(bars,seconds,as_of)
+    advisory={"historical_extreme_range_unverified","extreme_range_unverified",
+              "flat_or_invalid_baseline"}
+    valid=strict=="observed" or strict in advisory
+    flags=anomalies(bars) if valid else []
+    warnings=[]
+    if strict in advisory:warnings.append(strict)
+    if flags and flags[-1]["close_timestamp"]==bars[-1].ts:
+        warnings.append("current_true_range_unverified")
+    peer_status=quality(peer,seconds,as_of)
+    return dict(strict_quality=strict,status="observed" if valid else strict,
+        volatility_warnings=warnings,volatility_anomalies=flags,
+        peer_quality=peer_status,corroborated=[],unverified=[],
+        evidence=[],policy="volatility_advisory_only")
+
+def evaluate_mark(primary,peer,fine,as_of,*,adaptive_entry=False,hourly_evidence=None,five_minute_evidence=None,volatility_advisory=False):
+    """Closed mark-bar research; advisory volatility opt-in is scoped to V2.2 entry observation."""
     out={"version":VERSION,"symbol":"XAUTUSD","signal_source":"corroborated_production_mark",
         "execution_eligible":False,"execution_effect":"none","as_of":as_of,"candidates":[]}
     quality_map={}
     for sec in FRAMES:
         b=primary.get(sec,[])
-        if sec==900:
+        if volatility_advisory:
+            quality_map[str(sec)]=entry_observation_quality(b,peer.get(sec,[]),sec,as_of)
+        elif sec==900:
             quality_map[str(sec)]=corroborate(b,peer.get(sec,[]),fine,seconds=sec,as_of=as_of)
         elif sec==3600:
             quality_map[str(sec)]=corroborate_hourly(b,peer.get(sec,[]),hourly_evidence or {},as_of)
         else:
             quality_map[str(sec)]=corroborate_five_minute(b,peer.get(sec,[]),five_minute_evidence or {},as_of)
     out["data_quality"]=quality_map
+    if volatility_advisory:
+        out["volatility_policy"]="advisory_only"
+        out["volatility_warnings"]={k:v["volatility_warnings"] for k,v in quality_map.items()
+                                    if v["volatility_warnings"]}
     if any(x["status"] not in ("observed","historical_volatility_corroborated") for x in quality_map.values()):
         return dict(out,status="data_unusable")
     f={s:features(primary[s]) for s in FRAMES}
@@ -150,7 +175,8 @@ def evaluate_mark(primary,peer,fine,as_of,*,adaptive_entry=False,hourly_evidence
             "atr":a,"reference_close":last.c,"stop_distance_atr_hypothesis":1.5,
             "target_distance_atr_hypothesis":3.0})
     report=dict(out,status="observed",features=f,conflicting_directions=len({s for _,s in signals})>1,
-                corroboration="same_exchange_environments_not_independent")
+                corroboration=("peer_diagnostics_only" if volatility_advisory else
+                               "same_exchange_environments_not_independent"))
     if adaptive_entry:
         from .gold_v21_scoring import VERSION as POLICY,score
         report.update(entry_policy=POLICY,macro_context="missing")

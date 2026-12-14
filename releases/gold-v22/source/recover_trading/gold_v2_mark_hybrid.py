@@ -10,42 +10,54 @@ from concurrent.futures import ThreadPoolExecutor
 def observe_mark(demo,reference,stamp,*,capture=None,adaptive_entry=False,v22_shadow=False,strategy_policy=None,v22_entries=False):
     def ref_reader(params):return reference.get("/v2/history/candles",params)
     def demo_reader(params):return demo._request("GET","/v2/history/candles",params=params)["result"]
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        a=pool.submit(collect_mark,ref_reader,stamp)
-        b=pool.submit(collect_mark,demo_reader,stamp)
-        c=pool.submit(collect_exact,ref_reader,"5m",300,stamp//900*900,750)
-        primary,health=a.result()
-        peer,peer_health=b.result()
-        fine=c.result()
-    hourly={}; bars=primary.get(3600,[])
-    if quality(bars,3600,stamp)=="historical_extreme_range_unverified":
-        flags=anomalies(bars)
-        # Bound request volume; excessive anomalies fail closed.
-        if len(flags)<=4 and all(x["close_timestamp"]!=bars[-1].ts for x in flags):
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                pending={x["close_timestamp"]:(
-                    pool.submit(collect_exact,ref_reader,"5m",300,x["close_timestamp"],12),
-                    pool.submit(collect_exact,demo_reader,"5m",300,x["close_timestamp"],12))
-                    for x in flags}
-                for t,(a,b) in pending.items():
-                    try:hourly[t]=(a.result(),b.result())
-                    except Exception:pass
-    kwargs={"hourly_evidence":hourly} if hourly else {}
-    five_minute={}; bars=primary.get(300,[])
-    if quality(bars,300,stamp)=="historical_extreme_range_unverified":
-        flags=anomalies(bars)
-        # Bound request volume; excessive anomalies fail closed.
-        if len(flags)<=4 and all(x["close_timestamp"]!=bars[-1].ts for x in flags):
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                pending={x["close_timestamp"]:(
-                    pool.submit(collect_exact,ref_reader,"1m",60,x["close_timestamp"],5),
-                    pool.submit(collect_exact,demo_reader,"1m",60,x["close_timestamp"],5))
-                    for x in flags}
-                for t,(a,b) in pending.items():
-                    try:five_minute[t]=(a.result(),b.result())
-                    except Exception:pass
-    if five_minute:kwargs["five_minute_evidence"]=five_minute
-    report=evaluate_mark(primary,peer,fine,stamp,adaptive_entry=adaptive_entry,**kwargs)
+    if v22_entries:
+        # The entry scan uses native closed primary candles and records peer
+        # diagnostics. Optional historical proof collection must not delay it.
+        # Existing quote, account and management checks are untouched.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a=pool.submit(collect_mark,ref_reader,stamp)
+            b=pool.submit(collect_mark,demo_reader,stamp)
+            primary,health=a.result()
+            peer,peer_health=b.result()
+        report=evaluate_mark(primary,peer,[],stamp,adaptive_entry=adaptive_entry,
+                             volatility_advisory=True)
+    else:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            a=pool.submit(collect_mark,ref_reader,stamp)
+            b=pool.submit(collect_mark,demo_reader,stamp)
+            c=pool.submit(collect_exact,ref_reader,"5m",300,stamp//900*900,750)
+            primary,health=a.result()
+            peer,peer_health=b.result()
+            fine=c.result()
+        hourly={}; bars=primary.get(3600,[])
+        if quality(bars,3600,stamp)=="historical_extreme_range_unverified":
+            flags=anomalies(bars)
+            # Bound request volume; excessive anomalies fail closed.
+            if len(flags)<=4 and all(x["close_timestamp"]!=bars[-1].ts for x in flags):
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    pending={x["close_timestamp"]:(
+                        pool.submit(collect_exact,ref_reader,"5m",300,x["close_timestamp"],12),
+                        pool.submit(collect_exact,demo_reader,"5m",300,x["close_timestamp"],12))
+                        for x in flags}
+                    for t,(a,b) in pending.items():
+                        try:hourly[t]=(a.result(),b.result())
+                        except Exception:pass
+        kwargs={"hourly_evidence":hourly} if hourly else {}
+        five_minute={}; bars=primary.get(300,[])
+        if quality(bars,300,stamp)=="historical_extreme_range_unverified":
+            flags=anomalies(bars)
+            # Bound request volume; excessive anomalies fail closed.
+            if len(flags)<=4 and all(x["close_timestamp"]!=bars[-1].ts for x in flags):
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    pending={x["close_timestamp"]:(
+                        pool.submit(collect_exact,ref_reader,"1m",60,x["close_timestamp"],5),
+                        pool.submit(collect_exact,demo_reader,"1m",60,x["close_timestamp"],5))
+                        for x in flags}
+                    for t,(a,b) in pending.items():
+                        try:five_minute[t]=(a.result(),b.result())
+                        except Exception:pass
+        if five_minute:kwargs["five_minute_evidence"]=five_minute
+        report=evaluate_mark(primary,peer,fine,stamp,adaptive_entry=adaptive_entry,**kwargs)
     if v22_shadow or (v22_entries and report["status"]=="observed"):
         # Explicit research-worker opt-in. The execution loop does not enable
         # this collection or wait on additional analytics/network requests.
@@ -80,7 +92,7 @@ def observe_mark(demo,reference,stamp,*,capture=None,adaptive_entry=False,v22_sh
 def append_v22_candidates(report, observations, mark_close):
     """Route existing closed-bar hypotheses through the shared mark entry path.
 
-    Existing corroborated market validation must already pass. Modes are
+    Existing entry observation must have usable primary data. Modes are
     applied under the controller's existing policy lock before scoring.
     The research observations stay non-executable and separately reported.
     """
