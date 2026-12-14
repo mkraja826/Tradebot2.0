@@ -172,6 +172,8 @@ def render_v23_bridge_unit(raw):
 
 def v23_previous_binding(policy):
     """Read-only verification of the immediately preceding signed V2.3."""
+    if type(policy.get("predecessor")) is not dict:
+        raise PermissionError("signed immediate V2.3 predecessor required")
     from gold_release_registry import validate_v23_policy
     try:previous=decode(bounded(POLICY,65536))
     except FileNotFoundError as exc:
