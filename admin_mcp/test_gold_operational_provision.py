@@ -88,6 +88,44 @@ class ProvisionTests(unittest.TestCase):
             return dict(self.other)
         with patch.object(provision,'unit_state',side_effect=state):
             self.assertFalse(self.plan()['target_present'])
+    def test_v23_upgrade_plan_distinguishes_integrity_base_and_immediate_predecessor(self):
+        previous=dict(commit='1'*40,manifest_sha256='2'*64)
+        self.policy.update(version=4,base_composite_commit='3'*40,base_manifest_sha256='4'*64)
+        prior=self.releases/provision.release_name(previous['commit'])
+        prior.mkdir();self.gold['WorkingDirectory']=str(prior)
+        namespace=self.root/'existing-v23';namespace.mkdir()
+        with patch.object(provision.v23_namespace,'DATA',namespace), \
+                patch.object(provision,'v23_previous_binding',return_value=(previous,{})), \
+                patch.object(provision.v23_namespace,'reuse_plan',return_value={'mode':'reuse_existing'}) as reuse, \
+                patch.object(provision.v23_namespace,'plan') as initialize:
+            plan=self.plan()
+            reuse.assert_called_once_with(self.policy,previous,prior)
+            initialize.assert_not_called()
+            self.assertEqual(plan['v23_namespace']['mode'],'reuse_existing')
+            transition=plan['v23_transition']
+            self.assertEqual(transition['integrity_base_commit'],'3'*40)
+            self.assertEqual(transition['predecessor_commit'],previous['commit'])
+            self.assertEqual(transition['predecessor_manifest'],previous['manifest_sha256'])
+            self.assertEqual(transition['candidate_commit'],G)
+            self.assertFalse(transition['backend_transition_ready'])
+            with self.assertRaisesRegex(PermissionError,'deployment backend not yet integrated'):
+                self.apply(plan)
+            self.materialize.assert_not_called()
+            self.register.assert_not_called()
+            self.assertFalse(self.control.exists())
+            self.assertEqual(self.old.read_bytes(),b'prior-policy')
+
+    def test_v23_existing_namespace_rejects_wrong_selected_predecessor(self):
+        previous=dict(commit='1'*40,manifest_sha256='2'*64)
+        self.policy.update(version=4,base_composite_commit='3'*40,base_manifest_sha256='4'*64)
+        namespace=self.root/'existing-v23';namespace.mkdir()
+        with patch.object(provision.v23_namespace,'DATA',namespace), \
+                patch.object(provision,'v23_previous_binding',return_value=(previous,{})), \
+                patch.object(provision.v23_namespace,'reuse_plan') as reuse:
+            with self.assertRaisesRegex(PermissionError,'recognized stable Gold runtime required'):
+                self.plan()
+            reuse.assert_not_called()
+
     def test_moving_gold_is_not_a_stable_plan(self):
         self.gold['ControlPID']='456'
         with self.assertRaises(PermissionError):self.plan()
