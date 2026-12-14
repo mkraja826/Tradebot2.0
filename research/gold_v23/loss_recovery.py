@@ -178,7 +178,7 @@ class RecoveryResult:
     execution_effect: str="none"
 
 def recover(f:Features,e:Economics,candidates,capital:DemoCapital,policy:RiskPolicy,
-            memory:Memory,*,modes=None)->RecoveryResult:
+            memory:Memory,*,modes=None,macro=None)->RecoveryResult:
     """Filter repeated failed setups, then use ordinary M13/M14 sizing.
     Recovery only reduces the selected ordinary allocation, never raises risk
     to recoup prior losses; no loss-dollar input to the sizing equation.
@@ -218,7 +218,7 @@ def recover(f:Features,e:Economics,candidates,capital:DemoCapital,policy:RiskPol
             eligible.append(c)
     assessments=tuple(sorted(assessments,key=lambda a:(a.setup.family,a.setup.side,str(a.setup.identity))))
     rejected=tuple(sorted(rejected))
-    baseline=allocate(f,e,eligible,capital,policy,modes=modes)
+    baseline=allocate(f,e,eligible,capital,policy,modes=modes,macro=macro)
     if baseline.allocation is None:
         return RecoveryResult(baseline.status,baseline,None,assessments,rejected)
     x=baseline.allocation
@@ -240,4 +240,5 @@ def recover(f:Features,e:Economics,candidates,capital:DemoCapital,policy:RiskPol
         notional_usd=x.notional_usd*ratio,
         limiting_caps=x.limiting_caps if a.risk_factor==1 else ("loss_recovery_reduction",))
     return RecoveryResult("allocated",baseline,allocation,assessments,rejected)
+
 
