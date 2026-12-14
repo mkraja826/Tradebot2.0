@@ -20,6 +20,12 @@ from vm_release import trusted
 
 HOST_LEDGER=Path("/var/lib/recover-admin-host/receipts.sqlite")
 
+
+def amendment_prior(policy):
+    """Use the signed transition predecessor, not the package integrity base."""
+    from gold_release_registry import transition_prior
+    return transition_prior(policy)
+
 def flock_writers(info,proc=Path('/proc')):
     key=(os.major(info.st_dev),os.minor(info.st_dev),info.st_ino);holders=[]
     for line in (Path(proc)/'locks').read_text().splitlines():
@@ -340,10 +346,19 @@ class RuntimeAdapter(MaintenanceAdapter):
 
     def amendment_pair_preflight(self,policy):
         """Verify the exact prior and candidate inventories without mutation."""
-        from gold_amendment_transition import verify_pair
+        from gold_amendment_transition import verify_pair,verified_v23_predecessor
         release=self.release_report()
-        return verify_pair(root=self.runtime.releases,policy=policy,report=release,
+        pair=verify_pair(root=self.runtime.releases,policy=policy,report=release,
             trust=self.release_trust,directory=self.release_directory)
+        if policy.get('version')==4 and 'predecessor' in policy:
+            from gold_release_switch import release_name
+            prior=verified_v23_predecessor(policy,root=self.runtime.releases,
+                registry_root=self.ledger.parent,trust=self.release_trust,directory=self.release_directory)
+            if (prior['commit'],prior['manifest_sha256'])!=amendment_prior(policy):
+                raise PermissionError('verified predecessor identity differs')
+            pair=dict(pair,prior_release=release_name(prior['commit']),
+                predecessor_manifest_sha256=prior['manifest_sha256'])
+        return pair
 
     def review_report(self,release):
         if self.review is None:raise PermissionError('independent operational review required')
@@ -376,13 +391,13 @@ class RuntimeAdapter(MaintenanceAdapter):
         from gold_release_registry import sha
         state=unit_state(self.runtime.call);directory=state.get('WorkingDirectory')
         policy=getattr(self,'amendment_policy',None)
-        baseline=BASELINE if policy is None else policy['base_release']
+        baseline=BASELINE if policy is None else release_name(amendment_prior(policy)[0])
         names=[n for n in (baseline,release_name(self.commit)) if directory==str(self.runtime.releases/n)]
         if len(names)!=1:raise PermissionError('unrecognized Gold selector')
         name=names[0];raw,_=read_selector(self.unit_dir/SELECTOR,self.release_trust)
         commit,manifest=self.commit,self.manifest
         if policy is not None and name==baseline:
-            commit,manifest=policy['base_composite_commit'],policy['base_manifest_sha256']
+            commit,manifest=amendment_prior(policy)
         if raw!=render(self.runtime.releases,name,commit,manifest):raise PermissionError('selector bytes mismatch')
         args=(PYTHON,*BASE_ARGS) if name==BASELINE else runtime_argv(commit,manifest)
         if re.findall(r'argv\[\]=([^;{}]+?)\s*;',state.get('ExecStart',''))!=[' '.join(args)]:
@@ -394,7 +409,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         from gold_release_registry import bounded,decode,sha,source_path
         policy=getattr(self,'amendment_policy',None)
         if policy is not None:
-            allowed={(policy['base_composite_commit'],policy['base_manifest_sha256']),
+            allowed={amendment_prior(policy),
                      (self.commit,self.manifest)}
             if ((commit,manifest) not in allowed or name!=release_name(commit)
                 or Path(target)!=self.runtime.releases/name):
@@ -521,7 +536,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         action=expected['action']
         release=self.release_report()
         review=self.review_report(release)
-        prior=(policy['base_composite_commit'],policy['base_manifest_sha256'])
+        prior=amendment_prior(policy)
         candidate=(self.commit,self.manifest)
         source=prior if action=='gold_release_deploy' else candidate
         target=candidate if action=='gold_release_deploy' else prior
@@ -657,7 +672,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         _,name,_=self.selector_state()
         if name==release_name(self.commit):return self.runtime
         r=self.runtime
-        gate=EntryGate(policy['base_composite_commit'],policy['base_manifest_sha256'],
+        gate=EntryGate(*amendment_prior(policy),
             root=r.gate.root,owner=r.gate.owner,trust_root=r.gate.trust_root)
         return RuntimeObservation(gate,account=r.account,owner=r.owner,source=r.source,
             releases=r.releases,locks=r.locks,proc=r.proc,call=r.call,clock=r.clock)
@@ -694,7 +709,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         if digest(dict(expected,**{k:current[k] for k in ('checks','evidence_digest')}))!=state_digest:
             raise PermissionError('amendment state changed')
         session=self.amendment_reporting();epoch=hex_value(session.get('reporting_digest'),64)
-        p=self.amendment_policy;prior=(p['base_composite_commit'],p['base_manifest_sha256'])
+        p=self.amendment_policy;prior=amendment_prior(p)
         candidate=(self.commit,self.manifest)
         deploy=expected['action']=='gold_release_deploy'
         if not deploy and expected['action']!='gold_release_rollback':raise PermissionError('release action required')
