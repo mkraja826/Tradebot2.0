@@ -282,3 +282,35 @@ Node/NodeJS unavailable in VM; browser runtime and actual signed-access/PIN
 acceptance pending. Verified live position source, persistent open-episode
 recovery, amendment provenance and partial-position support remain pending.
 Next: M22 trade review system.
+
+M22 Intelligent Trade Review: read-only M17 closed episode reviews, account
+scoped to demo XAUTUSD. Records preserve original strategy/version, setup,
+regime, direction, quantity, timestamps, actual fills and recorded costs/P&L.
+Entry review measures adverse signed slippage (price, USD and ATR), signal
+boundary-to-entry delay and planned net reward / modeled risk. Original
+signal quality is not available from the compact ledger. Initial stop/target
+review compares recorded gross MAE/MFE with fill-relative initial bracket
+distance and actual exit price; does not infer order execution or adaptive
+amendment effectiveness. M15 capture/giveback and net R, recorded exit reason
+and M16 loss classification drive six family-specific evidence review prompts,
+not automatic policy changes. Missing/invalid evidence produces warnings;
+structurally invalid records are excluded from the page, inconsistent numeric
+P&L retained as recorded, invalid excursion ratios suppressed. No execution
+or settings authority. SQLite mode=ro and query_only, explicit schema/account
+validation, no database creation or writes. Date filters (IST in browser,
+half-open epoch interval), family, regime, outcome, loss label, exact trade ID,
+as-of cutoff and bounded descending timestamp/trade-ID cursor pagination.
+Authenticated GET-only page /trade-review-v23 and API /api/gold/v23/reviews,
+with existing PIN-aware owner auth, CSS/JS, expandable individual reviews and
+cross-navigation. Optional mount:
+review_api.mount(handler, ReviewAPI(Reviews(new_v23_ledger_path,
+account_id=verified_demo_account, environment="delta_india_demo",
+symbol="XAUTUSD"), existing_pin_aware_strategy_api), allowed_hosts=...).
+M22 validation: 396 Python tests passed together (18 new + 378 prior).
+Includes calculations, all six feedback identities, date filters, tied-time
+pagination, scope, readonly preservation, warning-only discrepancies and
+HTTP route composition with M21. Simulated auth only. Node/NodeJS unavailable;
+browser runtime and actual PIN acceptance pending. Full signal provenance,
+closed-trade adaptive amendment history, partial-position review and independent
+broker reconciliation remain pending. No live dashboard or engine deployment.
+Next: M23 storage and system monitoring.
