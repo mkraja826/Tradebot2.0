@@ -45,7 +45,7 @@ def evidence_process(package_dir,source,env,owner,group,*,current_flat_only=Fals
 
 def providers():
     from gold_release_registry import (Registry,OperationalReview,POLICY,BASE_ROOT,
-        STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode,current_exposure_policy)
+        STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode,current_exposure_policy,transition_prior)
     from gold_runtime_gate import EntryGate,ROOT
     from gold_control_backend import Backend,RuntimeAdapter,RuntimeObservation
     from gold_maintenance_boundary import maintenance,current_flat_evidence,flat_evidence
@@ -97,7 +97,7 @@ def providers():
         maintenance=boundary,runtime=runtime,registry=registry,probe=evidence,review=review,reporting=reporting,amendment_policy=amendment,
         current_probe=(lambda:evidence(current_flat_only=True)) if current_only else None)
     readonly=ReadOnlyAdapter(p['commit'],p['manifest_sha256'],evidence)
-    baseline=BASELINE if amendment is None else amendment['base_release']
+    baseline=BASELINE if amendment is None else release_name(transition_prior(amendment)[0])
     backend=Backend(RoutedAdapter(adapter,readonly,lambda:unit_state().get('WorkingDirectory')==str(BASE_ROOT/baseline)),
                    gate.root/'receipts.sqlite')
     backend.reporting=reporting
