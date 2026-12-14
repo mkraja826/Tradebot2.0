@@ -221,3 +221,35 @@ adapter; real signed access/PIN session and browser end-to-end acceptance,
 navigation wiring, production backend mount, account provenance and runtime
 policy consumption remain pending. No deployment or existing database edits.
 Next: M20 strategy analytics and dashboard read models.
+
+M20 Strategy Analytics Dashboard: separate read-only M17 ledger reader using
+SQLite mode=ro, query_only and one read transaction. Explicit demo XAUTUSD account
+and schema validation; never initialize, migrate, or write to the learning or
+settings database. Reports closed episodes with start-inclusive/end-exclusive
+timestamps, as-of cutoff, up to 366 days, optional family and entry-regime
+filters, IST daily realized net P&L and six family summaries. Gross/net P&L,
+entry/exit fees, signed funding, wins/losses/breakevens, win rate (wins/all
+closed trades), profit factor (undefined without net losses), mean MFE/MAE,
+mean net R, positive-peak-weighted capture, giveback, quote coverage and loss
+classifications. No records are distinct from zero P&L and unavailable evidence.
+Gross/fill, net/cost, excursion and loss-label discrepancies are warning counts;
+retain valid numeric recorded P&L, exclude structurally invalid records with an
+explicit count. Missing quote samples warn about excursion coverage. No warning
+affects trading, settings or strategy eligibility. No broker reconciliation or
+account-wide P&L claim. Current registered versions only; unknown versions warn.
+Authenticated page, JS/CSS and GET-only API reuse existing PIN-aware owner
+authorization. Same-origin frontend, date presets/custom dates, strategy/regime
+filters, KPI cards, daily P&L plot, strategy and retention/regime tables, warning
+display and cross-navigation with M19. Mount alongside M19 using
+analytics_api.mount(handler, AnalyticsAPI(Analytics(new_v23_ledger_path,
+account_id=verified_demo_account, environment="delta_india_demo",
+symbol="XAUTUSD"), existing_pin_aware_strategy_api), allowed_hosts=...).
+Route /strategy-analytics-v23 and /api/gold/v23/analytics. No actual production
+mount, credentials, auth changes or deployment.
+M20 validation: 357 Python tests passed together (21 new + 336 prior);
+read-only file preservation, M17 metric agreement, scope, dates, warnings,
+HTTP authentication, and composition with M19 tested on temporary data and
+a simulated auth adapter. Node/NodeJS not available in test VM; browser
+runtime and actual signed-access/PIN acceptance remain pending. Live data
+provenance, ledger completeness and open/partial episodes remain unverified.
+Next: M21 position intelligence panel.
