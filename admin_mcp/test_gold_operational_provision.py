@@ -187,4 +187,45 @@ class MaterializeTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.original(f.p)
         self.assertEqual(path.read_bytes(),b'corrupt')
 
+
+class V23DashboardUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name);self.bridge=self.root/'bridge';self.bridge.mkdir()
+        self.units=self.root/'units';self.units.mkdir()
+        self.old={'commit':'1'*40};self.new={'commit':'2'*40}
+        self.payload={source:b'V23_PACKAGE=None\n# signed source\n'
+                      for source,_ in provision.V23_DASHBOARD_SOURCES.values()}
+        self.unit=self.units/'recover-strategy-policy-bridge.service'
+        self.unit.write_bytes(b'[Service]\n')
+        for name,value in dict(BRIDGE_DIR=self.bridge,SYSTEMD=self.units,
+                               BASE_ROOT=self.root/'releases',trusted=lambda p:p,
+                               bounded=lambda p,limit:p.read_bytes(),
+                               BRIDGE_UNIT_BASE_SHA=provision.package._sha(self.unit.read_bytes())).items():
+            p=patch.object(provision,name,value);p.start();self.addCleanup(p.stop)
+        for name,(source,_) in provision.V23_DASHBOARD_SOURCES.items():
+            (self.bridge/name).write_bytes(provision.render_v23_dashboard_source(self.payload[source],self.old['commit']))
+    def test_exact_previous_signed_dashboard_is_accepted(self):
+        with patch.object(provision,'v23_previous_binding',return_value=(self.old,self.payload)) as previous:
+            overlay=provision.v23_dashboard_files(self.payload,self.new)
+        previous.assert_called_once_with(self.new)
+        for name,(source,_) in provision.V23_DASHBOARD_SOURCES.items():
+            self.assertEqual(overlay[self.bridge/name],provision.render_v23_dashboard_source(self.payload[source],self.new['commit']))
+            self.assertEqual((self.bridge/name).read_bytes(),provision.render_v23_dashboard_source(self.payload[source],self.old['commit']))
+    def test_unknown_bridge_bytes_are_rejected(self):
+        (self.bridge/'policy_bridge.py').write_bytes(b'unsigned modification')
+        with patch.object(provision,'v23_previous_binding',return_value=(self.old,self.payload)):
+            with self.assertRaisesRegex(PermissionError,'dashboard bridge differs'):
+                provision.v23_dashboard_files(self.payload,self.new)
+    def test_missing_or_unverified_predecessor_is_rejected(self):
+        with patch.object(provision,'v23_previous_binding',side_effect=PermissionError('previous binding unverified')):
+            with self.assertRaisesRegex(PermissionError,'previous binding unverified'):
+                provision.v23_dashboard_files(self.payload,self.new)
+    def test_already_current_does_not_require_previous_binding(self):
+        for name,(source,_) in provision.V23_DASHBOARD_SOURCES.items():
+            (self.bridge/name).write_bytes(provision.render_v23_dashboard_source(self.payload[source],self.new['commit']))
+        with patch.object(provision,'v23_previous_binding') as previous:
+            provision.v23_dashboard_files(self.payload,self.new)
+            previous.assert_not_called()
+
 if __name__=='__main__':unittest.main()
