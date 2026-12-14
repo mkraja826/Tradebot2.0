@@ -23,9 +23,13 @@ class Frame:
     execution_effect: str="none"
 
 class LiveMarket:
-    def __init__(self, broker, scope, *, clock=time.time):
+    def __init__(self, broker, scope, *, clock=time.time, tape=None):
         self.broker, self.scope, self.clock=broker, scope, clock
         self._check()
+        if tape is not None:
+            from .live_tape import Tape
+            if not isinstance(tape,Tape) or tape.scope!=scope:raise ValueError("tape_scope_mismatch")
+        self.tape=tape
     def _check(self):
         from recover_trading.broker import DeltaDemo, DEMO_API
         if type(self.broker) is not DeltaDemo or DEMO_API!=DEMO_ENDPOINT or not isinstance(self.scope,Scope) or not self.scope.valid():
@@ -63,8 +67,14 @@ class LiveMarket:
             observed=int(self.clock())
             if not 0<=observed-now<=30 or observed//300*300!=boundary:
                 raise ValueError("market_read_crossed_boundary")
-            return Frame(tuple(bars[t] for t in sorted(bars)),boundary,observed,
-                (warn("complete_trade_tape_unavailable"),))
+            ordered=tuple(bars[t] for t in sorted(bars))
+            warnings=[]
+            if self.tape is not None:
+                try:ordered=self.tape.attach(ordered,contract_units=number(p["contract_value"]))
+                except Exception:warnings.append(warn("trade_tape_read_warning"))
+            complete=all(b.prints is not None for b in ordered)
+            if not complete:warnings.append(warn("complete_trade_tape_unavailable"))
+            return Frame(ordered,boundary,observed,tuple(warnings),trade_tape_complete=complete)
         except Exception:
             # Exchange error text may contain secrets. Do not persist it.
             return Frame((),boundary,int(self.clock()),(warn("live_candles_retry_required"),))

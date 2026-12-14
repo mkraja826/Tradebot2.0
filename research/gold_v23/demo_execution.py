@@ -102,7 +102,7 @@ class Journal:
                 fill=None,entry_order_id=None,entry_terminal=False,owned_qty=0,stop=p.stop,target=p.target,extensions=0,contract_units=snapshot.contract_units,tick=snapshot.tick)
             s.update(owner=owner,last_boundary=f.boundary,last_at=snapshot.at)
             self.save(db,s)
-            return self.stage(db,"entry",cid,dict(wire=wire("entry",self.scope,cid,plan=p),at=now,position_key=position_key(snapshot),budget=budget,margin_budget=margin_budget,leverage=snapshot.leverage,equity=snapshot.equity,available_margin=snapshot.available_margin))|dict(warnings=warnings)
+            return self.stage(db,"entry",cid,dict(family=p.family,version=p.version,wire=wire("entry",self.scope,cid,plan=p),at=now,position_key=position_key(snapshot),budget=budget,margin_budget=margin_budget,leverage=snapshot.leverage,equity=snapshot.equity,available_margin=snapshot.available_margin))|dict(warnings=warnings)
     def dispatch(self,cid,send,*,enabled=False,snapshot=None,now=None,modes=None):
         """Explicit injected transport; no registered live transport.
         Recheck scoped current evidence before recording an attempt. Ambiguous
@@ -185,6 +185,24 @@ class Journal:
                     row=dict(entry_id=cid,family=p.family,version=p.version,status=status,net_usd=net,review=review,
                         filled=o["filled"],entry_fee=o["entry_fee"],exit_fees=close.exit_fees if verified else None,
                         funding_paid=close.funding_paid if verified else None,mfe_usd=None,mae_usd=None)
+                row.update(closed_observed_at=snapshot.at,opened_observed_at=o["opened_at"])
+                if row["status"]=="closed" and o.get("native_setup") is not None:
+                    try:
+                        ep=o.get("retention_episode")
+                        # M17 supports fixed-quantity episodes. Never mislabel
+                        # partial-reduction excursions as a full-size trajectory.
+                        partial_commands=[sh.loads(raw) for (raw,) in db.execute("SELECT payload FROM commands WHERE kind='close'")]
+                        if any(len(b.get("position_key",[]))>1 and b["position_key"][1]==cid for b in partial_commands):
+                            ep=None
+                        elif ep is None:
+                            full=replace(p,contracts=o["filled"],risk_usd=p.risk_usd*o["filled"]/p.contracts,
+                                net_reward_usd=p.net_reward_usd*o["filled"]/p.contracts)
+                            ep=pr.open_episode(cid,full,fill=o["fill"],contract_units=o["contract_units"],
+                                opened_at=o["opened_at"],entry_fee_usd=o["entry_fee"],environment=self.scope.environment,symbol=self.scope.symbol)
+                        if ep is not None and ep.plan.contracts==o["filled"]:
+                            ep=pr.close_episode(ep,pr.ExitFill(snapshot.at,close.average_exit,close.exit_fees,close.funding_paid,close.reason))
+                            row["learning_evidence"]=dict(episode=ep,setup=o["native_setup"],features=o["features"])
+                    except (ValueError,TypeError,ArithmeticError,AttributeError):pass
                 db.execute("INSERT INTO closed VALUES(?,?)",(cid,sh.dumps(row)))
                 db.execute("UPDATE commands SET status='resolved' WHERE status IN ('attempting','acknowledged','unknown')")
                 s.update(owner=None,last_at=snapshot.at);self.save(db,s)
@@ -248,6 +266,6 @@ class Journal:
             else:value=None
             cid=sha256(canonical([VERSION,o["entry_id"],boundary]).encode()).hexdigest()[:32]
             if db.execute("SELECT 1 FROM commands WHERE id=?",(cid,)).fetchone():return result("already_recorded")
-            return self.stage(db,d.action,cid,dict(wire=wire(d.action,self.scope,cid,snapshot=snapshot,value=value,quantity=q),
+            return self.stage(db,d.action,cid,dict(family=p.family,version=p.version,wire=wire(d.action,self.scope,cid,snapshot=snapshot,value=value,quantity=q),
                 stop=stop,target=target,before_qty=q,stop_id=snapshot.stop_id,target_id=snapshot.target_id,reason=d.reason,at=now,position_key=position_key(snapshot)))
 

@@ -1,4 +1,4 @@
-# V2.3 operational runtime integration — development evidence
+# V2.3 operational runtime integration â€” development evidence
 
 Baseline: 722564cd35b45e442839554f86d0b7f3e534baba. December 14, 2026.
 This increment is not installed, signed, activated or independently approved.
@@ -72,5 +72,61 @@ semantics and existing-position handover. Current 502/503 results prevent this.
 Then: final executable candidate review, existing Ed25519 signature, transaction
 specific installation authorization, verified deployment and separately authorized
 activation. Do not request signing for this incomplete operational increment.
-Preserve V2.2 and its Dec 13–20 observation records. No V2.3 seven-day period starts
+Preserve V2.2 and its Dec 13â€“20 observation records. No V2.3 seven-day period starts
 until actual deployment and separately authorized activation have been verified.
+
+
+## Forward feed, context and operational dashboard increment
+
+The prior f9b6c12 increment passed the full 663-test suite on VM Python 3.13
+(job19c9ff06fdd54a8c93a3aa198177a67f, 9.123 seconds), and complete GitHub CI
+49292075989 (unit151661827012, browser151661826415).
+
+New development now includes a public demo trades observer using the existing
+websockets15.0.1 dependency and current documented trades protocol. Persistent
+session intervals must cover each closed candle; observed contract volume and
+OHLC must also match exactly before prints reach native VWAP/ORB. No synthetic
+trade IDs, sampled-volume substitutions or reconnect gap bridging. Actual market
+acceptance of candle volume units still requires successful REST evidence.
+The current runtime owns the optional observer thread; no new service installer.
+
+Context reads authenticated funding pages with account, asset, timestamp, cursor
+and duplicate checks. Cash credits remain negative funding costs. An empty full
+read is an observed zero; unavailable settlement stays unknown. Fee estimates
+are labelled separately from actual fill commissions and unverified taxes.
+MacroSnapshot sources remain explicit; daily observations are not relabelled
+hourly DXY/yields. Actual suitable macro-source deployment binding remains pending.
+
+The existing journal/strategy-memory modules now project fixed-quantity attributable
+closes idempotently. Partial-reduction trajectories without supported evidence do
+not acquire invented excursions. Evidence-delivery hashes permit later corrected
+records to be reconsidered without starving subsequent valid records. Projection
+failure is warning-only. Strategy mode changes and dashboard failure do not stop
+owned management.
+
+The optional /gold-v23 operational page composes the existing owner/PIN/CSRF
+control API and operational projection, with gold styling and six independent
+mode controls. Current risk percentages are preserved by mode-only UI updates.
+It displays fresh observation status, saved-versus-observed policy revisions,
+account/quote snapshots, scoped strategy performance, trade outcomes, proposed
+versus exchange-observed SL/TP movements, retention estimates and macro warnings.
+V2.2 history and shadow results remain separately scoped. No missing financial
+value is converted to zero. Host, owner/PIN, origin, CSRF, stale revision and risk
+preservation acceptance use actual handlers with disposable databases.
+
+Actual public product HTTP503 at epoch1797254573, server awselb/2.0; existing
+Gold PID2981918 remained active with zero restarts. Separately, a public demo
+WebSocket observation at epoch1797254656 confirmed XAUTUSD subscription and
+received one trade in a bounded12-second window (job2b1900b9f3514ff19307efd3884605db).
+This proves public stream connectivity, not account authentication or full tape.
+No order requests occurred. Existing system websockets version is15.0.1.
+
+The first combined new offline run passed78 focused tests, zero ResourceWarnings.
+Two subsequent isolation/delivery regressions are included in the current run.
+Windows browser acceptance initially lacked the optional Chromium binary, and
+installed Edge exited at launch. Those are environment failures, not passing UI
+checks; actual mobile browser acceptance remains to be established on Linux CI.
+The production dashboard launcher is still the existing policy bridge (SHA256
+c423e6cba92b0512ea1819424df0ee996c556b9b4b94a17ae092c790dc4bd89c).
+Its existing PIN-aware base and privileged policy routing must be preserved when
+mounting the final V2.3 package. No running dashboard or engine has been modified.

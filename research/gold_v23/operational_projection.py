@@ -2,6 +2,7 @@
 from contextlib import closing
 from urllib.parse import urlsplit,parse_qs
 import json,sqlite3,time
+from pathlib import Path
 from .demo_execution import Journal,OWNERS
 from .contracts import finite
 from . import loss_recovery as lr,shadow_trading as sh
@@ -11,6 +12,8 @@ from .execution_contract import warning
 
 PREFIX="/api/gold/v23/operational"
 VERSION="gold-v23-operational-projection.1"
+PAGE="/gold-v23"
+ASSETS={PAGE:("gold.html","text/html; charset=utf-8"),PAGE+".js":("gold.js","application/javascript; charset=utf-8"),PAGE+".css":("gold.css","text/css; charset=utf-8")}
 
 def report(journal,*,start,end,as_of,family=None):
     validate_window(start,end,as_of,family=family)
@@ -19,6 +22,20 @@ def report(journal,*,start,end,as_of,family=None):
     with closing(journal.connect(True)) as db:
         db.execute("BEGIN")
         state=journal.state(db);o=state["owner"]
+        runtime=state.get("runtime_status")
+        if not isinstance(runtime,dict) or type(runtime.get("observed_at")) is not int or not 0<=as_of-runtime["observed_at"]<=60:
+            runtime=None;warnings.append(warning("operational_runtime_not_fresh"))
+        movements=[]
+        for kind,status,raw in db.execute("SELECT kind,status,payload FROM commands ORDER BY rowid DESC LIMIT 100"):
+            body=sh.loads(raw)
+            if not isinstance(body,dict) or body.get("family") not in OWNERS:continue
+            if family and body["family"]!=family:continue
+            if type(body.get("at")) is not int or not start<=body["at"]<end or body["at"]>as_of:continue
+            old=body.get("position_key",[])
+            movements.append(dict(family=body["family"],at=body["at"],action=kind,status=status,reason=body.get("reason"),
+                before_stop=old[3] if len(old)>4 else None,before_target=old[4] if len(old)>4 else None,
+                proposed_stop=body.get("stop"),proposed_target=body.get("target"),
+                exchange_observed=status=="resolved"))
         for (raw,) in db.execute("SELECT payload FROM closed ORDER BY rowid"):
             try:
                 r=sh.loads(raw);f=r["family"]
@@ -51,6 +68,11 @@ def report(journal,*,start,end,as_of,family=None):
                     entry_fill=o["fill"],stop=o["stop"],target=o["target"],extensions=o["extensions"],
                     terminal_entry=o["entry_terminal"],last_observed_at=state["last_at"],
                     pending_command=journal.pending(db) is not None,unrealized_net_usd=None)
+                ep=o.get("retention_episode")
+                if ep is not None:
+                    pos["retention"]=dict(samples=ep.samples,last_at=ep.last_at,mfe_usd=ep.mfe_usd,mae_usd=ep.mae_usd,
+                        estimated_exit_net_usd=ep.current_net_usd,peak_estimated_net_usd=ep.peak_net_usd,
+                        source="observed_executable_quotes_with_estimated_exit_fees")
     if undated:warnings.append(dict(code="undated_attribution_warning",severity="warning",count=undated))
     summaries=[]
     for f in OWNERS:
@@ -67,7 +89,7 @@ def report(journal,*,start,end,as_of,family=None):
             mean_mfe_usd=None,mean_mae_usd=None))
     return dict(version=VERSION,source="execution_journal_supplied_broker_evidence",broker_independently_verified=False,
         strategies=summaries,trades=rows,position=pos,undated_unattributed=undated,warnings=warnings,
-        runtime_connected=False,execution_effect="none")
+        runtime_connected=runtime is not None,runtime=runtime,movements=movements,execution_effect="none")
 
 class API:
     def __init__(self,journal,existing_api,*,clock=time.time):
@@ -84,19 +106,32 @@ class API:
         return 200,report(self.journal,start=int(q["start"][0]),end=int(q["end"][0]),as_of=int(self.clock()),family=q.get("family",[None])[0])
 
 def mount(base,api,allowed_hosts=()):
+    assets={}
+    root=Path(__file__).with_name("operational_ui")
+    for route,(name,mime) in ASSETS.items():
+        p=root/name
+        if p.is_symlink() or not p.is_file() or p.stat().st_size>65536:raise ValueError("invalid_operational_asset")
+        assets[route]=(p.read_bytes(),mime)
     hosts={"localhost","127.0.0.1",*(x.lower() for x in allowed_hosts)}
     class Handler(base):
         def operational_route(self,method,body=True):
-            if urlsplit(self.path).path!=PREFIX:return False
+            path=urlsplit(self.path).path
+            if path!=PREFIX and path not in assets:return False
+            mime="application/json; charset=utf-8"
             try:
                 if len(self.headers.get_all("Host",[]))!=1 or self.headers.get("Host","").split(":")[0].lower() not in hosts:
                     raise PermissionError("invalid_host")
-                code,data=api.dispatch(method,self.path,self.headers,self.client_address[0])
-                raw=json.dumps(data,allow_nan=False,separators=(",",":")).encode()
+                if path in assets:
+                    if not api.existing_api.authorize(self.headers,self.client_address[0]):raise PermissionError("owner_required")
+                    if method!="GET":code,raw=405,b'{"error":"read_only"}'
+                    else:code=200;raw,mime=assets[path]
+                else:
+                    code,data=api.dispatch(method,self.path,self.headers,self.client_address[0])
+                    raw=json.dumps(data,allow_nan=False,separators=(",",":")).encode()
             except PermissionError:code,raw=403,b'{"error":"forbidden"}'
             except (ValueError,TypeError,OverflowError):code,raw=400,b'{"error":"invalid_request"}'
             except (OSError,sqlite3.Error,AttributeError):code,raw=503,b'{"error":"projection_unavailable","severity":"warning","execution_effect":"none"}'
-            self._headers(len(raw),"application/json; charset=utf-8",code)
+            self._headers(len(raw),mime,code)
             if body:self.wfile.write(raw)
             return True
         def do_GET(self):
@@ -106,3 +141,11 @@ def mount(base,api,allowed_hosts=()):
         def do_POST(self):
             if not self.operational_route("POST"):super().do_POST()
     return Handler
+
+
+def mount_dashboard(base,journal,registry,existing_api,allowed_hosts=(),*,clock=time.time):
+    """Compose existing policy/CSRF/PIN and reporting; no new listener or login."""
+    from .control_api import ControlAPI,mount as mount_controls
+    if registry.account!=journal.scope.account_id:raise ValueError("dashboard_account_mismatch")
+    controls=ControlAPI(registry,existing_api)
+    return mount(mount_controls(base,controls,allowed_hosts),API(journal,existing_api,clock=clock),allowed_hosts)

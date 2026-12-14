@@ -153,3 +153,9 @@ db=j.connect();db.execute('BEGIN IMMEDIATE');s=j.state(db);s['last_boundary']=99
         self.assertEqual(out['status'],'observation_retry')
         self.assertNotIn('private upstream text',str(out))
         self.assertEqual(x.cycle()['status'],'entry_preview')
+
+    def test_learning_reporting_failure_cannot_stop_observation(self):
+        with patch('research.gold_v23.operational_learning.sync',side_effect=OSError('fixture ledger unavailable')):
+            out=self.make().cycle()
+        self.assertEqual(out['status'],'entry_preview')
+        self.assertTrue(any(w['code']=='learning_projection_unavailable' for w in out['warnings']))

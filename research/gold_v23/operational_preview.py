@@ -123,7 +123,7 @@ def preview_bars(bars,config,snapshot,registry,journal,*,now,macro=None,adapter=
     return out
 
 
-def native_inputs(bars,config,snapshot,*,now,weights,warnings,adapter=None):
+def native_inputs(bars,config,snapshot,*,now,weights,warnings,adapter=None,evaluations=None):
     adapter=adapter or NativeAdapter()
     boundary=now//300*300
     f=adapter.features(bars,config)
@@ -133,8 +133,12 @@ def native_inputs(bars,config,snapshot,*,now,weights,warnings,adapter=None):
     candidates=[]
     for family in FAMILIES:
         if not adapter.available(family,bars):
-            warnings.append(warning("feature_evidence_missing:"+family));continue
-        for sig in adapter.signals(family,bars,config):
+            warnings.append(warning("feature_evidence_missing:"+family))
+            if evaluations is not None:evaluations.append(dict(family=family,status="feature_evidence_unavailable",candidates=None))
+            continue
+        signals=tuple(adapter.signals(family,bars,config))
+        if evaluations is not None:evaluations.append(dict(family=family,status="evaluated",candidates=len(signals)))
+        for sig in signals:
             if sig.family!=family:raise ValueError("foreign_signal")
             x=sig.setup;kw={"entry":f.entry(x.side)}
             if hasattr(x,"spread"):kw["spread"]=f.spread

@@ -60,6 +60,10 @@ jobs:
         run: npm ci --prefix dashboard-next --ignore-scripts && npm run build --prefix dashboard-next
       - name: Gold strategy mobile and confirmed-update acceptance
         run: python tests/browser_gold_v22.py
+      - name: Gold V2.3 operational dashboard authentication and mobile acceptance
+        run: python tests/browser_gold_v23.py
+        env:
+          PYTHONPATH: .
       - name: Prepare exact unsigned Gold V2.2 review package
         run: |
           python releases/gold-v22/package_review.py
