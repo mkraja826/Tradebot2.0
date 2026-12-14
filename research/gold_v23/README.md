@@ -394,3 +394,16 @@ robustness evidence. No tuning, forced trades or deployment. 12 new + 544
 previous tests passed (556/556), zero emitted ResourceWarnings. See
 M26_WALK_FORWARD_REPORT.md and M26_WALK_FORWARD_SUMMARY.json.
 Next: M27 shadow trading validation.
+
+M27 persistent independent shadow simulator: dedicated identity-bound SQLite
+snapshot and closed trade/review records; native planners/managers, modeled
+next-open fills, warning-only input diagnostics, M15 close-sampled profit
+protection after native decisions, M16 loss classification and reduced risk,
+restart recovery, bounded history, read-only performance report. No broker,
+service or live runtime authority. Archive pilot 1,584 observations, reopened
+halfway and after completion; four pullback and two structure trades, two
+candle-based families without trades, two tape-dependent families unmeasured.
+569/569 tests passed (13 new + 556 prior), zero emitted ResourceWarnings.
+See M27_SHADOW_REPORT.md and M27_SHADOW_SUMMARY.json. No live forward feed,
+production DB provision, dashboard mount or deployment. Next: M28 full system
+integration.
