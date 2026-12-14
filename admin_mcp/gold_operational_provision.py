@@ -170,16 +170,58 @@ def render_v23_bridge_unit(raw):
     if raw.endswith(suffix) and package._sha(raw[:-len(suffix)])==BRIDGE_UNIT_BASE_SHA:return raw
     raise PermissionError('existing policy bridge unit differs from reviewed baseline')
 
+def v23_previous_binding(policy):
+    """Read-only verification of the immediately preceding signed V2.3."""
+    from gold_release_registry import validate_v23_policy
+    previous=decode(bounded(POLICY,65536))
+    if previous.get('version')!=4 or previous.get('commit')==policy['commit']:
+        raise PermissionError('distinct signed V2.3 predecessor required')
+    validate_v23_policy(previous,previous['commit'],previous['manifest_sha256'])
+    validate_v23_policy(policy,policy['commit'],policy['manifest_sha256'])
+    for field in ('base_release','base_manifest_sha256','base_composite_commit',
+                  'configuration_sha256','operating_configuration'):
+        if previous[field]!=policy[field]:
+            raise PermissionError('V2.3 predecessor configuration or base differs')
+    q=decode(bounded(ADMIN_BINDING_POLICY,4096))
+    if (type(q) is not dict or set(q)!={'version','admin_commit','sequence','admin_manifest_sha256'}
+            or type(q['version']) is not int or q['version']!=1):
+        raise ValueError('exact previous Admin envelope policy required')
+    ac=package._revision(q['admin_commit']);seq=package._sequence(q['sequence'])
+    md=hex_value(q['admin_manifest_sha256'],64)
+    bundle=release.CONSOLIDATED_CANDIDATES/ac
+    key=bounded(release.KEYS/'release.pub',32)
+    report,bound=bound_policy(bundle,ac,seq,public_key=key)
+    if (report.get('signature_verified') is not True or
+            report.get('manifest_sha256')!=md or bound!=previous):
+        raise PermissionError('previous Admin binding unverified')
+    registered=Registry(ROOT).inspect(previous['commit'],previous['manifest_sha256'])
+    if any(registered.get(k) is not True for k in ('integrity_verified','signature_verified','registered')):
+        raise PermissionError('previous Gold registration unverified')
+    prior=BASE_ROOT/release_name(previous['commit'])
+    verify_target(prior,previous)
+    observed=unit_state(UNIT)
+    if observed.get('WorkingDirectory')!=str(prior) or observed.get('ControlPID')!='0':
+        raise PermissionError('exact stable V2.3 predecessor required')
+    payload=package.verified_bootstrap_payload(package._read(bundle/'bootstrap.tar.gz'),ac)
+    return previous,payload
+
+
 def v23_dashboard_files(payload,policy):
     # Existing unit arguments and PIN-aware backend are unchanged. The signed
     # launcher and bridge are rendered with the exact verified release path.
-    files={}
+    files={};prior=None
     for name,(source,baseline) in V23_DASHBOARD_SOURCES.items():
         target=BRIDGE_DIR/name
         raw=render_v23_dashboard_source(payload[source],policy['commit'])
         old=file_state(target)
-        if old is None or old['sha256'] not in (baseline,package._sha(raw)):
+        if old is None:
             raise PermissionError('dashboard bridge differs from reviewed baseline')
+        if old['sha256'] not in (baseline,package._sha(raw)):
+            if prior is None:prior=v23_previous_binding(policy)
+            prev,prev_payload=prior
+            previous_raw=render_v23_dashboard_source(prev_payload[source],prev['commit'])
+            if old['sha256']!=package._sha(previous_raw):
+                raise PermissionError('dashboard bridge differs from reviewed baseline')
         files[target]=raw
     unit=SYSTEMD/'recover-strategy-policy-bridge.service'
     files[unit]=render_v23_bridge_unit(bounded(unit,16384))
