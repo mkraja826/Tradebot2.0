@@ -254,7 +254,7 @@ def v23_upgrade_boundary(policy,previous,gold):
         raise PermissionError('stopped V2.3 predecessor required for provisioning')
     gate=EntryGate(previous['commit'],previous['manifest_sha256'],root=ROOT).observe()
     if gate['paused'] is not True:raise PermissionError('paused V2.3 predecessor required')
-    for name in ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py'):
+    for name in ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py','strategy_memory.py','operational_learning.py'):
         rel='research/gold_v23/'+name
         if previous['patch_blobs'].get(rel)!=policy['patch_blobs'].get(rel) or rel not in previous['patch_blobs']:
             raise PermissionError('V2.3 persistent storage code differs: '+name)

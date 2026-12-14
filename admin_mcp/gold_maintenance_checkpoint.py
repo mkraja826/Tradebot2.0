@@ -22,7 +22,7 @@ SOURCE=Path("/var/lib/recover-trading/gold-v2-mark-execution")
 DESTINATION=Path("/var/lib/recover-gold-control/checkpoints")
 CHUNK=1024*1024
 V23_SOURCE=Path("/var/lib/recover-trading/gold-v23-execution")
-V23_JOURNALS=("v23-execution-operational.sqlite","settings.sqlite","v23-tape-operational.sqlite")
+V23_JOURNALS=("v23-execution-operational.sqlite","settings.sqlite","v23-tape-operational.sqlite","v23-learning-operational.sqlite")
 
 def checkpoint_paths(source,v23_source=None):
     files={name:Path(source)/name for name in JOURNALS}
@@ -57,6 +57,11 @@ def v23_scope_check(db,name,account,product_id):
             raise PermissionError("unsupported V2.3 settings schema")
     elif name==V23_JOURNALS[2]:
         app=0x47532354;query="SELECT value FROM scope";wanted=[(scope,)]
+    elif name==V23_JOURNALS[3]:
+        app=0x47563233;query="SELECT account,environment,symbol FROM scope WHERE id=1"
+        wanted=[(account,"delta_india_demo","XAUTUSD")]
+        if db.execute("PRAGMA user_version").fetchone()!=(1,):
+            raise PermissionError("unsupported V2.3 learning schema")
     else:raise ValueError("unknown V2.3 journal")
     if db.execute("PRAGMA application_id").fetchone()!=(app,) or db.execute(query).fetchall()!=wanted:
         raise PermissionError("V2.3 journal scope mismatch")
@@ -137,7 +142,7 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
         before=identities()
         if os.statvfs(destination).f_bavail*os.statvfs(destination).f_frsize < sum(v[2] for v in before.values())+64*1024*1024:
             raise OSError("insufficient checkpoint space")
-        # Pin all three read transactions in DELETE mode. A writer attempting
+        # Pin all journal read transactions in DELETE mode. A writer attempting
         # to commit during the snapshot must wait; external exclusion is
         # still needed to prevent logically torn cross-database state.
         for name,path in paths.items():

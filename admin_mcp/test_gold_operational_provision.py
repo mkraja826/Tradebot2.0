@@ -128,7 +128,7 @@ class ProvisionTests(unittest.TestCase):
     def test_upgrade_boundary_rejects_running_predecessor_and_changed_storage(self):
         previous=dict(commit='1'*40,manifest_sha256='2'*64,patch_blobs={
             'research/gold_v23/'+n:'3'*40 for n in
-            ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py')})
+            ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py','strategy_memory.py','operational_learning.py')})
         self.policy['patch_blobs']=dict(previous['patch_blobs'])
         self.gold['WorkingDirectory']=str(self.releases/provision.release_name(previous['commit']))
         with self.assertRaisesRegex(PermissionError,'stopped V2.3 predecessor'):
