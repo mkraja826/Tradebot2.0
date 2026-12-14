@@ -253,3 +253,32 @@ a simulated auth adapter. Node/NodeJS not available in test VM; browser
 runtime and actual signed-access/PIN acceptance remain pending. Live data
 provenance, ledger completeness and open/partial episodes remain unverified.
 Next: M21 position intelligence panel.
+
+M21 Position Intelligence Panel: explicit read-only snapshot provider contract,
+account-scoped to demo XAUTUSD. Reports originating strategy/version, entry
+setup and regime, base/adjusted score, macro context, modeled risk, fill, mark,
+planned/reported quantity, initial and reported SL/TP, chronological amendments
+(proposed/observed/rejected), and advisory exit decision. Observed amendments
+require an evidence reference; references are not independently broker verified.
+M15 fixed-quantity sampled episode metrics show executable-side quote, entry fee,
+estimated exit cost, signed funding, gross/net unrealized P&L, MFE/MAE, net R,
+positive-peak capture, giveback and strategy-specific retention policy.
+Missing/future/invalid evidence is unavailable or warning-only; complete flat
+snapshot is distinguished from missing/incomplete data. Stale snapshots/quotes,
+quantity disagreements, crossed brackets, stop loosening and inconsistent
+amendment chains are display warnings, never execution gates. Invalid position
+records are excluded from the display with warning. No settings or order writes.
+Authenticated GET-only page, CSS/JS and API at /position-intelligence-v23 and
+/api/gold/v23/positions reuse existing PIN-aware owner authorization. Optional
+mount alongside M19/M20 using position_api.mount(handler,
+PositionAPI(Monitor(trusted_snapshot_provider, account_id=verified_demo_account,
+environment="delta_india_demo", symbol="XAUTUSD"), existing_pin_aware_strategy_api),
+allowed_hosts=...). Cross-navigation between the three pages is included.
+No default live provider, broker access or production dashboard wiring.
+M21 validation: 378 Python tests passed together (21 new + 357 prior), including
+all six ownership identities, M15 net P&L, long/short quote side, stale and
+inconsistent evidence, read-only HTTP, simulated auth and composed routes.
+Node/NodeJS unavailable in VM; browser runtime and actual signed-access/PIN
+acceptance pending. Verified live position source, persistent open-episode
+recovery, amendment provenance and partial-position support remain pending.
+Next: M22 trade review system.
