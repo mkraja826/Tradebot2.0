@@ -23,6 +23,7 @@ from gold_release_switch import UNIT,release_name,BASELINE
 from gold_runtime_gate import ROOT,canonical,hex_value
 from vm_release import trusted
 import vm_release as release
+import gold_v23_namespace_provision as v23_namespace
 
 UNITS=('recover-gold-control.service','recover-gold-control.socket')
 SYSTEMD=Path('/etc/systemd/system')
@@ -142,9 +143,37 @@ def inputs(commit,sequence,manifest):
     payload=package.verified_bootstrap_payload(package._read(bundle/'bootstrap.tar.gz'),commit)
     binding=dict(version=1,admin_commit=commit,sequence=sequence,admin_manifest_sha256=manifest)
     files={POLICY:canonical(policy),ADMIN_BINDING_POLICY:canonical(binding)}
+    if policy.get('version')==4:files[v23_namespace.CONFIG]=v23_namespace.configuration(policy)
     files.update({SYSTEMD/name:payload['systemd/'+name] for name in UNITS})
     files.update(dashboard_files(payload))
+    if policy.get('version')==4:files.update(v23_dashboard_files(payload,policy))
     return policy,review,files
+
+BRIDGE_DIR=Path('/opt/recover-dashboard/strategy-policy-bridge')
+V23_DASHBOARD_SOURCES={
+    'dashboard_launcher.py':('gold_v23_dashboard_launcher.py','c423e6cba92b0512ea1819424df0ee996c556b9b4b94a17ae092c790dc4bd89c'),
+    'policy_bridge.py':('gold_strategy_policy_bridge.py','0099d5d23ac031bbaa5b67349d3bae67a593e411fb9a299498a5e549ffd4eac3'),
+}
+
+def render_v23_dashboard_source(raw,commit):
+    import re
+    if not re.fullmatch('[0-9a-f]{40}',commit) or raw.count(b'V23_PACKAGE=None')!=1:
+        raise ValueError('exact signed dashboard binding required')
+    path=str(BASE_ROOT/release_name(commit))
+    return raw.replace(b'V23_PACKAGE=None',('V23_PACKAGE='+repr(path)).encode('ascii'))
+
+def v23_dashboard_files(payload,policy):
+    # Existing unit arguments and PIN-aware backend are unchanged. The signed
+    # launcher and bridge are rendered with the exact verified release path.
+    files={}
+    for name,(source,baseline) in V23_DASHBOARD_SOURCES.items():
+        target=BRIDGE_DIR/name
+        raw=render_v23_dashboard_source(payload[source],policy['commit'])
+        old=file_state(target)
+        if old is None or old['sha256'] not in (baseline,package._sha(raw)):
+            raise PermissionError('dashboard bridge differs from reviewed baseline')
+        files[target]=raw
+    return files
 
 def dashboard_files(payload):
     """Exact reviewed reader overlay; never replace arbitrary dashboard code."""
@@ -182,6 +211,7 @@ def plan(commit,sequence,manifest):
         dashboard_service=dashboard)
     from gold_release_registry import v22_review_policy
     if v22_review_policy(policy):result['strategy_policy']=strategy_policy_state(policy)
+    if policy.get('version')==4:result['v23_namespace']=v23_namespace.plan(policy,BASE_ROOT/policy['base_release'])
     return result
 
 def verify_target(target,policy):
@@ -241,16 +271,23 @@ def apply(commit,sequence,manifest,expected_plan):
         _sync_dir(record) # All affected configurations backed up before any replacement.
         materialize(policy)
         provision_strategy_policy(policy,reviewed.get('strategy_policy'))
+        if policy.get('version')==4:
+            v23_namespace.provision(policy,BASE_ROOT/policy['base_release'],BASE_ROOT/release_name(policy['commit']),reviewed['v23_namespace'],record)
         for path,raw in files.items():
             if file_state(path)!=reviewed['files'][str(path)]['before']:raise PermissionError('configuration changed before publication')
             protected_directory(path.parent)
             fd,name=tempfile.mkstemp(prefix='.gold-provision-',dir=path.parent)
             try:
                 with os.fdopen(fd,'wb') as stream:
-                    stream.write(raw);stream.flush();os.fchmod(stream.fileno(),0o644);os.fsync(stream.fileno())
+                    stream.write(raw);stream.flush()
+                    if path==v23_namespace.CONFIG:
+                        os.fchown(stream.fileno(),0,reviewed['v23_namespace']['group']);os.fchmod(stream.fileno(),0o640)
+                    else:os.fchmod(stream.fileno(),0o644)
+                    os.fsync(stream.fileno())
                 os.replace(name,path);_sync_dir(path.parent)
             finally:
                 if os.path.exists(name):os.unlink(name)
+        if policy.get('version')==4:v23_namespace.verify_config_access(policy)
         for name,mode in (('operation.lock',0o600),):
             path=ROOT/name
             try:fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,mode)
