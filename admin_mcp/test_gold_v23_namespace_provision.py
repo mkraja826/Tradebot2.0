@@ -32,3 +32,64 @@ class ProvisionTests(unittest.TestCase):
             again=subprocess.run(args,input=payload,capture_output=True)
             self.assertNotEqual(again.returncode,0)
             self.assertEqual(hashes,{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(tmp).iterdir()})
+
+
+class ReuseTests(unittest.TestCase):
+    config=ProvisionTests.config
+    def setUp(self):
+        from unittest.mock import patch
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.data=Path(self.tmp.name)
+        self.data.chmod(0o700)
+        self.owner=SimpleNamespace(pw_uid=os.getuid(),pw_gid=os.getgid())
+        self.cfg=self.config()
+        self.policy=dict(version=4,commit='2'*40,operating_configuration=self.cfg,
+            configuration_sha256=hashlib.sha256(n.canonical(self.cfg)).hexdigest())
+        self.previous=dict(self.policy,commit='1'*40)
+        modes={k:'enabled' for k in n.FAMILIES};modes['mark_vwap_mean_reversion']='shadow'
+        subprocess.run([sys.executable,'-I','-B','-c',n.INIT,str(ROOT),str(self.data)],
+            input=n.canonical(dict(configuration=self.cfg,modes=modes)),capture_output=True,check=True)
+        def run_child(script,args,owner,*,payload=None):
+            return json.loads(subprocess.run([sys.executable,'-I','-B','-c',script,*map(str,args)],
+                input=payload,capture_output=True,check=True).stdout)
+        for name,value in dict(DATA=self.data,root_directory=lambda p:None,
+                verify_config_access=lambda p:None,acl_snapshot=lambda owner:['fixture'],
+                child=run_child).items():
+            patcher=patch.object(n,name,value);patcher.start();self.addCleanup(patcher.stop)
+        patcher=patch.object(n.pwd,'getpwnam',return_value=self.owner)
+        patcher.start();self.addCleanup(patcher.stop)
+    def inventory(self):
+        return {p.name:(p.stat().st_ino,hashlib.sha256(p.read_bytes()).hexdigest())
+                for p in self.data.iterdir()}
+    def review(self):
+        return n.reuse_plan(self.policy,self.previous,ROOT)
+    def test_existing_settings_and_database_bytes_preserved(self):
+        before=self.inventory()
+        plan=self.review()
+        self.assertEqual(plan['mode'],'reuse_existing')
+        self.assertEqual(plan['settings']['revision'],0)
+        self.assertEqual(plan['modes']['mark_vwap_mean_reversion'],'shadow')
+        with tempfile.TemporaryDirectory() as record:
+            n.preserve_existing(self.policy,self.previous,ROOT,plan,Path(record))
+            self.assertEqual(json.loads((Path(record)/'v23-namespace-reuse.json').read_bytes()),plan)
+        self.assertEqual(before,self.inventory())
+    def test_wrong_configuration_and_database_scope_rejected(self):
+        self.previous=dict(self.previous,configuration_sha256='0'*64)
+        with self.assertRaises(ValueError):self.review()
+        self.previous=dict(self.policy,commit='1'*40)
+        cfg=dict(self.cfg,account_id='54321')
+        self.policy=dict(self.policy,operating_configuration=cfg,
+            configuration_sha256=hashlib.sha256(n.canonical(cfg)).hexdigest())
+        self.previous=dict(self.policy,commit='1'*40)
+        with self.assertRaises(subprocess.CalledProcessError):self.review()
+    def test_changed_review_never_writes_preservation_receipt(self):
+        plan=self.review();plan['settings']['revision']=99
+        before=self.inventory()
+        with tempfile.TemporaryDirectory() as record:
+            with self.assertRaisesRegex(PermissionError,'changed after review'):
+                n.preserve_existing(self.policy,self.previous,ROOT,plan,Path(record))
+            self.assertEqual(list(Path(record).iterdir()),[])
+        self.assertEqual(before,self.inventory())
+    def test_unexpected_database_file_rejected(self):
+        (self.data/'unexpected.sqlite').touch()
+        with self.assertRaisesRegex(ValueError,'unexpected V2.3 namespace contents'):self.review()
