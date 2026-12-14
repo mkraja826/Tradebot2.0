@@ -173,7 +173,9 @@ def render_v23_bridge_unit(raw):
 def v23_previous_binding(policy):
     """Read-only verification of the immediately preceding signed V2.3."""
     from gold_release_registry import validate_v23_policy
-    previous=decode(bounded(POLICY,65536))
+    try:previous=decode(bounded(POLICY,65536))
+    except FileNotFoundError as exc:
+        raise PermissionError('previous signed Gold policy unavailable') from exc
     if previous.get('version')!=4 or previous.get('commit')==policy['commit']:
         raise PermissionError('distinct signed V2.3 predecessor required')
     validate_v23_policy(previous,previous['commit'],previous['manifest_sha256'])
