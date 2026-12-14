@@ -124,10 +124,13 @@ def manage(position: Position, market: MarketUpdate, *, tick: float,
     # Break-even uses caller-supplied actual/estimated round-trip costs per unit,
     # or the initial planning estimate if updated costs are absent.
     costs = p.costs_per_unit if market.costs_per_unit is None else market.costs_per_unit
-    if finite(costs) and costs >= 0 and best >= policy.breakeven_r * risk:
-        levels.append(position.fill + s * costs)
+    # Structural stops retain their outward buffer; cost break-even rounds
+    # toward profit to avoid leaving a fractional tick of modeled costs unpaid.
     round_stop = tick_floor if s == 1 else tick_ceil
     levels = [round_stop(v,tick) for v in levels]
+    if finite(costs) and costs >= 0 and best >= policy.breakeven_r * risk:
+        round_cost_stop = tick_ceil if s == 1 else tick_floor
+        levels.append(round_cost_stop(position.fill + s * costs,tick))
     valid = [v for v in levels if v > 0 and
              s*(v-position.current_stop) >= tick - 1e-8 and
              s*(market.mark-v) >= tick - 1e-8 and

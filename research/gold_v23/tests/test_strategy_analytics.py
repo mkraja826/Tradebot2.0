@@ -1,3 +1,4 @@
+from contextlib import closing
 import unittest, tempfile, sqlite3, json, threading
 from pathlib import Path
 from dataclasses import replace
@@ -41,7 +42,7 @@ class AnalyticsTests(unittest.TestCase):
     def report(self,**kw):
         return self.reader.report(**(dict(start=0,end=1000,as_of=1000)|kw))
     def mutate(self,statement,args=()):
-        with sqlite3.connect(self.path) as db: db.execute(statement,args)
+        with closing(sqlite3.connect(self.path)) as db, db: db.execute(statement,args)
     def test_empty_distinct_from_zero(self):
         r=self.report()
         self.assertEqual(r["status"],"no_records")
@@ -141,7 +142,7 @@ class AnalyticsTests(unittest.TestCase):
         self.assertFalse(p.exists())
     def test_foreign_and_account_scope(self):
         p=Path(self.tmp.name)/"foreign.sqlite"
-        with sqlite3.connect(p) as db: db.execute("CREATE TABLE unrelated(x)")
+        with closing(sqlite3.connect(p)) as db, db: db.execute("CREATE TABLE unrelated(x)")
         before=p.read_bytes()
         for reader in (sa.Analytics(p,**self.scope),sa.Analytics(self.path,**(self.scope|dict(account_id="other")))):
             with self.assertRaises(ValueError): reader.report(start=0,end=1000,as_of=1000)

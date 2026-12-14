@@ -1,3 +1,4 @@
+from contextlib import closing
 import tempfile, unittest, sqlite3, json, threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -94,7 +95,7 @@ class ControlTests(unittest.TestCase):
         with self.assertRaises(Invalid): Registry(self.path,**(self.scope|dict(account="other"))).snapshot()
     def test_existing_foreign_db_unchanged(self):
         p=Path(self.tmp.name)/"old.sqlite"
-        with sqlite3.connect(p) as db: db.execute("CREATE TABLE other(x)")
+        with closing(sqlite3.connect(p)) as db, db: db.execute("CREATE TABLE other(x)")
         before=p.read_bytes()
         foreign=Registry(p,**self.scope)
         with self.assertRaises(Invalid): foreign.snapshot()

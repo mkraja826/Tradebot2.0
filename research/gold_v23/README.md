@@ -351,3 +351,18 @@ Node/NodeJS unavailable; browser runtime and actual PIN acceptance pending.
 No deployment or production data changes. Live provider, inventory provisioning,
 historical persistent resource trends and engine-specific telemetry pending.
 Next: M24 independent strategy testing.
+
+M24 independent strategy validation: 110 new deterministic synthetic tests
+(18 per family, plus two Trend Pullback cost-rounding boundary cases).
+All six actual planners/managers exercised separately long and short across
+entry/risk economics, adaptive SL/TP, exit/ownership, costs/invalid evidence,
+regime/arbitration/allocation, profit retention, loss recovery and all five
+regime score priors. Two fractional-tick fee break-even tests initially
+failed; corrected Trend Pullback cost candidate rounding toward profit
+without changing structural buffer, thresholds or bracket feasibility checks.
+Baseline reproduced 16 SQLite ResourceWarnings from test fixture connection
+lifetimes; explicitly close connections while retaining transaction scopes.
+Final combined run 526/526, zero emitted ResourceWarnings (Python 3.13.5).
+See M24_TEST_REPORT.md for family-level results, methodology and limitations.
+No historical performance claim, production data changes or deployment.
+Next: M25 historical backtesting.

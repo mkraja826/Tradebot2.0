@@ -1,3 +1,4 @@
+from contextlib import closing
 import unittest, tempfile, sqlite3, threading
 from pathlib import Path
 from dataclasses import replace
@@ -37,7 +38,7 @@ class ReviewTests(unittest.TestCase):
         return self.reader.report(**(dict(start=0,end=1000,as_of=1000)|kw))
     def row(self,**kw): return self.report(**kw)["reviews"][0]
     def mutate(self,sql,args=()):
-        with sqlite3.connect(self.path) as db: db.execute(sql,args)
+        with closing(sqlite3.connect(self.path)) as db, db: db.execute(sql,args)
     def codes(self,r): return {w["code"] for w in r["warnings"]}
     def test_empty(self):
         r=self.report()
@@ -193,7 +194,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(r["exit_review"]["loss_classification"],"cost_erosion")
     def test_foreign_database_readonly(self):
         p=Path(self.tmp.name)/"foreign.sqlite"
-        with sqlite3.connect(p) as db: db.execute("CREATE TABLE unrelated(x)")
+        with closing(sqlite3.connect(p)) as db, db: db.execute("CREATE TABLE unrelated(x)")
         before=p.read_bytes()
         with self.assertRaises(ValueError):
             tr.Reviews(p,**self.scope).report(start=0,end=1000,as_of=1000)
