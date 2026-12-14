@@ -366,3 +366,18 @@ Final combined run 526/526, zero emitted ResourceWarnings (Python 3.13.5).
 See M24_TEST_REPORT.md for family-level results, methodology and limitations.
 No historical performance claim, production data changes or deployment.
 Next: M25 historical backtesting.
+
+M25 historical replay: historical_backtest.py and backtest_features.py provide
+independent demo-only XAUTUSD portfolios, chronological completed-bar inputs,
+next-open fills, risk and margin cap checks, conservative gaps and both-bracket
+resolution, native strategy SL/TP/exit proposals effective after close, explicit
+fee/spread/slippage/funding scenarios, realized P&L, MFE/MAE, sampled drawdown,
+profit factor, regime and cost summaries. Missing true trade-print tape means
+VWAP and ORB cannot be evaluated on candle-only data. No synthetic substitute.
+Existing archive inspected in mode=ro; 6,045 contiguous 5m bars, 17 simulated
+closed trades in baseline (11 pullback, six direct structure breakout).
+Swing/expansion produced no eligible trades. Separate doubled-cost sensitivity
+reported. See M25_BACKTEST_REPORT.md and M25_BACKTEST_SUMMARY.json for actual
+replay evidence, assumptions and limitations. 18 new tests and 526 previous
+tests passed together (544/544), zero emitted ResourceWarnings. No live adapter,
+production data changes, or deployment. Next: M26 walk-forward validation.
