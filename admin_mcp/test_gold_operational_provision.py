@@ -92,12 +92,18 @@ class ProvisionTests(unittest.TestCase):
         previous=dict(commit='1'*40,manifest_sha256='2'*64)
         self.policy.update(version=4,base_composite_commit='3'*40,base_manifest_sha256='4'*64)
         prior=self.releases/provision.release_name(previous['commit'])
-        prior.mkdir();self.gold['WorkingDirectory']=str(prior)
+        prior.mkdir();self.gold.update(WorkingDirectory=str(prior),ActiveState='inactive',SubState='dead',MainPID='0')
         namespace=self.root/'existing-v23';namespace.mkdir()
+        gate={'paused':True,'generation':7,'state_digest':'5'*64}
         with patch.object(provision.v23_namespace,'DATA',namespace), \
                 patch.object(provision,'v23_previous_binding',return_value=(previous,{})), \
+                patch.object(provision,'v23_upgrade_boundary',return_value=gate), \
                 patch.object(provision.v23_namespace,'reuse_plan',return_value={'mode':'reuse_existing'}) as reuse, \
-                patch.object(provision.v23_namespace,'plan') as initialize:
+                patch.object(provision.v23_namespace,'plan') as initialize, \
+                patch.object(provision.v23_namespace,'provision') as create, \
+                patch.object(provision.v23_namespace,'preserve_existing') as preserve, \
+                patch.object(provision.v23_namespace,'verify_config_access'), \
+                patch('gold_amendment_transition.verified_v23_predecessor',return_value=previous):
             plan=self.plan()
             reuse.assert_called_once_with(self.policy,previous,prior)
             initialize.assert_not_called()
@@ -107,13 +113,35 @@ class ProvisionTests(unittest.TestCase):
             self.assertEqual(transition['predecessor_commit'],previous['commit'])
             self.assertEqual(transition['predecessor_manifest'],previous['manifest_sha256'])
             self.assertEqual(transition['candidate_commit'],G)
-            self.assertFalse(transition['backend_transition_ready'])
-            with self.assertRaisesRegex(PermissionError,'deployment backend not yet integrated'):
-                self.apply(plan)
-            self.materialize.assert_not_called()
-            self.register.assert_not_called()
-            self.assertFalse(self.control.exists())
-            self.assertEqual(self.old.read_bytes(),b'prior-policy')
+            self.assertTrue(transition['backend_transition_ready'])
+            self.assertEqual(transition['predecessor_gate'],gate)
+            result=self.apply(plan)
+            self.materialize.assert_called_once_with(self.policy)
+            self.register.assert_called_once_with(G,GM)
+            create.assert_not_called()
+            preserve.assert_called_once()
+            self.assertEqual(preserve.call_args.args[:4],(self.policy,previous,prior,plan['v23_namespace']))
+            self.assertFalse(result['trading_authorized'])
+            self.assertFalse(result['engine_changed'])
+            self.assertEqual(self.old.read_bytes(),b'new-policy')
+
+    def test_upgrade_boundary_rejects_running_predecessor_and_changed_storage(self):
+        previous=dict(commit='1'*40,manifest_sha256='2'*64,patch_blobs={
+            'research/gold_v23/'+n:'3'*40 for n in
+            ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py')})
+        self.policy['patch_blobs']=dict(previous['patch_blobs'])
+        self.gold['WorkingDirectory']=str(self.releases/provision.release_name(previous['commit']))
+        with self.assertRaisesRegex(PermissionError,'stopped V2.3 predecessor'):
+            provision.v23_upgrade_boundary(self.policy,previous,self.gold)
+        self.gold.update(ActiveState='inactive',SubState='dead',MainPID='0')
+        with patch('gold_runtime_gate.EntryGate') as gate:
+            gate.return_value.observe.return_value={'paused':False}
+            with self.assertRaisesRegex(PermissionError,'paused V2.3 predecessor'):
+                provision.v23_upgrade_boundary(self.policy,previous,self.gold)
+            gate.return_value.observe.return_value={'paused':True}
+            self.policy['patch_blobs']['research/gold_v23/live_tape.py']='4'*40
+            with self.assertRaisesRegex(PermissionError,'persistent storage code differs'):
+                provision.v23_upgrade_boundary(self.policy,previous,self.gold)
 
     def test_v23_existing_namespace_rejects_wrong_selected_predecessor(self):
         previous=dict(commit='1'*40,manifest_sha256='2'*64)
