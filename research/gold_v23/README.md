@@ -90,5 +90,23 @@ M13 validation: 189 tests passed in a combined isolated run (25 arbitration +
 feature derivation, actual cost/venue provenance, persistent mode and position
 ownership, live execution integration and historical calibration remain pending.
 
-Next: M14 adaptive risk allocation, shared data adapters, persistent position
-ownership, replay and lifecycle integration tests; keep current V2.2 frozen.
+M14 Adaptive Risk Allocation: research-only XAUTUSD Delta India demo capital
+contract and explicit caller-provided equity-risk and available-margin fractions.
+Re-run M13, size only its selected enabled plan, preserve entry/SL/TP/strategy
+identity and never increase original contracts or change leverage. Base risk is
+min(shared dollar budget, equity * risk fraction). Six configurable strategy
+weights default to 1.0/0.9/0.85/0.7/0.7/0.8 in registry order. Score factor is
+0.25 + 0.75 * score/10000; ATR factor is prior/current clamped to 0.35..1,
+or 0.75 if prior ATR missing; wide spread halves the adjusted budget. Size
+is capped by fee-inclusive stop risk, original plan, venue quantity cap and
+available-margin fraction using simple notional/leverage plus cost reserve.
+Existing exposure/pending entry or non-demo context cannot yield allocation.
+If winner is unaffordable return a diagnostic, do not substitute another strategy.
+All inputs are caller-supplied, no live account verification; margin estimates
+are not exchange quotes, and actual losses may exceed modeled stop risk.
+Weights and multipliers are research defaults, not optimized parameters.
+
+M14 validation: 215 tests passed in a combined isolated run (26 new + 189 prior).
+No live integration or deployment. Next: M15 profit retention intelligence,
+shared data adapters, persistent ownership, replay and lifecycle integration;
+keep current V2.2 frozen.
