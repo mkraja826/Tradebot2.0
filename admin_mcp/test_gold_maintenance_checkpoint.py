@@ -148,7 +148,7 @@ class V23CheckpointTests(unittest.TestCase):
         self.v23=self.root/'v23';self.v23.mkdir(mode=0o700)
         self.scope=dict(account_id='123',product_id=777,environment='delta_india_demo',symbol='XAUTUSD')
         raw=json.dumps(self.scope,sort_keys=True,separators=(',',':'))
-        for name,app in zip(checkpoint_module.V23_JOURNALS,(0x47532833,0x47562319,0x47532354)):
+        for name,app in zip(checkpoint_module.V23_JOURNALS,(0x47532833,0x47562319,0x47532354,0x47563233)):
             path=self.v23/name
             with closing(sqlite3.connect(path)) as db,db:
                 db.execute('PRAGMA application_id='+str(app))
@@ -158,21 +158,27 @@ class V23CheckpointTests(unittest.TestCase):
                     db.execute('PRAGMA user_version=1')
                     db.execute('CREATE TABLE head(id,account,environment,symbol)')
                     db.execute("INSERT INTO head VALUES(1,'123','delta_india_demo','XAUTUSD')")
-                else:
+                elif name==checkpoint_module.V23_JOURNALS[2]:
                     db.execute('CREATE TABLE scope(value)');db.execute('INSERT INTO scope VALUES(?)',(raw,))
+                else:
+                    db.execute('PRAGMA user_version=1')
+                    db.execute('CREATE TABLE scope(id,account,environment,symbol)')
+                    db.execute("INSERT INTO scope VALUES(1,'123','delta_india_demo','XAUTUSD')")
+                    db.execute('CREATE TABLE learning(trade_id TEXT PRIMARY KEY)')
+                    db.execute("INSERT INTO learning VALUES('retained-trade')")
             path.chmod(0o600)
 
     def run_v23(self,**kw):
         args=dict(v23_source=self.v23,product_id=777);args.update(kw)
         return self.run_checkpoint(**args)
 
-    def test_six_files_preserved_and_verified_by_receipt(self):
+    def test_seven_files_preserved_and_verified_by_receipt(self):
         from gold_control_backend import verified_checkpoint
         from gold_control_client import binding,EFFECTS
         self.make_v23()
         paths=checkpoint_module.checkpoint_paths(self.src,self.v23)
         before={n:p.read_bytes() for n,p in paths.items()}
-        result=self.run_v23();self.assertEqual(result['files'],6)
+        result=self.run_v23();self.assertEqual(result['files'],7)
         root=self.dest/R
         manifest=json.loads((root/'manifest.json').read_bytes())
         self.assertEqual(manifest['version'],2)
@@ -221,4 +227,16 @@ class V23CheckpointTests(unittest.TestCase):
             return '0'*64 if path.name=='settings.sqlite' else original(path,deadline)
         with patch.object(checkpoint_module,'digest_file',side_effect=bad):
             with self.assertRaises(ValueError):self.run_v23()
+        self.assertEqual(list(self.dest.iterdir()),[])
+
+    def test_learning_scope_mismatch_blocks_checkpoint(self):
+        self.make_v23()
+        with closing(sqlite3.connect(self.v23/'v23-learning-operational.sqlite')) as db,db:
+            db.execute("UPDATE scope SET account='456'")
+        with self.assertRaisesRegex(PermissionError,'scope mismatch'):self.run_v23()
+        self.assertEqual(list(self.dest.iterdir()),[])
+
+    def test_learning_sidecar_blocks_checkpoint(self):
+        self.make_v23();(self.v23/'v23-learning-operational.sqlite-journal').touch()
+        with self.assertRaisesRegex(PermissionError,'sidecar'):self.run_v23()
         self.assertEqual(list(self.dest.iterdir()),[])
