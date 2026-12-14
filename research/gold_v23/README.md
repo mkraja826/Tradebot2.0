@@ -458,3 +458,13 @@ EXECUTION_BRIDGE_REVIEW.json. Raw authenticated broker normalization,
 exclusive runtime ownership, operational feed, M17/actual dashboard
 projection and deployment acceptance remain pending. RC.1 unchanged;
 no activation, exchange orders or deployment.
+
+Operational binding supplement: read-only DeltaDemo evidence normalization,
+linked fill replay, local ownership lease, completed archive/native allocation
+preview, persistent observed protective IDs and separate authenticated
+execution-journal projection. 638/638 tests passed (11 new +627 prior),
+zero ResourceWarnings. No real authenticated broker request or exchange
+mutation. Actual venue/ownership acceptance, native live management,
+M17/dashboard integration and cutover remain pending. See
+OPERATIONAL_BINDING_REPORT.md and OPERATIONAL_BINDING_REVIEW.json.
+No deployment or activation; original RC.1 and V2.2 unchanged.

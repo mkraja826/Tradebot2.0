@@ -1,0 +1,43 @@
+{
+  "statement": {
+    "version": "gold-v23-operational-binding.1",
+    "baseline_revision": "cf01bf202e36455bd498be4f816a573181d72d31",
+    "rc1_bundle_sha256": "1f20fa5459c627ea1f5cba3d1b885e2a7d9b9d914f06816e43f2a8994b1e3ed5",
+    "scope": "delta_india_demo:XAUTUSD:observation_only",
+    "files": [
+      {
+        "path": "research/gold_v23/broker_observation.py",
+        "bytes": 14809,
+        "sha256": "abc5b1874eb27b44fa4e971ce9f5b6e287ee2d7cc1bc2b12b8c740b1a2aa61f9"
+      },
+      {
+        "path": "research/gold_v23/operational_preview.py",
+        "bytes": 10216,
+        "sha256": "7093a8ea42597fa6e1d0452cb9f48b8f94f2b0d925f0749c7ba17ef437bb5ec9"
+      },
+      {
+        "path": "research/gold_v23/operational_projection.py",
+        "bytes": 6496,
+        "sha256": "8a08f7069b98e6378c5df5d4f7edc196fadd8ac98497e3bcc93a0e8cd5eb4c5c"
+      },
+      {
+        "path": "research/gold_v23/tests/test_operational_binding.py",
+        "bytes": 14095,
+        "sha256": "861c70f55bdff1e962861032266a68e62c7043c577a8562326e111e4d9befa5e"
+      },
+      {
+        "path": "research/gold_v23/OPERATIONAL_BINDING_REPORT.md",
+        "bytes": 5171,
+        "sha256": "8ac57d6ee6e41612032cc498e2d837707f5e72d6a4d2c9970f6cdcc50ff3d8c6"
+      }
+    ],
+    "tests_passed": 638,
+    "resource_warnings": 0,
+    "actual_authenticated_broker_verified": false,
+    "operational_execution_ready": false,
+    "deployment_authorized": false,
+    "signature_verified": false,
+    "orders_submitted": 0
+  },
+  "statement_sha256": "628d7fa6a7b81d42ed02bffd5939a0d85cc47158bedb001e2ec3b80164e896ac"
+}

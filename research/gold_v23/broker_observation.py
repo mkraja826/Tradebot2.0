@@ -1,0 +1,259 @@
+"""Read-only Delta Demo evidence normalization. No client creation or mutations."""
+from dataclasses import dataclass
+from decimal import Decimal
+from datetime import datetime
+from math import isfinite
+import time
+from .execution_contract import Scope,Snapshot,EntryReceipt,CloseEvidence,ReductionReceipt
+from .legacy_demo_transport import DEMO_ENDPOINT
+
+def dec(x):
+    if isinstance(x,bool):raise ValueError("invalid_number")
+    n=Decimal(str(x))
+    if not n.is_finite():raise ValueError("invalid_number")
+    return n
+
+def integer(x):
+    n=dec(x)
+    if n!=int(n):raise ValueError("fractional_contracts")
+    return int(n)
+
+def number(x):
+    n=float(dec(x))
+    if not isfinite(n):raise ValueError("invalid_number")
+    return n
+
+def stamp(x):
+    if not isinstance(x,str):raise ValueError("timestamp_required")
+    t=datetime.fromisoformat(x.replace("Z","+00:00"))
+    if t.tzinfo is None:raise ValueError("timezone_required")
+    return t.timestamp()
+
+def warn(code):return dict(code=code,severity="warning")
+
+def page(fetch,pid,limit=5):
+    rows=[];cursor=None;seen=set()
+    for _ in range(limit):
+        x=fetch(pid,cursor)
+        batch=x["result"];meta=x["meta"]
+        if not isinstance(batch,list) or not isinstance(meta,dict):raise ValueError("invalid_page")
+        for row in batch:
+            if not isinstance(row,dict) or integer(row["product_id"])!=pid:raise ValueError("wrong_product_row")
+            rows.append(row)
+        cursor=meta.get("after")
+        if cursor is None or cursor=="":return rows,True
+        if not isinstance(cursor,str) or cursor in seen:raise ValueError("invalid_cursor")
+        seen.add(cursor)
+    return rows,False
+
+@dataclass(frozen=True)
+class Seed:
+    client_id:str
+    anchor:int
+    side:int
+    contracts:int
+    stop:float
+    target:float
+    # Prior verified protective IDs and durable reduce-only command client IDs.
+    protective_ids:tuple=()
+    reduction_clients:tuple=()
+
+@dataclass(frozen=True)
+class FundingEvidence:
+    scope:Scope
+    entry_id:str
+    paid_usd:float
+    through:int
+    complete:bool
+    source:str
+    def valid(self,scope,seed,now,last_fill):
+        return (self.scope==scope and self.entry_id==seed.client_id and self.complete is True
+            and type(self.through) is int and last_fill<=self.through<=now
+            and isinstance(self.source,str) and bool(self.source.strip())
+            and isfinite(number(self.paid_usd)))
+
+@dataclass(frozen=True)
+class Observation:
+    snapshot:Snapshot|None
+    entry:EntryReceipt|None
+    close:CloseEvidence|None
+    reduction:ReductionReceipt|None
+    warnings:tuple
+    fill_chain_complete:bool=False
+    source:str="delta_demo_read_only"
+    execution_effect:str="none"
+
+def order_qty(r,pid,side,reduce):
+    if integer(r["product_id"])!=pid or r["side"]!=side or r["reduce_only"] is not reduce:
+        raise ValueError("order_scope_mismatch")
+    q,left=integer(r["size"]),integer(r["unfilled_size"])
+    if q<=0 or not 0<=left<=q:raise ValueError("invalid_order_quantity")
+    state=r["state"]
+    if state not in ("closed","cancelled","canceled") or state=="closed" and left:
+        raise ValueError("nonterminal_order")
+    oid=r["id"]
+    if type(oid) is not int or oid<=0:raise ValueError("invalid_order_id")
+    return oid,q-left
+
+def replay(scope,seed,entry,reductions,fills,*,now):
+    """Replay from a previously verified flat anchor, never from arbitrary fills.
+
+    Funding is deliberately separate: fills alone do not establish settlement.
+    """
+    pid=scope.product_id;side="buy" if seed.side==1 else "sell";opp="sell" if seed.side==1 else "buy"
+    oid,qty=order_qty(entry,pid,side,False)
+    if entry.get("client_order_id")!=seed.client_id or integer(entry["size"])!=seed.contracts:
+        raise ValueError("entry_receipt_mismatch")
+    if dec(entry["bracket_stop_loss_price"])!=dec(seed.stop) or dec(entry["bracket_take_profit_price"])!=dec(seed.target):
+        raise ValueError("initial_bracket_mismatch")
+    allowed={};clients={}
+    for r in reductions:
+        rid,n=order_qty(r,pid,opp,True)
+        if rid==oid or rid in allowed:raise ValueError("duplicate_reduction")
+        cid=r.get("client_order_id")
+        if rid not in seed.protective_ids and cid not in seed.reduction_clients:
+            raise ValueError("unowned_reduction")
+        allowed[rid]=n
+        if cid in seed.reduction_clients:
+            if cid in clients:raise ValueError("duplicate_reduction_client")
+            clients[cid]=rid
+    ordered=[];seen=set()
+    for f in fills:
+        t=stamp(f["created_at"])
+        if t<seed.anchor:continue
+        if not seed.anchor<t<=now:raise ValueError("ambiguous_fill_time")
+        fid=f["id"]
+        if isinstance(fid,bool) or not isinstance(fid,(str,int)) or not str(fid) or str(fid) in seen:
+            raise ValueError("duplicate_or_invalid_fill")
+        seen.add(str(fid));ordered.append((t,f))
+    ordered.sort(key=lambda x:x[0])
+    if any(a[0]==b[0] for a,b in zip(ordered,ordered[1:])):raise ValueError("ambiguous_fill_order")
+    q=filled=exited=0;entry_value=exit_value=entry_fee=exit_fee=Decimal(0)
+    counts={k:0 for k in allowed}
+    for _,f in ordered:
+        if integer(f["product_id"])!=pid or f["settling_asset_symbol"]!="USD":raise ValueError("fill_currency_or_scope")
+        n=integer(f["size"]);px=dec(f["price"]);fee=dec(f["commission"]);rid=integer(f["order_id"])
+        if n<=0 or px<=0 or fee<0:raise ValueError("invalid_fill_economics")
+        if rid==oid and f["side"]==side and not exited:
+            q+=n;filled+=n;entry_value+=n*px;entry_fee+=fee
+        elif rid in allowed and f["side"]==opp and filled==qty and n<=q:
+            q-=n;exited+=n;exit_value+=n*px;exit_fee+=fee;counts[rid]+=n
+        else:raise ValueError("unattributed_fill")
+        if integer(f["meta_data"]["new_position"]["size"])!=seed.side*q:raise ValueError("fill_chain_mismatch")
+    if filled!=qty or counts!=allowed:raise ValueError("fill_quantity_mismatch")
+    avg=entry_value/filled if filled else None
+    if avg is not None and abs(avg-dec(entry["average_fill_price"]))>Decimal("0.00000001"):raise ValueError("entry_average_mismatch")
+    receipt=EntryReceipt(scope,seed.client_id,oid,True,filled,float(avg) if avg is not None else None,float(entry_fee) if filled else None)
+    return dict(receipt=receipt,signed_size=seed.side*q,entry_average=float(avg) if avg is not None else None,
+        last_fill=ordered[-1][0] if ordered else seed.anchor,exited=exited,average_exit=float(exit_value/exited) if exited else None,exit_fee=float(exit_fee),reductions={c:allowed[rid] for c,rid in clients.items()})
+
+class Collector:
+    """Requires a caller-created existing authenticated DeltaDemo client.
+
+    Reads wallet/product/positions/orders/fills/ticker only. No private key
+    access, leverage setter or generic mutation interface is exposed.
+    """
+    def __init__(self,broker,scope,*,clock=time.time):
+        from recover_trading.broker import DeltaDemo,DEMO_API
+        if type(broker) is not DeltaDemo or DEMO_API!=DEMO_ENDPOINT or not isinstance(scope,Scope) or not scope.valid():
+            raise ValueError("demo_client_scope_required")
+        self.broker=broker;self.scope=scope;self.clock=clock
+    def collect(self,*,seed=None,leverage=None,funding_paid=None,pending_reduction=None):
+        # leverage/funding must be supplied from independently checked
+        # venue evidence; do not silently assume 20x or zero funding.
+        try:return self._collect(seed,leverage,funding_paid,pending_reduction)
+        except Exception:
+            return Observation(None,None,None,None,(warn("broker_evidence_unavailable"),))
+    def _collect(self,seed,leverage,funding_paid,pending_reduction):
+        from recover_trading.broker import DeltaDemo,DEMO_API
+        b=self.broker;s=self.scope;pid=s.product_id
+        if type(b) is not DeltaDemo or DEMO_API!=DEMO_ENDPOINT:raise ValueError("demo_endpoint_changed")
+        start=self.clock()
+        wallet=b.wallet()
+        w=[x for x in wallet["result"] if x.get("asset_symbol")=="USD"]
+        if len(w)!=1 or str(w[0].get("user_id"))!=s.account_id:raise ValueError("wrong_account")
+        p=b.product(s.symbol)
+        if (p.get("symbol")!=s.symbol or p.get("id")!=pid or p.get("contract_unit_currency")!="XAUT"
+            or p.get("settling_asset",{}).get("symbol")!="USD" or p.get("quoting_asset",{}).get("symbol")!="USD"
+            or p.get("notional_type")!="vanilla"):raise ValueError("unsupported_product")
+        # Net equity metadata, not wallet balance mislabeled as equity.
+        equity=number(wallet["meta"]["net_equity"]);available=number(w[0]["available_balance"])
+        tick=number(p["tick_size"]);units=number(p["contract_value"])
+        if leverage is None:raise ValueError("leverage_evidence_required")
+        rows=b.positions(pid);rows=[rows] if isinstance(rows,dict) else rows
+        if not isinstance(rows,list) or any(integer(r["product_id"])!=pid for r in rows):raise ValueError("invalid_positions")
+        live=[r for r in rows if integer(r["size"])]
+        if len(live)>1:raise ValueError("multiple_positions")
+        pos=live[0] if live else None
+        q=integer(pos["size"]) if pos else 0
+        if pos and pos.get("margin_mode")!="isolated":raise ValueError("isolated_margin_required")
+        orders,complete=page(b.active_orders_page,pid)
+        if not complete:raise ValueError("incomplete_orders")
+        ids=[r["id"] for r in orders]
+        if any(type(x) is not int or x<=0 for x in ids) or len(ids)!=len(set(ids)):raise ValueError("invalid_active_order_ids")
+        receipt=close=reduction=None;chain=False;warnings=[];entry_id=None
+        if seed is not None:
+            if not isinstance(seed,Seed) or seed.side not in (-1,1) or type(seed.anchor) is not int or seed.anchor<=0 or seed.anchor>start:raise ValueError("invalid_seed")
+            entry=b.order(seed.client_id)
+            reductions=[]
+            for cid in seed.reduction_clients:
+                r=b.order(cid)
+                if r.get("client_order_id")!=cid:raise ValueError("reduction_receipt_mismatch")
+                reductions.append(r)
+            fills,full=page(lambda product,after:b.fills_page(product,after,start_time_us=seed.anchor*1000000),pid)
+            if not full:raise ValueError("incomplete_fill_history")
+            # Only previously observed protective IDs may be resolved by numeric GET.
+            present={integer(f["order_id"]) for f in fills}
+            for rid in seed.protective_ids:
+                if rid in present:
+                    r=b._request("GET","/v2/orders/"+str(rid),auth=True)
+                    if r.get("id")!=rid:raise ValueError("protective_receipt_mismatch")
+                    reductions.append(r)
+            replayed=replay(s,seed,entry,reductions,fills,now=self.clock())
+            if replayed["signed_size"]!=q:raise ValueError("current_size_mismatch")
+            receipt=replayed["receipt"];chain=True
+            if q:
+                if abs(dec(pos["entry_price"])-dec(replayed["entry_average"]))>Decimal("0.00000001") or not seed.anchor<=stamp(pos["created_at"])<=self.clock():raise ValueError("position_lineage_mismatch")
+                entry_id=seed.client_id
+            elif receipt.filled and not orders:
+                if not isinstance(funding_paid,FundingEvidence) or not funding_paid.valid(s,seed,self.clock(),replayed["last_fill"]):
+                    warnings.append(warn("funding_settlement_unverified"))
+                else:close=CloseEvidence(s,seed.client_id,receipt.filled,replayed["average_exit"],replayed["exit_fee"],number(funding_paid.paid_usd),True)
+            if pending_reduction in replayed["reductions"]:
+                reduction=ReductionReceipt(s,pending_reduction,True,replayed["reductions"][pending_reduction],True)
+        elif q:
+            # Never synthesize an entry ID for someone else's position.
+            return Observation(None,None,None,None,(warn("unowned_broker_position"),))
+        # A second exposure read detects obvious races; not an atomic venue snapshot.
+        again=b.positions(pid);again=[again] if isinstance(again,dict) else again
+        def position_identity(rs):
+            if not isinstance(rs,list):raise ValueError("invalid_positions")
+            return sorted((integer(r["product_id"]),integer(r["size"]),str(r.get("entry_price")),str(r.get("created_at")),str(r.get("margin_mode"))) for r in rs)
+        if position_identity(again)!=position_identity(rows):raise ValueError("position_changed_during_read")
+        again_orders,done=page(b.active_orders_page,pid)
+        if not done or sorted(again_orders,key=lambda r:r["id"])!=sorted(orders,key=lambda r:r["id"]):raise ValueError("orders_changed_during_read")
+        w2=[x for x in b.wallet()["result"] if x.get("asset_symbol")=="USD"]
+        if len(w2)!=1 or str(w2[0].get("user_id"))!=s.account_id:raise ValueError("wallet_owner_changed")
+        t=b.ticker(s.symbol);end=self.clock()
+        if end-start>30 or end<start or t.get("symbol")!=s.symbol or t.get("product_id")!=pid or type(t.get("timestamp")) is not int or not 0<=int(end*1000000)-t["timestamp"]<=30000000:
+            raise ValueError("quote_stale_or_wrong_scope")
+        legs={};other=0;pending=False
+        for r in orders:
+            kind=r.get("stop_order_type")
+            if (q and kind in ("stop_loss_order","take_profit_order") and kind not in legs and r.get("state")=="pending"
+                and r.get("reduce_only") is True and r.get("stop_trigger_method")=="mark_price"
+                and r.get("side")==("sell" if q>0 else "buy") and integer(r["size"])==abs(q) and integer(r["unfilled_size"])==abs(q)):
+                legs[kind]=r
+            else:
+                other+=1;pending|=r.get("reduce_only") is False
+        sl=legs.get("stop_loss_order");tp=legs.get("take_profit_order")
+        snap=Snapshot(s,int(end),number(t["mark_price"]),tick,units,equity,available,number(leverage),q,
+            entry_id=entry_id,fill=number(pos["entry_price"]) if pos else None,
+            stop=number(sl["stop_price"]) if sl else None,target=number(tp["stop_price"]) if tp else None,
+            stop_id=sl["id"] if sl else None,target_id=tp["id"] if tp else None,
+            bracket_size=abs(q) if sl and tp else 0,pending_entry=pending,orders_complete=True,position_complete=True,
+            other_orders=other,bid=number(t["quotes"]["best_bid"]),ask=number(t["quotes"]["best_ask"]),
+            mark_triggered=bool(sl and tp),reduce_only_legs=bool(sl and tp))
+        if not snap.valid(s,int(end)):raise ValueError("normalized_snapshot_invalid")
+        if q and not snap.protected():warnings.append(warn("protective_coverage_unverified"))
+        return Observation(snap,receipt,close,reduction,tuple(warnings),chain)
