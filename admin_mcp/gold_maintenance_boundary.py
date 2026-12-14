@@ -18,8 +18,8 @@ from gold_maintenance_checkpoint import SOURCE,JOURNALS,validate_source
 
 LOCK_ROOT=Path("/var/lib/recover-trading/gold-v2-locks")
 
-def writable_handles(source,proc=Path("/proc")):
-    ids={(s.st_dev,s.st_ino) for s in ((source/n).stat() for n in JOURNALS)}
+def writable_handles(source,proc=Path("/proc"),*,names=JOURNALS):
+    ids={(s.st_dev,s.st_ino) for s in ((source/n).stat() for n in names)}
     for p in proc.iterdir():
         if not p.name.isdigit():continue
         try:

@@ -45,10 +45,10 @@ def evidence_process(package_dir,source,env,owner,group,*,current_flat_only=Fals
 
 def providers():
     from gold_release_registry import (Registry,OperationalReview,POLICY,BASE_ROOT,
-        STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode,current_exposure_policy)
+        STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode,current_exposure_policy,transition_prior)
     from gold_runtime_gate import EntryGate,ROOT
     from gold_control_backend import Backend,RuntimeAdapter,RuntimeObservation
-    from gold_maintenance_boundary import maintenance,current_flat_evidence,flat_evidence
+    from gold_maintenance_boundary import maintenance,current_flat_evidence,flat_evidence,writable_handles
     from gold_reporting_session import ReportingSession
     from gold_readonly_adapter import ReadOnlyAdapter
     from gold_release_switch import unit_state,BASELINE,release_name
@@ -88,8 +88,15 @@ def providers():
         return evidence_process(target,SOURCE,env,owner,service.pw_gid,current_flat_only=current_flat_only)
     current_only=current_exposure_policy(p)
     def boundary():
+        def scan(source):
+            if writable_handles(source):return True
+            if p.get('version')==4 and 'predecessor' in p:
+                from gold_maintenance_checkpoint import V23_SOURCE,V23_JOURNALS,validate_v23_source
+                validate_v23_source(V23_SOURCE,owner)
+                return writable_handles(V23_SOURCE,names=V23_JOURNALS)
+            return False
         return maintenance(account=account,owner=owner,
-            probe=lambda:evidence(current_flat_only=current_only),
+            probe=lambda:evidence(current_flat_only=current_only),scan=scan,
             evidence_check=current_flat_evidence if current_only else flat_evidence)
     amendment=p if p.get('version') in (3,4) else None
     reporting=ReportingSession(runtime,evidence,amendment_policy=amendment)
@@ -97,7 +104,7 @@ def providers():
         maintenance=boundary,runtime=runtime,registry=registry,probe=evidence,review=review,reporting=reporting,amendment_policy=amendment,
         current_probe=(lambda:evidence(current_flat_only=True)) if current_only else None)
     readonly=ReadOnlyAdapter(p['commit'],p['manifest_sha256'],evidence)
-    baseline=BASELINE if amendment is None else amendment['base_release']
+    baseline=BASELINE if amendment is None else release_name(transition_prior(amendment)[0])
     backend=Backend(RoutedAdapter(adapter,readonly,lambda:unit_state().get('WorkingDirectory')==str(BASE_ROOT/baseline)),
                    gate.root/'receipts.sqlite')
     backend.reporting=reporting

@@ -88,6 +88,72 @@ class ProvisionTests(unittest.TestCase):
             return dict(self.other)
         with patch.object(provision,'unit_state',side_effect=state):
             self.assertFalse(self.plan()['target_present'])
+    def test_v23_upgrade_plan_distinguishes_integrity_base_and_immediate_predecessor(self):
+        previous=dict(commit='1'*40,manifest_sha256='2'*64)
+        self.policy.update(version=4,base_composite_commit='3'*40,base_manifest_sha256='4'*64)
+        prior=self.releases/provision.release_name(previous['commit'])
+        prior.mkdir();self.gold.update(WorkingDirectory=str(prior),ActiveState='inactive',SubState='dead',MainPID='0')
+        namespace=self.root/'existing-v23';namespace.mkdir()
+        gate={'paused':True,'generation':7,'state_digest':'5'*64}
+        with patch.object(provision.v23_namespace,'DATA',namespace), \
+                patch.object(provision,'v23_previous_binding',return_value=(previous,{})), \
+                patch.object(provision,'v23_upgrade_boundary',return_value=gate), \
+                patch.object(provision.v23_namespace,'reuse_plan',return_value={'mode':'reuse_existing'}) as reuse, \
+                patch.object(provision.v23_namespace,'plan') as initialize, \
+                patch.object(provision.v23_namespace,'provision') as create, \
+                patch.object(provision.v23_namespace,'preserve_existing') as preserve, \
+                patch.object(provision.v23_namespace,'verify_config_access'), \
+                patch('gold_amendment_transition.verified_v23_predecessor',return_value=previous):
+            plan=self.plan()
+            reuse.assert_called_once_with(self.policy,previous,prior)
+            initialize.assert_not_called()
+            self.assertEqual(plan['v23_namespace']['mode'],'reuse_existing')
+            transition=plan['v23_transition']
+            self.assertEqual(transition['integrity_base_commit'],'3'*40)
+            self.assertEqual(transition['predecessor_commit'],previous['commit'])
+            self.assertEqual(transition['predecessor_manifest'],previous['manifest_sha256'])
+            self.assertEqual(transition['candidate_commit'],G)
+            self.assertTrue(transition['backend_transition_ready'])
+            self.assertEqual(transition['predecessor_gate'],gate)
+            result=self.apply(plan)
+            self.materialize.assert_called_once_with(self.policy)
+            self.register.assert_called_once_with(G,GM)
+            create.assert_not_called()
+            preserve.assert_called_once()
+            self.assertEqual(preserve.call_args.args[:4],(self.policy,previous,prior,plan['v23_namespace']))
+            self.assertFalse(result['trading_authorized'])
+            self.assertFalse(result['engine_changed'])
+            self.assertEqual(self.old.read_bytes(),b'new-policy')
+
+    def test_upgrade_boundary_rejects_running_predecessor_and_changed_storage(self):
+        previous=dict(commit='1'*40,manifest_sha256='2'*64,patch_blobs={
+            'research/gold_v23/'+n:'3'*40 for n in
+            ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py')})
+        self.policy['patch_blobs']=dict(previous['patch_blobs'])
+        self.gold['WorkingDirectory']=str(self.releases/provision.release_name(previous['commit']))
+        with self.assertRaisesRegex(PermissionError,'stopped V2.3 predecessor'):
+            provision.v23_upgrade_boundary(self.policy,previous,self.gold)
+        self.gold.update(ActiveState='inactive',SubState='dead',MainPID='0')
+        with patch('gold_runtime_gate.EntryGate') as gate:
+            gate.return_value.observe.return_value={'paused':False}
+            with self.assertRaisesRegex(PermissionError,'paused V2.3 predecessor'):
+                provision.v23_upgrade_boundary(self.policy,previous,self.gold)
+            gate.return_value.observe.return_value={'paused':True}
+            self.policy['patch_blobs']['research/gold_v23/live_tape.py']='4'*40
+            with self.assertRaisesRegex(PermissionError,'persistent storage code differs'):
+                provision.v23_upgrade_boundary(self.policy,previous,self.gold)
+
+    def test_v23_existing_namespace_rejects_wrong_selected_predecessor(self):
+        previous=dict(commit='1'*40,manifest_sha256='2'*64)
+        self.policy.update(version=4,base_composite_commit='3'*40,base_manifest_sha256='4'*64)
+        namespace=self.root/'existing-v23';namespace.mkdir()
+        with patch.object(provision.v23_namespace,'DATA',namespace), \
+                patch.object(provision,'v23_previous_binding',return_value=(previous,{})), \
+                patch.object(provision.v23_namespace,'reuse_plan') as reuse:
+            with self.assertRaisesRegex(PermissionError,'recognized stable Gold runtime required'):
+                self.plan()
+            reuse.assert_not_called()
+
     def test_moving_gold_is_not_a_stable_plan(self):
         self.gold['ControlPID']='456'
         with self.assertRaises(PermissionError):self.plan()
@@ -186,5 +252,46 @@ class MaterializeTests(unittest.TestCase):
         f=self.fixture;self.original(f.p);path=self.target/'recover_trading/other.py';path.write_bytes(b'corrupt')
         with self.assertRaises(ValueError):self.original(f.p)
         self.assertEqual(path.read_bytes(),b'corrupt')
+
+
+class V23DashboardUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name);self.bridge=self.root/'bridge';self.bridge.mkdir()
+        self.units=self.root/'units';self.units.mkdir()
+        self.old={'commit':'1'*40};self.new={'commit':'2'*40}
+        self.payload={source:b'V23_PACKAGE=None\n# signed source\n'
+                      for source,_ in provision.V23_DASHBOARD_SOURCES.values()}
+        self.unit=self.units/'recover-strategy-policy-bridge.service'
+        self.unit.write_bytes(b'[Service]\n')
+        for name,value in dict(BRIDGE_DIR=self.bridge,SYSTEMD=self.units,
+                               BASE_ROOT=self.root/'releases',trusted=lambda p:p,
+                               bounded=lambda p,limit:p.read_bytes(),
+                               BRIDGE_UNIT_BASE_SHA=provision.package._sha(self.unit.read_bytes())).items():
+            p=patch.object(provision,name,value);p.start();self.addCleanup(p.stop)
+        for name,(source,_) in provision.V23_DASHBOARD_SOURCES.items():
+            (self.bridge/name).write_bytes(provision.render_v23_dashboard_source(self.payload[source],self.old['commit']))
+    def test_exact_previous_signed_dashboard_is_accepted(self):
+        with patch.object(provision,'v23_previous_binding',return_value=(self.old,self.payload)) as previous:
+            overlay=provision.v23_dashboard_files(self.payload,self.new)
+        previous.assert_called_once_with(self.new)
+        for name,(source,_) in provision.V23_DASHBOARD_SOURCES.items():
+            self.assertEqual(overlay[self.bridge/name],provision.render_v23_dashboard_source(self.payload[source],self.new['commit']))
+            self.assertEqual((self.bridge/name).read_bytes(),provision.render_v23_dashboard_source(self.payload[source],self.old['commit']))
+    def test_unknown_bridge_bytes_are_rejected(self):
+        (self.bridge/'policy_bridge.py').write_bytes(b'unsigned modification')
+        with patch.object(provision,'v23_previous_binding',return_value=(self.old,self.payload)):
+            with self.assertRaisesRegex(PermissionError,'dashboard bridge differs'):
+                provision.v23_dashboard_files(self.payload,self.new)
+    def test_missing_or_unverified_predecessor_is_rejected(self):
+        with patch.object(provision,'v23_previous_binding',side_effect=PermissionError('previous binding unverified')):
+            with self.assertRaisesRegex(PermissionError,'previous binding unverified'):
+                provision.v23_dashboard_files(self.payload,self.new)
+    def test_already_current_does_not_require_previous_binding(self):
+        for name,(source,_) in provision.V23_DASHBOARD_SOURCES.items():
+            (self.bridge/name).write_bytes(provision.render_v23_dashboard_source(self.payload[source],self.new['commit']))
+        with patch.object(provision,'v23_previous_binding') as previous:
+            provision.v23_dashboard_files(self.payload,self.new)
+            previous.assert_not_called()
 
 if __name__=='__main__':unittest.main()

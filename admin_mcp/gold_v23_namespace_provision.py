@@ -38,6 +38,87 @@ for n in ('v23-execution-operational.sqlite','settings.sqlite','v23-tape-operati
 print(json.dumps(state,sort_keys=True))
 """
 
+
+# Use read-only connections rather than Journal/Tape constructors, which take
+# write transactions. Registry.snapshot uses its existing scope-checked reader.
+READ_EXISTING="""import json,sqlite3,sys
+from pathlib import Path
+from contextlib import closing
+sys.path.insert(0,sys.argv[1])
+from research.gold_v23.operational_entry import config_value
+from research.gold_v23.execution_contract import canonical
+from research.gold_v23.demo_execution import APP_ID as EXEC_ID
+from research.gold_v23.live_tape import APP_ID as TAPE_ID
+from research.gold_v23.strategy_control import Registry
+scope,_=config_value(json.load(sys.stdin))
+root=Path(sys.argv[2])
+for name,app,query in (
+    ('v23-execution-operational.sqlite',EXEC_ID,'SELECT scope FROM state WHERE id=1'),
+    ('v23-tape-operational.sqlite',TAPE_ID,'SELECT value FROM scope'),
+    ('settings.sqlite',None,None)):
+    with closing(sqlite3.connect((root/name).as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
+        db.execute('PRAGMA query_only=ON')
+        if db.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:
+            raise ValueError('existing database integrity failed')
+        if app is not None and (db.execute('PRAGMA application_id').fetchone()[0]!=app
+                or db.execute(query).fetchall()!=[(canonical(scope.__dict__),)]):
+            raise ValueError('existing database scope mismatch')
+state=Registry(root/'settings.sqlite',account=scope.account_id,
+    environment=scope.environment,symbol=scope.symbol).snapshot()
+print(json.dumps(state,sort_keys=True))
+"""
+
+
+def reuse_plan(policy,previous,source):
+    """Review the existing namespace; never create, migrate or reset it.
+
+    Caller must verify the immediate predecessor's signed policy, full source
+    inventory and exclusive maintenance boundary before using this plan to
+    provision a release. This function grants no deployment authority.
+    """
+    raw=configuration(policy)
+    if (previous.get('version')!=4 or previous.get('commit')==policy.get('commit')
+            or configuration(previous)!=raw):
+        raise PermissionError('distinct V2.3 predecessor with identical configuration required')
+    owner=pwd.getpwnam('recovertrading')
+    root_directory(DATA.parent)
+    info=DATA.lstat()
+    if (DATA.resolve()!=DATA or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid!=owner.pw_uid or info.st_gid!=owner.pw_gid
+            or stat.S_IMODE(info.st_mode)!=0o700):
+        raise PermissionError('existing private V2.3 namespace required')
+    verify_files(DATA,owner)
+    verify_config_access(policy)
+    acl=acl_snapshot(owner)
+    def identities():
+        return {name:[(DATA/name).stat().st_dev,(DATA/name).stat().st_ino] for name in NAMES}
+    before=identities()
+    state=child(READ_EXISTING,[source,DATA],owner,payload=raw)
+    settings=state.get('settings',{})
+    modes=validate_modes(dict(revision=state.get('revision'),
+                              modes={k:v['mode'] for k,v in settings.items()}))
+    if any(type(v.get('risk_percent')) is not int or not 1<=v['risk_percent']<=100
+           for v in settings.values()):
+        raise ValueError('existing strategy risk settings invalid')
+    verify_files(DATA,owner)
+    if identities()!=before:raise PermissionError('namespace identity changed during review')
+    return dict(namespace=str(DATA),namespace_present=True,mode='reuse_existing',
+        owner=owner.pw_uid,group=owner.pw_gid,namespace_identity=[info.st_dev,info.st_ino],
+        database_names=list(NAMES),database_identities=before,
+        configuration_sha256=hashlib.sha256(raw).hexdigest(),acl_before=acl,
+        settings=state,modes=modes)
+
+
+def preserve_existing(policy,previous,source,expected,record):
+    """Record exact preservation, never write the existing databases or ACL."""
+    if reuse_plan(policy,previous,source)!=expected:
+        raise PermissionError('existing V2.3 namespace changed after review')
+    from consolidated_staging import _private_write,_sync_dir
+    _private_write(record/'v23-namespace-reuse.json',canonical(expected))
+    _sync_dir(record)
+    return expected['settings']
+
+
 def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
 

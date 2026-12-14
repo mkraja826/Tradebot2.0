@@ -170,16 +170,66 @@ def render_v23_bridge_unit(raw):
     if raw.endswith(suffix) and package._sha(raw[:-len(suffix)])==BRIDGE_UNIT_BASE_SHA:return raw
     raise PermissionError('existing policy bridge unit differs from reviewed baseline')
 
+def v23_previous_binding(policy):
+    """Read-only verification of the immediately preceding signed V2.3."""
+    if type(policy.get("predecessor")) is not dict:
+        raise PermissionError("signed immediate V2.3 predecessor required")
+    from gold_release_registry import validate_v23_policy
+    try:previous=decode(bounded(POLICY,65536))
+    except FileNotFoundError as exc:
+        raise PermissionError('previous signed Gold policy unavailable') from exc
+    if previous.get('version')!=4 or previous.get('commit')==policy['commit']:
+        raise PermissionError('distinct signed V2.3 predecessor required')
+    validate_v23_policy(previous,previous['commit'],previous['manifest_sha256'])
+    validate_v23_policy(policy,policy['commit'],policy['manifest_sha256'])
+    for field in ('base_release','base_manifest_sha256','base_composite_commit',
+                  'configuration_sha256','operating_configuration'):
+        if previous[field]!=policy[field]:
+            raise PermissionError('V2.3 predecessor configuration or base differs')
+    q=decode(bounded(ADMIN_BINDING_POLICY,4096))
+    if (type(q) is not dict or set(q)!={'version','admin_commit','sequence','admin_manifest_sha256'}
+            or type(q['version']) is not int or q['version']!=1):
+        raise ValueError('exact previous Admin envelope policy required')
+    ac=package._revision(q['admin_commit']);seq=package._sequence(q['sequence'])
+    md=hex_value(q['admin_manifest_sha256'],64)
+    expected=dict(commit=previous['commit'],manifest_sha256=previous['manifest_sha256'],
+        admin_commit=ac,admin_manifest_sha256=md,sequence=seq)
+    if policy.get('predecessor')!=expected:
+        raise PermissionError('signed immediate predecessor binding differs from installed policy')
+    bundle=release.CONSOLIDATED_CANDIDATES/ac
+    key=bounded(release.KEYS/'release.pub',32)
+    report,bound=bound_policy(bundle,ac,seq,public_key=key)
+    if (report.get('signature_verified') is not True or
+            report.get('manifest_sha256')!=md or bound!=previous):
+        raise PermissionError('previous Admin binding unverified')
+    registered=Registry(ROOT).inspect(previous['commit'],previous['manifest_sha256'])
+    if any(registered.get(k) is not True for k in ('integrity_verified','signature_verified','registered')):
+        raise PermissionError('previous Gold registration unverified')
+    prior=BASE_ROOT/release_name(previous['commit'])
+    verify_target(prior,previous)
+    observed=unit_state(UNIT)
+    if observed.get('WorkingDirectory')!=str(prior) or observed.get('ControlPID')!='0':
+        raise PermissionError('exact stable V2.3 predecessor required')
+    payload=package.verified_bootstrap_payload(package._read(bundle/'bootstrap.tar.gz'),ac)
+    return previous,payload
+
+
 def v23_dashboard_files(payload,policy):
     # Existing unit arguments and PIN-aware backend are unchanged. The signed
     # launcher and bridge are rendered with the exact verified release path.
-    files={}
+    files={};prior=None
     for name,(source,baseline) in V23_DASHBOARD_SOURCES.items():
         target=BRIDGE_DIR/name
         raw=render_v23_dashboard_source(payload[source],policy['commit'])
         old=file_state(target)
-        if old is None or old['sha256'] not in (baseline,package._sha(raw)):
+        if old is None:
             raise PermissionError('dashboard bridge differs from reviewed baseline')
+        if old['sha256'] not in (baseline,package._sha(raw)):
+            if prior is None:prior=v23_previous_binding(policy)
+            prev,prev_payload=prior
+            previous_raw=render_v23_dashboard_source(prev_payload[source],prev['commit'])
+            if old['sha256']!=package._sha(previous_raw):
+                raise PermissionError('dashboard bridge differs from reviewed baseline')
         files[target]=raw
     unit=SYSTEMD/'recover-strategy-policy-bridge.service'
     files[unit]=render_v23_bridge_unit(bounded(unit,16384))
@@ -196,11 +246,35 @@ def dashboard_files(payload):
     if previous is not None and previous['sha256'] not in (DASHBOARD_HELPER_BASE_SHA,package._sha(helper)):raise PermissionError('unexpected dashboard reporting helper')
     return {DASHBOARD:adapter,helper_path:helper}
 
+def v23_upgrade_boundary(policy,previous,gold):
+    """Read exact stopped and paused predecessor; never stop or pause it."""
+    from gold_release_switch import stopped
+    from gold_runtime_gate import EntryGate
+    if not stopped(gold) or gold.get('WorkingDirectory')!=str(BASE_ROOT/release_name(previous['commit'])):
+        raise PermissionError('stopped V2.3 predecessor required for provisioning')
+    gate=EntryGate(previous['commit'],previous['manifest_sha256'],root=ROOT).observe()
+    if gate['paused'] is not True:raise PermissionError('paused V2.3 predecessor required')
+    for name in ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py'):
+        rel='research/gold_v23/'+name
+        if previous['patch_blobs'].get(rel)!=policy['patch_blobs'].get(rel) or rel not in previous['patch_blobs']:
+            raise PermissionError('V2.3 persistent storage code differs: '+name)
+    return gate
+
+
 def plan(commit,sequence,manifest):
     policy,review,files=inputs(commit,sequence,manifest)
     gold=unit_state(UNIT)
-    if (gold.get('ControlPID')!='0' or gold.get('WorkingDirectory') not in
-            (str(BASE_ROOT/(policy['base_release'] if policy.get('version') in (3,4) else BASELINE)),str(BASE_ROOT/release_name(policy['commit'])))):
+    previous=None
+    allowed={str(BASE_ROOT/(policy['base_release'] if policy.get('version') in (3,4) else BASELINE)),
+             str(BASE_ROOT/release_name(policy['commit']))}
+    if policy.get('version')==4:
+        if os.path.lexists(v23_namespace.DATA):
+            # Never infer an upgrade source from a directory name alone.
+            previous,_=v23_previous_binding(policy)
+            allowed={str(BASE_ROOT/release_name(previous['commit']))}
+        elif 'predecessor' in policy:
+            raise PermissionError('signed upgrade requires existing V2.3 namespace')
+    if gold.get('ControlPID')!='0' or gold.get('WorkingDirectory') not in allowed:
         raise PermissionError('recognized stable Gold runtime required')
     controls={name:unit_state(name) for name in UNITS}
     if any(state.get('ActiveState') not in ('inactive','failed') or
@@ -221,7 +295,22 @@ def plan(commit,sequence,manifest):
         dashboard_service=dashboard)
     from gold_release_registry import v22_review_policy
     if v22_review_policy(policy):result['strategy_policy']=strategy_policy_state(policy)
-    if policy.get('version')==4:result['v23_namespace']=v23_namespace.plan(policy,BASE_ROOT/policy['base_release'])
+    if policy.get('version')==4:
+        if previous is None:
+            result['v23_namespace']=v23_namespace.plan(policy,BASE_ROOT/policy['base_release'])
+        else:
+            source=BASE_ROOT/release_name(previous['commit'])
+            result['v23_namespace']=v23_namespace.reuse_plan(policy,previous,source)
+            gate=v23_upgrade_boundary(policy,previous,gold)
+            result['v23_transition']=dict(
+                integrity_base_commit=policy['base_composite_commit'],
+                integrity_base_manifest=policy['base_manifest_sha256'],
+                predecessor_commit=previous['commit'],
+                predecessor_manifest=previous['manifest_sha256'],
+                candidate_commit=policy['commit'],
+                candidate_manifest=policy['manifest_sha256'],
+                predecessor_gate=gate,
+                backend_transition_ready=True)
     return result
 
 def verify_target(target,policy):
@@ -264,6 +353,11 @@ def apply(commit,sequence,manifest,expected_plan):
         reviewed=plan(commit,sequence,manifest)
         if package._sha(canonical(reviewed))!=expected_plan:raise PermissionError('reviewed provisioning plan changed')
         policy,_,files=inputs(commit,sequence,manifest)
+        previous=None
+        if 'v23_transition' in reviewed:
+            previous,_=v23_previous_binding(policy)
+            if v23_upgrade_boundary(policy,previous,unit_state(UNIT))!=reviewed['v23_transition']['predecessor_gate']:
+                raise PermissionError('predecessor gate changed after review')
         if not ROOT.exists():ROOT.mkdir(mode=0o755);ROOT.chmod(0o755)
         protected_directory(ROOT)
         if stat.S_IMODE(ROOT.stat().st_mode)!=0o755:raise PermissionError('reviewed traversable control directory required')
@@ -282,9 +376,23 @@ def apply(commit,sequence,manifest,expected_plan):
         materialize(policy)
         provision_strategy_policy(policy,reviewed.get('strategy_policy'))
         if policy.get('version')==4:
-            v23_namespace.provision(policy,BASE_ROOT/policy['base_release'],BASE_ROOT/release_name(policy['commit']),reviewed['v23_namespace'],record)
+            if previous is None:
+                v23_namespace.provision(policy,BASE_ROOT/policy['base_release'],BASE_ROOT/release_name(policy['commit']),reviewed['v23_namespace'],record)
+            else:
+                from gold_amendment_transition import verified_v23_predecessor
+                verified=verified_v23_predecessor(policy,root=BASE_ROOT,registry_root=ROOT,
+                    trust=trusted,directory=protected_directory)
+                if verified!=previous:raise PermissionError('materialized predecessor verification changed')
+                v23_namespace.preserve_existing(policy,previous,BASE_ROOT/release_name(previous['commit']),reviewed['v23_namespace'],record)
+                if v23_upgrade_boundary(policy,previous,unit_state(UNIT))!=reviewed['v23_transition']['predecessor_gate']:
+                    raise PermissionError('predecessor gate changed before publication')
         for path,raw in files.items():
             if file_state(path)!=reviewed['files'][str(path)]['before']:raise PermissionError('configuration changed before publication')
+            if previous is not None and path==v23_namespace.CONFIG:
+                # Configuration must already match; preserve the original file
+                # identity, ACL and mode rather than replacing an equal file.
+                if bounded(path,262144)!=raw:raise PermissionError('existing V2.3 configuration differs')
+                continue
             protected_directory(path.parent)
             fd,name=tempfile.mkstemp(prefix='.gold-provision-',dir=path.parent)
             try:
@@ -328,6 +436,11 @@ def apply(commit,sequence,manifest,expected_plan):
             if bounded(path,262144)!=raw:raise RuntimeError('provisioned file outcome unconfirmed')
         if unit_state(UNIT)!=reviewed['gold_service']:raise RuntimeError('Gold runtime changed; retain backups and investigate')
         if unit_state(DASHBOARD_UNIT)!=reviewed['dashboard_service']:raise RuntimeError('dashboard process changed during provisioning')
+        if previous is not None:
+            if v23_upgrade_boundary(policy,previous,unit_state(UNIT))!=reviewed['v23_transition']['predecessor_gate']:
+                raise RuntimeError('predecessor gate changed during provisioning')
+            if v23_namespace.reuse_plan(policy,previous,BASE_ROOT/release_name(previous['commit']))!=reviewed['v23_namespace']:
+                raise RuntimeError('V2.3 namespace changed during provisioning')
         result=dict(status='files_provisioned',plan_sha256=expected_plan,engine_changed=False,
             daemon_started=False,dashboard_restarted=False,trading_authorized=False,execution_effect='operational_and_reporting_files_only')
         _private_write(record/'result.json',canonical(result));_sync_dir(record)

@@ -21,6 +21,45 @@ JOURNALS=("episodes.sqlite","orders.sqlite","entry_qa.sqlite")
 SOURCE=Path("/var/lib/recover-trading/gold-v2-mark-execution")
 DESTINATION=Path("/var/lib/recover-gold-control/checkpoints")
 CHUNK=1024*1024
+V23_SOURCE=Path("/var/lib/recover-trading/gold-v23-execution")
+V23_JOURNALS=("v23-execution-operational.sqlite","settings.sqlite","v23-tape-operational.sqlite")
+
+def checkpoint_paths(source,v23_source=None):
+    files={name:Path(source)/name for name in JOURNALS}
+    if v23_source is not None:
+        files.update({name:Path(v23_source)/name for name in V23_JOURNALS})
+    return files
+
+def validate_v23_source(root,owner):
+    root=Path(root);s=root.lstat()
+    if (root.resolve()!=root or not stat.S_ISDIR(s.st_mode) or s.st_uid!=owner
+            or stat.S_IMODE(s.st_mode)!=0o700):
+        raise PermissionError("private V2.3 namespace required")
+    for name in V23_JOURNALS:
+        fields=identity(root/name)
+        if fields[-2]!=owner or stat.S_IMODE(fields[-1])!=0o600:
+            raise PermissionError("private V2.3 journal required")
+        for suffix in ("-wal","-shm","-journal"):
+            if os.path.lexists(root/(name+suffix)):
+                raise PermissionError("V2.3 SQLite sidecar present")
+
+def v23_scope_check(db,name,account,product_id):
+    if type(product_id) is not int or product_id<=0:
+        raise ValueError("exact demo product required")
+    scope=json.dumps(dict(account_id=account,product_id=product_id,
+        environment="delta_india_demo",symbol="XAUTUSD"),sort_keys=True,separators=(",",":"))
+    if name==V23_JOURNALS[0]:
+        app=0x47532833;query="SELECT scope FROM state WHERE id=1";wanted=[(scope,)]
+    elif name==V23_JOURNALS[1]:
+        app=0x47562319;query="SELECT account,environment,symbol FROM head WHERE id=1"
+        wanted=[(account,"delta_india_demo","XAUTUSD")]
+        if db.execute("PRAGMA user_version").fetchone()!=(1,):
+            raise PermissionError("unsupported V2.3 settings schema")
+    elif name==V23_JOURNALS[2]:
+        app=0x47532354;query="SELECT value FROM scope";wanted=[(scope,)]
+    else:raise ValueError("unknown V2.3 journal")
+    if db.execute("PRAGMA application_id").fetchone()!=(app,) or db.execute(query).fetchall()!=wanted:
+        raise PermissionError("V2.3 journal scope mismatch")
 
 @contextmanager
 def measured(profile, stage):
@@ -63,7 +102,8 @@ def validate_source(root,owner):
     no_sidecars(root)
 
 def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner,
-               source=SOURCE,destination=DESTINATION,seconds=240,trust_destination=protected_directory,profile=None):
+               source=SOURCE,destination=DESTINATION,seconds=240,trust_destination=protected_directory,profile=None,
+               v23_source=None,product_id=None):
     """Create a non-restoring checkpoint; publish manifest only after verification.
 
     maintenance is a trusted context manager yielding a callable recheck.
@@ -78,28 +118,42 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
     source=Path(source);destination=Path(destination)
     if source==destination or source in destination.parents or destination in source.parents:
         raise ValueError("separate checkpoint storage required")
+    if (v23_source is None)!=(product_id is None):
+        raise ValueError("complete V2.3 checkpoint scope required")
+    if v23_source is not None:
+        v23_source=Path(v23_source)
+        if (v23_source==source or v23_source==destination or
+            v23_source in destination.parents or destination in v23_source.parents):
+            raise ValueError("separate V2.3 checkpoint storage required")
+    paths=checkpoint_paths(source,v23_source)
+    def validate_all():
+        validate_source(source,owner)
+        if v23_source is not None:validate_v23_source(v23_source,owner)
+    def identities():return {name:identity(path) for name,path in paths.items()}
     trust_destination(destination)
     with maintenance() as recheck, ExitStack() as stack:
         if recheck() is not True:raise PermissionError("maintenance state unverified")
-        validate_source(source,owner)
-        before={name:identity(source/name) for name in JOURNALS}
+        validate_all()
+        before=identities()
         if os.statvfs(destination).f_bavail*os.statvfs(destination).f_frsize < sum(v[2] for v in before.values())+64*1024*1024:
             raise OSError("insufficient checkpoint space")
         # Pin all three read transactions in DELETE mode. A writer attempting
         # to commit during the snapshot must wait; external exclusion is
         # still needed to prevent logically torn cross-database state.
-        for name in JOURNALS:
-            db=stack.enter_context(closing(sqlite3.connect((source/name).as_uri()+"?mode=ro",uri=True,timeout=1)))
+        for name,path in paths.items():
+            db=stack.enter_context(closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=1)))
             db.execute("PRAGMA query_only=ON")
             if db.execute("PRAGMA journal_mode").fetchone()!=("delete",):
                 raise PermissionError("unsupported journal mode")
             db.execute("BEGIN")
             db.execute("SELECT count(*) FROM sqlite_master").fetchone()
-            if name!="entry_qa.sqlite":
+            if name in V23_JOURNALS:
+                v23_scope_check(db,name,account,product_id)
+            elif name!="entry_qa.sqlite":
                 if db.execute("SELECT account_id FROM gold_v2_runtime_owner WHERE singleton=1").fetchall()!=[(account,)]:
                     raise PermissionError("journal account mismatch")
-        no_sidecars(source)
-        if recheck() is not True or before!={name:identity(source/name) for name in JOURNALS}:
+        validate_all()
+        if recheck() is not True or before!=identities():
             raise PermissionError("maintenance state changed")
         final=destination/rid
         if os.path.lexists(final):raise FileExistsError("checkpoint already exists")
@@ -110,8 +164,8 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
         # Own only this unpublished directory. After rename, cleanup is a no-op.
         staging=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".incomplete-",dir=destination)));staging.chmod(0o700)
         records=[]
-        for name in JOURNALS:
-            inp=source/name;out=staging/name
+        for name,inp in paths.items():
+            out=staging/name
             h=hashlib.sha256();size=0
             with os.fdopen(os.open(inp,os.O_RDONLY|os.O_NOFOLLOW),"rb") as f,os.fdopen(os.open(out,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),"wb") as g:
                 while True:
@@ -138,18 +192,23 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
         # nanosecond mtime AND ctime checks so a write followed by restored
         # mtime is still rejected; the final maintenance recheck remains held.
         with measured(profile,"source_identity_seconds"):
-            validate_source(source,owner)
-            if before!={name:identity(source/name) for name in JOURNALS}:raise PermissionError("source identity changed")
+            validate_all()
+            if before!=identities():raise PermissionError("source identity changed")
         final_check=getattr(recheck,'fresh',recheck)
         if time.monotonic()>deadline or final_check() is not True or time.monotonic()>deadline:
             raise PermissionError("final maintenance check failed")
-        no_sidecars(source)
-        manifest=dict(version=1,symbol="XAUTUSD",environment="demo",request_id=rid,
+        validate_all()
+        if before!=identities():raise PermissionError("source identity changed at final check")
+        manifest=dict(version=2 if v23_source is not None else 1,symbol="XAUTUSD",environment="demo",request_id=rid,
                       commit_sha=commit_sha,manifest_sha256=manifest_sha256,files=records,
                       source_identity=before,
-                      checkpoint_identity={n:identity(staging/n) for n in JOURNALS},
+                      checkpoint_identity={n:identity(staging/n) for n in paths},
                       source_unchanged=True,integrity_verified=True,logical_cross_database_consistency_verified=False,
                       restoration_authorized=False,deployment_authorized=False)
+        if v23_source is not None:
+            manifest["v23_scope_sha256"]=hashlib.sha256(json.dumps(
+                dict(account_id=account,product_id=product_id,environment="delta_india_demo",symbol="XAUTUSD"),
+                sort_keys=True,separators=(",",":")).encode()).hexdigest()
         raw=json.dumps(manifest,sort_keys=True,separators=(",",":")).encode()
         with os.fdopen(os.open(staging/"manifest.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),"wb") as f:
             f.write(raw);f.flush();os.fsync(f.fileno())

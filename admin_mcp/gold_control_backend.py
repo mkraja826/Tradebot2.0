@@ -20,6 +20,12 @@ from vm_release import trusted
 
 HOST_LEDGER=Path("/var/lib/recover-admin-host/receipts.sqlite")
 
+
+def amendment_prior(policy):
+    """Use the signed transition predecessor, not the package integrity base."""
+    from gold_release_registry import transition_prior
+    return transition_prior(policy)
+
 def flock_writers(info,proc=Path('/proc')):
     key=(os.major(info.st_dev),os.minor(info.st_dev),info.st_ino);holders=[]
     for line in (Path(proc)/'locks').read_text().splitlines():
@@ -142,7 +148,8 @@ class RuntimeObservation:
                     signature_verified=False,reconciliation_verified=False,execution_effect='none')
 
 
-def verified_checkpoint(ledger,destination,source,commit,manifest,*,trust=trusted,require_source_match=True):
+def verified_checkpoint(ledger,destination,source,commit,manifest,*,trust=trusted,require_source_match=True,
+                        v23_source=None,v23_scope=None):
     """Verify the last durable checkpoint receipt without re-copying its data.
 
     The receipt pins the manifest hash; the manifest pins source and copied
@@ -150,8 +157,10 @@ def verified_checkpoint(ledger,destination,source,commit,manifest,*,trust=truste
     All retained files must still be protected and unchanged. This grants no
     restoration authority and never treats an incomplete claim as success.
     """
-    from gold_maintenance_checkpoint import identity,JOURNALS
+    from gold_maintenance_checkpoint import identity,checkpoint_paths
     from gold_release_registry import bounded,decode,sha
+    if (v23_source is None)!=(v23_scope is None):raise ValueError('complete V2.3 checkpoint scope required')
+    paths=checkpoint_paths(source,v23_source)
     path=trust(Path(ledger))
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
         db.execute('PRAGMA query_only=ON')
@@ -168,18 +177,19 @@ def verified_checkpoint(ledger,destination,source,commit,manifest,*,trust=truste
     root=Path(destination)/rid;raw=bounded(root/'manifest.json',65536,trust)
     if sha(raw)!=wanted:raise PermissionError('checkpoint manifest changed')
     doc=decode(raw)
-    scope=dict(version=1,symbol='XAUTUSD',environment='demo',request_id=rid,commit_sha=commit,
+    scope=dict(version=2 if v23_source is not None else 1,symbol='XAUTUSD',environment='demo',request_id=rid,commit_sha=commit,
         manifest_sha256=manifest,source_unchanged=True,integrity_verified=True,
         restoration_authorized=False,deployment_authorized=False,
         logical_cross_database_consistency_verified=False)
+    if v23_scope is not None:scope['v23_scope_sha256']=digest(v23_scope)
     if type(doc) is not dict or any(type(doc.get(k)) is not type(v) or doc[k]!=v for k,v in scope.items()):
         raise PermissionError('checkpoint scope mismatch')
     for field in ('source_identity','checkpoint_identity'):
-        if type(doc.get(field)) is not dict or set(doc[field])!=set(JOURNALS):
+        if type(doc.get(field)) is not dict or set(doc[field])!=set(paths):
             raise ValueError('checkpoint identities unavailable')
     files=doc.get('files')
-    if (type(files) is not list or len(files)!=len(JOURNALS) or any(type(r) is not dict for r in files)
-            or {r.get('file') for r in files}!=set(JOURNALS)):
+    if (type(files) is not list or len(files)!=len(paths) or any(type(r) is not dict for r in files)
+            or {r.get('file') for r in files}!=set(paths)):
         raise ValueError('checkpoint inventory mismatch')
     for item in files:
         name=item['file'];hex_value(item.get('sha256'),64)
@@ -188,7 +198,7 @@ def verified_checkpoint(ledger,destination,source,commit,manifest,*,trust=truste
                 or copied.stat().st_size!=item['bytes']
                 or list(identity(copied))!=doc['checkpoint_identity'][name]):
             raise PermissionError('checkpoint file changed')
-    same=all(list(identity(Path(source)/n))==doc['source_identity'][n] for n in JOURNALS)
+    same=all(list(identity(path))==doc['source_identity'][n] for n,path in paths.items())
     if require_source_match and not same:raise PermissionError('source changed after checkpoint')
     return dict(checkpoint_request_id=rid,checkpoint_manifest_sha256=wanted,
                 source_unchanged=same,integrity_verified=True,restoration_authorized=False)
@@ -217,6 +227,15 @@ class MaintenanceAdapter:
         if expected!=binding(expected.get('action'),self.commit,self.manifest):
             raise PermissionError('unprovisioned Gold release')
 
+    def v23_checkpoint_scope(self):
+        p=getattr(self,'amendment_policy',None)
+        if p is None or p.get('version')!=4 or 'predecessor' not in p:return {}
+        from gold_maintenance_checkpoint import V23_SOURCE
+        cfg=p['operating_configuration']
+        if cfg['account_id']!=self.account:raise PermissionError('V2.3 checkpoint account mismatch')
+        return dict(v23_source=V23_SOURCE,v23_scope=dict(account_id=self.account,
+            product_id=cfg['product_id'],environment='delta_india_demo',symbol='XAUTUSD'))
+
     def journals(self):
         """Structural ownership/linkage; never claim an episode was repaired."""
         from gold_maintenance_checkpoint import validate_source,identity,JOURNALS
@@ -237,7 +256,18 @@ class MaintenanceAdapter:
                 row=orders.execute('SELECT symbol,status,detail FROM orders WHERE client_id=?',(cid,)).fetchone()
                 if not row or row[:2]!=('XAUTUSD','acknowledged') or json.loads(row[2]).get('id') is None:
                     raise ValueError('entry journal linkage unavailable')
-        return {n:identity(self.source/n) for n in JOURNALS}
+        result={n:identity(self.source/n) for n in JOURNALS}
+        extra=self.v23_checkpoint_scope()
+        if extra:
+            from gold_maintenance_checkpoint import validate_v23_source,V23_JOURNALS,v23_scope_check
+            root=extra['v23_source'];validate_v23_source(root,self.owner)
+            for name in V23_JOURNALS:
+                path=root/name
+                with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+                    db.execute('PRAGMA query_only=ON')
+                    v23_scope_check(db,name,self.account,extra['v23_scope']['product_id'])
+                result[name]=identity(path)
+        return result
 
     @contextmanager
     def held(self):
@@ -287,8 +317,10 @@ class MaintenanceAdapter:
         self.scope(expected);hex_value(state_digest,64);hex_value(fingerprint,64)
         if expected['action']!='gold_checkpoint' or self.guard is None:
             raise PermissionError('held checkpoint boundary required')
+        extra=self.v23_checkpoint_scope()
+        options={} if not extra else dict(v23_source=extra['v23_source'],product_id=extra['v23_scope']['product_id'])
         result=checkpoint(request_id=request_id,commit_sha=self.commit,manifest_sha256=self.manifest,
-            maintenance=self.held,account=self.account,owner=self.owner,source=self.source,destination=self.destination)
+            maintenance=self.held,account=self.account,owner=self.owner,source=self.source,destination=self.destination,**options)
         if result.get('integrity_verified') is not True or result.get('checkpoint_id')!=request_id:
             raise RuntimeError('checkpoint outcome unconfirmed')
         return dict(execution_effect=EFFECTS['gold_checkpoint'],postcondition_verified=True,
@@ -340,10 +372,19 @@ class RuntimeAdapter(MaintenanceAdapter):
 
     def amendment_pair_preflight(self,policy):
         """Verify the exact prior and candidate inventories without mutation."""
-        from gold_amendment_transition import verify_pair
+        from gold_amendment_transition import verify_pair,verified_v23_predecessor
         release=self.release_report()
-        return verify_pair(root=self.runtime.releases,policy=policy,report=release,
+        pair=verify_pair(root=self.runtime.releases,policy=policy,report=release,
             trust=self.release_trust,directory=self.release_directory)
+        if policy.get('version')==4 and 'predecessor' in policy:
+            from gold_release_switch import release_name
+            prior=verified_v23_predecessor(policy,root=self.runtime.releases,
+                registry_root=self.ledger.parent,trust=self.release_trust,directory=self.release_directory)
+            if (prior['commit'],prior['manifest_sha256'])!=amendment_prior(policy):
+                raise PermissionError('verified predecessor identity differs')
+            pair=dict(pair,prior_release=release_name(prior['commit']),
+                predecessor_manifest_sha256=prior['manifest_sha256'])
+        return pair
 
     def review_report(self,release):
         if self.review is None:raise PermissionError('independent operational review required')
@@ -376,13 +417,13 @@ class RuntimeAdapter(MaintenanceAdapter):
         from gold_release_registry import sha
         state=unit_state(self.runtime.call);directory=state.get('WorkingDirectory')
         policy=getattr(self,'amendment_policy',None)
-        baseline=BASELINE if policy is None else policy['base_release']
+        baseline=BASELINE if policy is None else release_name(amendment_prior(policy)[0])
         names=[n for n in (baseline,release_name(self.commit)) if directory==str(self.runtime.releases/n)]
         if len(names)!=1:raise PermissionError('unrecognized Gold selector')
         name=names[0];raw,_=read_selector(self.unit_dir/SELECTOR,self.release_trust)
         commit,manifest=self.commit,self.manifest
         if policy is not None and name==baseline:
-            commit,manifest=policy['base_composite_commit'],policy['base_manifest_sha256']
+            commit,manifest=amendment_prior(policy)
         if raw!=render(self.runtime.releases,name,commit,manifest):raise PermissionError('selector bytes mismatch')
         args=(PYTHON,*BASE_ARGS) if name==BASELINE else runtime_argv(commit,manifest)
         if re.findall(r'argv\[\]=([^;{}]+?)\s*;',state.get('ExecStart',''))!=[' '.join(args)]:
@@ -394,7 +435,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         from gold_release_registry import bounded,decode,sha,source_path
         policy=getattr(self,'amendment_policy',None)
         if policy is not None:
-            allowed={(policy['base_composite_commit'],policy['base_manifest_sha256']),
+            allowed={amendment_prior(policy),
                      (self.commit,self.manifest)}
             if ((commit,manifest) not in allowed or name!=release_name(commit)
                 or Path(target)!=self.runtime.releases/name):
@@ -521,7 +562,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         action=expected['action']
         release=self.release_report()
         review=self.review_report(release)
-        prior=(policy['base_composite_commit'],policy['base_manifest_sha256'])
+        prior=amendment_prior(policy)
         candidate=(self.commit,self.manifest)
         source=prior if action=='gold_release_deploy' else candidate
         target=candidate if action=='gold_release_deploy' else prior
@@ -542,7 +583,8 @@ class RuntimeAdapter(MaintenanceAdapter):
             # A new checkpoint bound to the amendment is required in both
             # directions; never substitute a previous release's receipt.
             checkpoint=verified_checkpoint(self.ledger,self.destination,self.source,
-                self.commit,self.manifest,trust=self.release_trust,require_source_match=True)
+                self.commit,self.manifest,trust=self.release_trust,require_source_match=True,
+                **MaintenanceAdapter.v23_checkpoint_scope(self))
             gate=self.runtime.gate
             old_gate=EntryGate(*gate_scope,root=gate.root,owner=gate.owner,trust_root=gate.trust_root)
             observed=old_gate.observe()
@@ -632,7 +674,7 @@ class RuntimeAdapter(MaintenanceAdapter):
                     or account['position_state']!='flat' or current['runtime']['gate']['paused'] is not True):
                 raise PermissionError('reconciled paused candidate required')
             checkpoint=verified_checkpoint(self.ledger,self.destination,self.source,self.commit,self.manifest,
-                trust=self.release_trust,require_source_match=False)
+                trust=self.release_trust,require_source_match=False,**self.v23_checkpoint_scope())
             self.journal_compatible()
             self.verify_target(self.runtime.releases/name,name,self.commit,self.manifest)
             epoch=self.amendment_reporting() if getattr(self,'amendment_policy',None) is not None else None
@@ -657,7 +699,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         _,name,_=self.selector_state()
         if name==release_name(self.commit):return self.runtime
         r=self.runtime
-        gate=EntryGate(policy['base_composite_commit'],policy['base_manifest_sha256'],
+        gate=EntryGate(*amendment_prior(policy),
             root=r.gate.root,owner=r.gate.owner,trust_root=r.gate.trust_root)
         return RuntimeObservation(gate,account=r.account,owner=r.owner,source=r.source,
             releases=r.releases,locks=r.locks,proc=r.proc,call=r.call,clock=r.clock)
@@ -694,7 +736,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         if digest(dict(expected,**{k:current[k] for k in ('checks','evidence_digest')}))!=state_digest:
             raise PermissionError('amendment state changed')
         session=self.amendment_reporting();epoch=hex_value(session.get('reporting_digest'),64)
-        p=self.amendment_policy;prior=(p['base_composite_commit'],p['base_manifest_sha256'])
+        p=self.amendment_policy;prior=amendment_prior(p)
         candidate=(self.commit,self.manifest)
         deploy=expected['action']=='gold_release_deploy'
         if not deploy and expected['action']!='gold_release_rollback':raise PermissionError('release action required')
