@@ -232,14 +232,23 @@ def validate_v23_policy(p,commit,manifest_digest):
     fields={'version','symbol','environment','commit','manifest_sha256','base_release',
         'base_manifest_sha256','base_composite_commit','patch_blobs','public_key_sha256',
         'operating_configuration','configuration_sha256'}
-    if (type(p) is not dict or set(p)!=fields or type(p['version']) is not int or p['version']!=4
+    if (type(p) is not dict or set(p) not in (fields,fields|{'predecessor'}) or type(p['version']) is not int or p['version']!=4
             or p['symbol']!='XAUTUSD' or p['environment']!='demo' or p['public_key_sha256'] is not None):
         raise ValueError('existing Admin envelope Gold V2.3 policy required')
     if hex_value(p['commit'],40)!=commit or hex_value(p['manifest_sha256'],64)!=manifest_digest:
         raise PermissionError('candidate not provisioned')
     if (commit==V23_BASE_COMMIT or p['base_release']!='gold-v21-consolidated-'+V23_BASE_COMMIT
             or p['base_composite_commit']!=V23_BASE_COMMIT or p['base_manifest_sha256']!=V23_BASE_MANIFEST):
-        raise ValueError('exact deployed Gold rollback identity required')
+        raise ValueError('exact original Gold integrity baseline required')
+    if 'predecessor' in p:
+        q=p['predecessor']
+        if type(q) is not dict or set(q)!={'commit','manifest_sha256','admin_commit','admin_manifest_sha256','sequence'}:
+            raise ValueError('exact signed V2.3 predecessor binding required')
+        old=hex_value(q['commit'],40);md=hex_value(q['manifest_sha256'],64)
+        hex_value(q['admin_commit'],40);hex_value(q['admin_manifest_sha256'],64)
+        if (old in (commit,V23_BASE_COMMIT) or md in (manifest_digest,V23_BASE_MANIFEST)
+                or type(q['sequence']) is not int or not 0<q['sequence']<2**63):
+            raise ValueError('distinct immediate V2.3 predecessor required')
     patches=p['patch_blobs']
     required={'research/gold_v23/'+n for n in ('operational_entry.py','operational_runtime.py','demo_execution.py','strategy_control.py','live_tape.py')}
     if type(patches) is not dict or not required<=set(patches) or not 1<=len(patches)<=338:
@@ -260,6 +269,14 @@ def validate_v23_policy(p,commit,manifest_digest):
     return p
 
 
+def transition_prior(p):
+    """The immediate transition source is not the immutable integrity base."""
+    validate_policy(p,p['commit'],p['manifest_sha256'])
+    q=p.get('predecessor') if p['version']==4 else None
+    if q is not None:return q['commit'],q['manifest_sha256']
+    return p['base_composite_commit'],p['base_manifest_sha256']
+
+
 def v23_scope(commit,manifest,*,policy_path=None,trust=trusted):
     """Only the existing protected provisioned policy selects this entrypoint.
 
@@ -269,9 +286,12 @@ def v23_scope(commit,manifest,*,policy_path=None,trust=trusted):
     path=POLICY if policy_path is None else Path(policy_path)
     try:p=decode(bounded(path,65536,trust))
     except FileNotFoundError:return False
-    if p.get('version')!=4 or (p.get('commit'),p.get('manifest_sha256'))!=(commit,manifest):return False
-    validate_v23_policy(p,commit,manifest)
-    return True
+    if p.get('version')!=4:return False
+    validate_v23_policy(p,p['commit'],p['manifest_sha256'])
+    current=(p['commit'],p['manifest_sha256'])
+    predecessor=p.get('predecessor')
+    return (commit,manifest)==current or (predecessor is not None and
+        (commit,manifest)==(predecessor['commit'],predecessor['manifest_sha256']))
 
 
 def verify_v23_package(base,candidate,p,*,trust=trusted):
