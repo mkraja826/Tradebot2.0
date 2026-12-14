@@ -43,6 +43,8 @@ def render(root,release,commit=None,manifest=None):
         hex_value(manifest,64)
         argv=runtime_argv(commit,manifest)
         lines+=["Environment=PYTHONDONTWRITEBYTECODE=1","ExecStart=","ExecStart="+" ".join(argv)]
+        if argv[2]=="research.gold_v23.operational_entry":
+            lines+=["ReadWritePaths=/var/lib/recover-trading/gold-v23-execution"]
     return ("\n".join(lines)+"\n").encode("ascii")
 
 def systemctl(*args):

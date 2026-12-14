@@ -57,3 +57,28 @@ class EntryTests(unittest.TestCase):
         d=json.loads(status.read_bytes())
         self.assertEqual(d['version'],entry.VERSION);self.assertEqual(d['controller']['status'],'market_read_retry')
         self.assertEqual(d['release_identity'],event['release_identity']);self.assertEqual(self.j.path.read_bytes(),before)
+
+    def test_existing_decimal_allocation_accepts_exact_twenty_percent_only(self):
+        from decimal import Decimal
+        from types import ModuleType
+        from contextlib import ExitStack,redirect_stdout
+        import io
+        cfg=self.configuration();cfg['model']['margin_fraction']=.2
+        runtime_config=ModuleType('recover_trading.gold_v2_runtime')
+        runtime_config.config=lambda env:(self.scope.account_id,'98765','87654','fixture-key','fixture-secret',Decimal('0.20'))
+        gate=ModuleType('recover_trading.gold_runtime_gate');gate.EntryGate=object
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(sys.modules,{'recover_trading.gold_v2_runtime':runtime_config,'recover_trading.gold_runtime_gate':gate}))
+            stack.enter_context(patch.object(entry,'protected_file',side_effect=lambda *a:json.dumps(cfg).encode()))
+            stack.enter_context(patch.object(entry,'verify_runtime',return_value={'fixture':'identity-tested-separately'}))
+            stack.enter_context(patch.object(entry,'existing_namespace',return_value=(self.j,self.registry,None)))
+            stack.enter_context(patch.object(sys.modules['recover_trading.broker'],'DeltaDemo',return_value=self.b))
+            stack.enter_context(patch.object(entry,'LiveMarket'));stack.enter_context(patch.object(entry,'Collector'))
+            preflight=stack.enter_context(patch.object(entry,'preflight',return_value={'broker_snapshot_verified':True,'execution_effect':'none'}))
+            stack.enter_context(redirect_stdout(io.StringIO()))
+            args=['--preflight','--entry-gate-commit','a'*40,'--entry-gate-manifest','b'*64]
+            self.assertEqual(entry.main(args),0)
+            preflight.assert_called_once();preflight.reset_mock()
+            cfg['model']['margin_fraction']=.21
+            self.assertEqual(entry.main(args),1)
+            preflight.assert_not_called()

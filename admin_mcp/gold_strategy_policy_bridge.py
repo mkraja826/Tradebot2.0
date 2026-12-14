@@ -9,6 +9,7 @@ MAX_REQUEST = 8192
 MAX_RESPONSE = 262144
 V23_DB = "/var/lib/recover-trading/gold-v23-execution/settings.sqlite"
 V23_CONFIG = "/etc/recover-trading/gold-v23-runtime.json"
+V23_PACKAGE=None
 def dispatch(reg, req, v23_registry=None):
     if not isinstance(req, dict): raise PolicyInvalid("invalid_request")
     op=req.get("op")
@@ -133,5 +134,5 @@ def serve(v23_package=None):
         srv.registry=reg;srv.v23_registry=v23_reg;os.chmod(SOCKET,0o600)
         srv.serve_forever()
 if __name__=="__main__":
-    parser=argparse.ArgumentParser();parser.add_argument("--v23-package")
+    parser=argparse.ArgumentParser();parser.add_argument("--v23-package",default=V23_PACKAGE)
     serve(parser.parse_args().v23_package)

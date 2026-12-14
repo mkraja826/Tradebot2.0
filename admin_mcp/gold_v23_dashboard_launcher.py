@@ -4,9 +4,10 @@ The optional package path is set only by the reviewed service configuration.
 No credentials, new listeners, authentication fallback or database write grants.
 """
 import os,runpy,sys
-from tradebot.strategy_policy_bridge import RemoteRegistry,remote_v23_registry,v23_binding,DB
+from policy_bridge import RemoteRegistry,remote_v23_registry,v23_binding,DB
 from research.gold_v22.dashboard import backend
 backend.Registry=RemoteRegistry
+V23_PACKAGE=None
 
 
 def wrap(create_handler,package):
@@ -22,12 +23,12 @@ def wrap(create_handler,package):
         scope=Scope(config["account_id"],config["product_id"])
         journal=ReadOnlyJournal('/var/lib/recover-trading/gold-v23-execution/v23-execution-operational.sqlite',scope)
         registry=remote_v23_registry(scope.account_id)
-        return mount_dashboard(base,journal,registry,existing,kwargs.get('allowed_hosts',()))
+        return mount_dashboard(base,journal,registry,existing,kwargs.get('allowed_hosts') or ())
     return handler
 
 
 def main():
-    package=os.environ.get('RECOVER_GOLD_V23_PACKAGE')
+    package=V23_PACKAGE
     if package:
         import tradebot.dashboard
         tradebot.dashboard.create_handler=wrap(tradebot.dashboard.create_handler,package)
