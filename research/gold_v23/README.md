@@ -163,5 +163,28 @@ Closed fixed-quantity episodes only; true account/setup provenance, open-positio
 recovery, complete observation coverage, backup policy and live integration pending.
 
 M17 validation: 289 tests passed in a combined isolated run (21 new + 268 prior).
-Next: M18 macro intelligence, shared data adapters, persistent position ownership,
-replay and lifecycle integration; keep current V2.2 frozen.
+M18 Macro Intelligence: optional offline point-in-time macro snapshot for DXY,
+US 2-year and 10-year Treasury yields and scheduled/released economic events.
+One-hour price/yield changes (55..65 minutes), 30-minute maximum age, timestamped
+availability, source labels; DXY percent changes scaled by 0.25%, yield percentage
+point changes by 0.05 (5bp). Fixed weights DXY 0.40, 2y 0.15, 10y 0.25, latest
+eligible release surprise 0.20; directional signs are research priors, bounded,
+not reweighted for missing data. Confidence is absolute net direction, not win
+probability; coverage and event uncertainty reported separately. Economic
+surprise uses pre-release consensus and caller-supplied positive scale; expires
+after one hour, decays with age, simultaneous releases averaged. FOMC statements,
+minutes and speeches provide scheduled event-risk context only. Event penalty
+windows: 30 minutes before and 15 minutes after known scheduled/released events.
+Six independent suitability pairs (directional / uncertainty points): 8/2,
+9/3, 7/3, 6/2, 4/5, 7/3 in registry order. Optional M13 score adjustment bounded
+within +/-10 points out of 100; retain original plan, mode, eligibility and
+base score. M14 and M16 pass the optional context through; normal sizing and
+recovery caps remain in force. Missing, stale, malformed or future evidence
+contributes zero; evaluation fallback is neutral. No macro minimum score,
+blanket trading shutdown, live data fetch or direct execution. Existing no-macro
+path remains supported. Source verification, live feed adapters, calendar
+completeness, point-in-time archival and historical calibration remain pending.
+
+M18 validation: 317 tests passed in a combined isolated run (28 new + 289 prior).
+Next: M19 strategy control panel, dashboard read models, shared data adapters,
+persistent position ownership, replay and lifecycle integration; keep V2.2 frozen.
