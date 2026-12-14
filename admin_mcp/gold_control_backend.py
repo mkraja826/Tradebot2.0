@@ -315,7 +315,7 @@ class RuntimeAdapter(MaintenanceAdapter):
         if amendment_policy is not None:
             from gold_release_registry import validate_policy
             policy=validate_policy(amendment_policy,self.commit,self.manifest)
-            if policy['version']!=3:raise PermissionError('exact amendment policy required')
+            if policy['version'] not in (3,4):raise PermissionError('exact amendment policy required')
             self.amendment_policy=dict(policy)
         self.ledger=runtime.gate.root/'receipts.sqlite' if ledger is None else Path(ledger)
         self.unit_dir=Path(UNIT_DIR if unit_dir is None else unit_dir)

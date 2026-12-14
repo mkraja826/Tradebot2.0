@@ -161,7 +161,7 @@ def plan(commit,sequence,manifest):
     policy,review,files=inputs(commit,sequence,manifest)
     gold=unit_state(UNIT)
     if (gold.get('ControlPID')!='0' or gold.get('WorkingDirectory') not in
-            (str(BASE_ROOT/(policy['base_release'] if policy.get('version')==3 else BASELINE)),str(BASE_ROOT/release_name(policy['commit'])))):
+            (str(BASE_ROOT/(policy['base_release'] if policy.get('version') in (3,4) else BASELINE)),str(BASE_ROOT/release_name(policy['commit'])))):
         raise PermissionError('recognized stable Gold runtime required')
     controls={name:unit_state(name) for name in UNITS}
     if any(state.get('ActiveState') not in ('inactive','failed') or
@@ -189,7 +189,7 @@ def verify_target(target,policy):
     verify_gold_package(BASE_ROOT/policy['base_release'],protected_directory(target),stage,policy)
 
 def verify_gold_package(base,target,stage,policy):
-    if policy.get('version')==3:
+    if policy.get('version') in (3,4):
         from gold_release_registry import verify_amendment_package
         return verify_amendment_package(base,target,policy)
     return verify_composite_package(base,target,stage/'recovery-review-manifest.json',policy)

@@ -91,7 +91,7 @@ def providers():
         return maintenance(account=account,owner=owner,
             probe=lambda:evidence(current_flat_only=current_only),
             evidence_check=current_flat_evidence if current_only else flat_evidence)
-    amendment=p if p.get('version')==3 else None
+    amendment=p if p.get('version') in (3,4) else None
     reporting=ReportingSession(runtime,evidence,amendment_policy=amendment)
     adapter=RuntimeAdapter(p['commit'],p['manifest_sha256'],account=account,owner=owner,
         maintenance=boundary,runtime=runtime,registry=registry,probe=evidence,review=review,reporting=reporting,amendment_policy=amendment,

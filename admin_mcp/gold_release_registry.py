@@ -158,7 +158,7 @@ def v22_scope(commit,manifest):
 
 def current_exposure_policy(p):
     """Preserve the reviewed flat-history reporting policy for its exact child."""
-    return p == FLAT_HISTORY_REVIEW_POLICY or v22_review_policy(p)
+    return p == FLAT_HISTORY_REVIEW_POLICY or v22_review_policy(p) or (type(p) is dict and p.get("version")==4 and validate_v23_policy(p,p["commit"],p["manifest_sha256"])==p)
 
 
 def amendment_paths(p):
@@ -216,7 +216,105 @@ def source_path(name):
         raise ValueError("invalid source path")
     return name
 
+V23_BASE_COMMIT='f06fcbc5920dce1a34ddff94bbccb153be89ec6b'
+V23_BASE_MANIFEST='46662372c062b7142c5a708231a415c69e4b9bfa726191a2480029d45bf1ecd7'
+V23_MANIFEST='gold-v23-runtime-manifest.json'
+
+
+def v23_path(name):
+    if (type(name) is not str or not re.fullmatch(r'research/gold_v23/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:py|json|md|js|css|html)',name)
+            or any(part in ('.','..') for part in name.split('/'))):
+        raise ValueError('invalid V2.3 source path')
+    return name
+
+
+def validate_v23_policy(p,commit,manifest_digest):
+    fields={'version','symbol','environment','commit','manifest_sha256','base_release',
+        'base_manifest_sha256','base_composite_commit','patch_blobs','public_key_sha256',
+        'operating_configuration','configuration_sha256'}
+    if (type(p) is not dict or set(p)!=fields or type(p['version']) is not int or p['version']!=4
+            or p['symbol']!='XAUTUSD' or p['environment']!='demo' or p['public_key_sha256'] is not None):
+        raise ValueError('existing Admin envelope Gold V2.3 policy required')
+    if hex_value(p['commit'],40)!=commit or hex_value(p['manifest_sha256'],64)!=manifest_digest:
+        raise PermissionError('candidate not provisioned')
+    if (commit==V23_BASE_COMMIT or p['base_release']!='gold-v21-consolidated-'+V23_BASE_COMMIT
+            or p['base_composite_commit']!=V23_BASE_COMMIT or p['base_manifest_sha256']!=V23_BASE_MANIFEST):
+        raise ValueError('exact deployed Gold rollback identity required')
+    patches=p['patch_blobs']
+    required={'research/gold_v23/'+n for n in ('operational_entry.py','operational_runtime.py','demo_execution.py','strategy_control.py','live_tape.py')}
+    if type(patches) is not dict or not required<=set(patches) or not 1<=len(patches)<=338:
+        raise ValueError('complete V2.3 additions required')
+    for name,h in patches.items():v23_path(name);hex_value(h,40)
+    cfg=p['operating_configuration']
+    if (type(cfg) is not dict or set(cfg)!={'version','environment','symbol','account_id','product_id','model'}
+            or cfg['version']!='gold-v23-operational.1' or cfg['environment']!='delta_india_demo' or cfg['symbol']!='XAUTUSD'
+            or type(cfg['account_id']) is not str or not re.fullmatch('[1-9][0-9]*',cfg['account_id'])
+            or cfg['account_id']=='26679287' or type(cfg['product_id']) is not int or cfg['product_id']<=0
+            or type(cfg['model']) is not dict or cfg['model'].get('environment')!='delta_india_demo'
+            or cfg['model'].get('symbol')!='XAUTUSD' or cfg['model'].get('leverage')!=20
+            or set(cfg['model'])!={'environment','symbol','initial_equity','risk_fraction','margin_fraction','leverage','tick','contract_units','max_contracts','commission_bps','half_spread_bps','slippage_bps','funding_bps_per_8h','history_bars'}):
+        raise ValueError('public demo operating configuration required')
+    config_raw=json.dumps(cfg,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+    if len(config_raw)>65536 or sha(config_raw)!=hex_value(p['configuration_sha256'],64):
+        raise ValueError('operating configuration digest mismatch')
+    return p
+
+
+def v23_scope(commit,manifest,*,policy_path=None,trust=trusted):
+    """Only the existing protected provisioned policy selects this entrypoint.
+
+    A matching policy is not a signature or activation receipt. The registry,
+    operational review and installer retain those independent responsibilities.
+    """
+    path=POLICY if policy_path is None else Path(policy_path)
+    try:p=decode(bounded(path,65536,trust))
+    except FileNotFoundError:return False
+    if p.get('version')!=4 or (p.get('commit'),p.get('manifest_sha256'))!=(commit,manifest):return False
+    validate_v23_policy(p,commit,manifest)
+    return True
+
+
+def verify_v23_package(base,candidate,p,*,trust=trusted):
+    validate_v23_policy(p,p['commit'],p['manifest_sha256'])
+    base=Path(base);candidate=Path(candidate)
+    oldraw=bounded(base/'gold-v22-runtime-manifest.json',65536,trust)
+    raw=bounded(candidate/V23_MANIFEST,262144,trust)
+    if sha(oldraw)!=V23_BASE_MANIFEST or sha(raw)!=p['manifest_sha256']:
+        raise ValueError('V2.3 manifest digest mismatch')
+    old,new=decode(oldraw),decode(raw)
+    expected=dict(schema_version=1,state='unsigned_operational_review_only',source_commit=p['commit'],
+        base_source_commit=V23_BASE_COMMIT,base_manifest_sha256=V23_BASE_MANIFEST,
+        symbol='XAUTUSD',environment='demo',entrypoint='research.gold_v23.operational_entry',
+        configuration_sha256=p['configuration_sha256'],
+        dependencies=dict(python='3.11-3.13',sqlite_min='3.24.0',websockets='15.0.1'))
+    if (old.get('candidate_source_commit')!=V23_BASE_COMMIT or old.get('symbol')!='XAUTUSD'
+            or old.get('scope')!='demo_only' or type(new) is not dict or set(new)!=set(expected)|{'sha256'}
+            or any(type(new[k]) is not type(v) or new[k]!=v for k,v in expected.items())):
+        raise ValueError('V2.3 release binding mismatch')
+    before,after=old['sha256'],new['sha256'];paths=set(p['patch_blobs'])
+    if (type(before) is not dict or len(before)!=174 or type(after) is not dict or len(after)>512
+            or set(after)!=set(before)|paths or set(before)&paths
+            or any(after[n]!=h for n,h in before.items())):
+        raise ValueError('deployed baseline must remain unchanged')
+    for location,inventory,manifest_name in ((base,before,'gold-v22-runtime-manifest.json'),(candidate,after,V23_MANIFEST)):
+        for name,h in inventory.items():
+            path=v23_path(name) if name in paths else (name if name in {'research/gold_v22/'+n for n in ('strategy_registry.py','shadow_pipeline.py','signal_hypotheses.py')} else source_path(name))
+            data=bounded(location/path,2*1024*1024,trust)
+            if sha(data)!=hex_value(h,64):raise ValueError('V2.3 source digest mismatch')
+            if location==candidate and name in paths and blob(data)!=p['patch_blobs'][name]:
+                raise ValueError('V2.3 source object mismatch')
+        actual=set()
+        for entry in location.rglob('*'):
+            if entry.is_symlink():raise ValueError('release symlink forbidden')
+            if entry.is_file():actual.add(entry.relative_to(location).as_posix())
+            elif not entry.is_dir():raise ValueError('regular release inventory required')
+        if actual!=set(inventory)|{manifest_name}:raise ValueError('unlisted V2.3 release file')
+    return raw,len(before),len(after)
+
+
 def validate_policy(p,commit,manifest_digest):
+    if type(p) is dict and type(p.get("version")) is int and p["version"]==4:
+        return validate_v23_policy(p,commit,manifest_digest)
     if type(p) is dict and type(p.get("version")) is int and p["version"]==3:
         return validate_amendment_policy(p,commit,manifest_digest)
     fields={"version","symbol","environment","commit","manifest_sha256","base_release","base_manifest_sha256","patch_blobs","public_key_sha256"}
@@ -263,6 +361,7 @@ def validate_amendment_policy(p,commit,manifest_digest):
 
 def verify_amendment_package(base,candidate,p,*,trust=trusted):
     """Verify a narrow amendment against the exact prior inventory."""
+    if p.get("version")==4:return verify_v23_package(base,candidate,p,trust=trust)
     validate_amendment_policy(p,p["commit"],p["manifest_sha256"])
     paths=amendment_paths(p)
     if p in (ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY,VOLATILITY_ADVISORY_REVIEW_POLICY):
@@ -631,7 +730,7 @@ class Registry:
         base=self.directory(self.base_root/p["base_release"])
         stage=self.directory(self.staging_root/commit)
         candidate=self.directory(stage/"package")
-        if p["version"]==3:
+        if p["version"] in (3,4):
             raw,nold,nnew=verify_amendment_package(base,candidate,p,trust=self.trust)
             signature_name="management-amendment-manifest.sig"
         elif p["version"]==2:
@@ -646,7 +745,7 @@ class Registry:
                 signed=signature_verified(raw,bounded(stage/signature_name,64,self.trust),
                     bounded(self.policy.parent/"gold-release-review.pub",8192,self.trust),p)
             except FileNotFoundError:pass
-        elif p['version'] in (2,3):
+        elif p['version'] in (2,3,4):
             signed=admin_envelope_verified(p,policy_path=self.admin_binding_policy,trust=self.trust)
         registry=self.directory(self.root/"gold-release-registry")
         record=registry/(commit+".json")

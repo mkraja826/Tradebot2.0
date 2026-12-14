@@ -32,3 +32,11 @@ class OperationalPackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             d=json.loads(self.configuration());d['api_secret']='fixture-only-no-real-secret'
             with self.assertRaises(ValueError):builder.build_v23(ROOT,Path(temp)/'a',json.dumps(d).encode())
+
+    def test_default_operational_package_preserves_deployed_rollback_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result=builder.build_operational(ROOT,Path(temp))
+            self.assertEqual(result['gold_commit'],'f06fcbc5920dce1a34ddff94bbccb153be89ec6b')
+            self.assertEqual(result['manifest_sha256'],'46662372c062b7142c5a708231a415c69e4b9bfa726191a2480029d45bf1ecd7')
+            self.assertEqual(result['files'],174)
+            self.assertFalse(result['deployment_authorized'])

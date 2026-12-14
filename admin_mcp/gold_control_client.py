@@ -37,9 +37,9 @@ FLAT_HISTORY_SCOPE=("f6950d60adebae02bc16f08b37afb90bc3046d1c",
 def checks_for(expected):
     action=expected["action"]
     checks=CHECKS[action]
-    from gold_release_registry import v22_scope
+    from gold_release_registry import v22_scope,v23_scope
     scope=(expected.get('commit_sha'),expected.get('manifest_sha256'))
-    if scope!=FLAT_HISTORY_SCOPE and not v22_scope(*scope):
+    if scope!=FLAT_HISTORY_SCOPE and not v22_scope(*scope) and not v23_scope(*scope):
         return checks
     if action=="gold_resume":
         return tuple(k for k in checks if k not in ("journal_consistency","reconciled"))+("current_flat_verified",)

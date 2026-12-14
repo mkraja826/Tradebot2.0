@@ -25,7 +25,10 @@ def release_name(commit):
     return "gold-v21-consolidated-"+hex_value(commit,40)
 
 def runtime_argv(commit,manifest):
-    from gold_release_registry import v22_scope
+    from gold_release_registry import v22_scope,v23_scope
+    if v23_scope(commit,manifest):
+        return (PYTHON,"-m","research.gold_v23.operational_entry","--execute-demo",
+            "--entry-gate-commit",commit,"--entry-gate-manifest",manifest)
     argv=(PYTHON,*BASE_ARGS,'--entry-gate-commit',commit,'--entry-gate-manifest',manifest)
     if v22_scope(commit,manifest):
         argv+=('--strategy-policy','/var/lib/recover-trading/gold-v2-mark-execution/strategy-policy.sqlite')

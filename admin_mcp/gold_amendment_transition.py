@@ -52,7 +52,7 @@ def verify_pair(*,root,policy,report,trust,directory):
     """
     from gold_release_registry import validate_policy,verify_amendment_package,bounded
     p=validate_policy(policy,policy["commit"],policy["manifest_sha256"])
-    if p["version"]!=3:raise ValueError("amendment policy required")
+    if p["version"] not in (3,4):raise ValueError("amendment policy required")
     expected=dict(symbol="XAUTUSD",environment="demo",commit_sha=p["commit"],
         manifest_sha256=p["manifest_sha256"],base_manifest_sha256=p["base_manifest_sha256"],
         integrity_verified=True,signature_verified=True,registered=True,

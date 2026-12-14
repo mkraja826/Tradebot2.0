@@ -26,6 +26,8 @@ def reporting_origin(policy):
         ADAPTIVE_SL_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY,
         VOLATILITY_ADVISORY_REVIEW_POLICY,v22_review_policy)
     p=validate_policy(policy,policy['commit'],policy['manifest_sha256'])
+    if p.get('version')==4:
+        p=VOLATILITY_ADVISORY_REVIEW_POLICY
     if p==VOLATILITY_ADVISORY_REVIEW_POLICY:
         if (p['base_composite_commit'],p['base_manifest_sha256'])!=(SIX_STRATEGY_REVIEW_POLICY['commit'],SIX_STRATEGY_REVIEW_POLICY['manifest_sha256']):
             raise PermissionError('volatility advisory reporting ancestry mismatch')
@@ -60,7 +62,7 @@ class ReportingSession:
         if self.amendment:
             from gold_release_registry import validate_policy
             policy=validate_policy(amendment_policy,self.gate.commit,self.gate.manifest)
-            if policy['version']!=3:raise PermissionError('amendment policy required')
+            if policy['version'] not in (3,4):raise PermissionError('amendment policy required')
             self.origin=reporting_origin(policy)
 
     def claim(self,rid,fp,state,*,created=None,pending=False,origin=False):

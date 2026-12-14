@@ -30,13 +30,13 @@ def bound_policy(directory,commit,sequence,*,public_key=None):
         raise ValueError("invalid Gold binding")
     p=doc["gold_policy"]
     p=validate_policy(p,p["commit"],p["manifest_sha256"])
-    if p["version"] not in (2,3) or p["public_key_sha256"] is not None:
+    if p["version"] not in (2,3,4) or p["public_key_sha256"] is not None:
         raise ValueError("Gold binding must use Admin envelope trust")
     return report,p
 
 def verify_bound_gold(directory,commit,sequence,base,candidate,recovery_manifest,*,public_key=None,trust=trusted):
     report,p=bound_policy(directory,commit,sequence,public_key=public_key)
-    if p["version"]==3:
+    if p["version"] in (3,4):
         raw,before,after=verify_amendment_package(Path(base),Path(candidate),p,trust=trust)
     else:
         raw,before,after=verify_composite_package(Path(base),Path(candidate),Path(recovery_manifest),p,trust=trust)
