@@ -4,6 +4,7 @@ from urllib.parse import urlsplit,parse_qs
 import json,sqlite3,time
 from pathlib import Path
 from .demo_execution import Journal,OWNERS
+from .execution_contract import Scope
 from .contracts import finite
 from . import loss_recovery as lr,shadow_trading as sh
 from .operational_readiness import auth_contract
@@ -90,6 +91,16 @@ def report(journal,*,start,end,as_of,family=None):
     return dict(version=VERSION,source="execution_journal_supplied_broker_evidence",broker_independently_verified=False,
         strategies=summaries,trades=rows,position=pos,undated_unattributed=undated,warnings=warnings,
         runtime_connected=runtime is not None,runtime=runtime,movements=movements,execution_effect="none")
+
+class ReadOnlyJournal(Journal):
+    """Dashboard view cannot initialize or open a writable execution database."""
+    def __init__(self,path,scope):
+        self.path=Path(path).absolute();self.scope=scope
+        if (not isinstance(scope,Scope) or not scope.valid() or not self.path.name.startswith("v23-execution-")
+            or self.path.suffix!=".sqlite" or not self.path.is_file() or any(p.is_symlink() for p in (self.path,*self.path.parents))):
+            raise ValueError("existing_scoped_execution_journal_required")
+        with closing(self.connect()) as db:self.state(db)
+    def connect(self,readonly=True):return super().connect(True)
 
 class API:
     def __init__(self,journal,existing_api,*,clock=time.time):

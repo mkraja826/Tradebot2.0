@@ -57,3 +57,28 @@ class RegistryTests(unittest.TestCase):
     def test_invalid_arguments(self):
         with self.assertRaises(ValueError):validate("gold_release_register",{"commit_sha":"a"*40,"manifest_sha256":"bad"})
         with self.assertRaises(ValueError):validate("gold_release_register",{"commit_sha":"a"*40,"manifest_sha256":"b"*64,"path":"/tmp"})
+
+class VolatilitySuccessorProfileTests(unittest.TestCase):
+    def test_binding_and_exact_profile(self):
+        from gold_release_registry import (VOLATILITY_ADVISORY_REVIEW_POLICY,
+            SIX_STRATEGY_REVIEW_POLICY,validate_policy,v22_scope)
+        p=VOLATILITY_ADVISORY_REVIEW_POLICY
+        binding=json.loads((pathlib.Path(__file__).parent/"GOLD-REVIEW-BINDING.json").read_bytes())
+        self.assertEqual(binding["gold_policy"],p)
+        self.assertEqual(p["base_composite_commit"],SIX_STRATEGY_REVIEW_POLICY["commit"])
+        self.assertEqual(p["base_manifest_sha256"],SIX_STRATEGY_REVIEW_POLICY["manifest_sha256"])
+        self.assertEqual(validate_policy(p,p["commit"],p["manifest_sha256"]),p)
+        self.assertTrue(v22_scope(p["commit"],p["manifest_sha256"]))
+
+    def test_changed_profile_rejected(self):
+        from copy import deepcopy
+        from gold_release_registry import VOLATILITY_ADVISORY_REVIEW_POLICY,validate_policy
+        p=VOLATILITY_ADVISORY_REVIEW_POLICY
+        for field,value in (("environment","live"),("manifest_sha256","0"*64),
+                ("public_key_sha256","1"*64),("base_manifest_sha256","2"*64)):
+            q=deepcopy(p);q[field]=value
+            with self.subTest(field=field),self.assertRaises((ValueError,PermissionError)):
+                validate_policy(q,p["commit"],p["manifest_sha256"])
+        q=deepcopy(p);q["patch_blobs"]["recover_trading/gold_v2_mark_model.py"]="0"*40
+        with self.assertRaises(ValueError):
+            validate_policy(q,p["commit"],p["manifest_sha256"])

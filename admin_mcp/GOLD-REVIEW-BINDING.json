@@ -1,19 +1,15 @@
 {
   "gold_policy": {
-    "base_composite_commit": "90b612e2d90b2b1dafd39d08e0032704ecaddc8d",
-    "base_manifest_sha256": "053894fecc8477fea6ebea4b5565e10088b69ab69c95459146189664abcfcbb2",
-    "base_release": "gold-v21-consolidated-90b612e2d90b2b1dafd39d08e0032704ecaddc8d",
-    "commit": "9e200ea60122aea8000f8d0bc6677ffaaddda4ea",
+    "base_composite_commit": "9e200ea60122aea8000f8d0bc6677ffaaddda4ea",
+    "base_manifest_sha256": "6a5608ed2295026992ccf63b0618e17e8fb52b671e05884056392cf69554f6ba",
+    "base_release": "gold-v21-consolidated-9e200ea60122aea8000f8d0bc6677ffaaddda4ea",
+    "commit": "f06fcbc5920dce1a34ddff94bbccb153be89ec6b",
     "environment": "demo",
-    "manifest_sha256": "6a5608ed2295026992ccf63b0618e17e8fb52b671e05884056392cf69554f6ba",
+    "manifest_sha256": "46662372c062b7142c5a708231a415c69e4b9bfa726191a2480029d45bf1ecd7",
     "patch_blobs": {
-      "recover_trading/gold_v21_scoring.py": "55186b1d6fe14e9e85ba07baa052280104f589b8",
-      "recover_trading/gold_v22_entry_policy.py": "705f124b66e55648de6bb64cffad26751b84f733",
-      "recover_trading/gold_v2_mark_hybrid.py": "5b347e0db4b5e6d161caba8bb601ea9f18c7013a",
-      "recover_trading/gold_v2_mark_runtime.py": "419cd7867657d3362f3cd524e3b5966eee715425",
-      "research/gold_v22/strategy_registry.py": "d231512deb8195a9a58fde601a292499799fae92",
-      "tests/test_gold_v22_policy_integration.py": "d1cb2be3f257f1af99c041d61f91e94599c4c063",
-      "tests/test_gold_v22_six_strategy.py": "bd3f42e4a0d92c4aa8d8fa2c1a0fd06965b6c3fe"
+      "recover_trading/gold_v2_mark_hybrid.py": "ad3d2ac551c64f798009dc2936cbc7eb2a6d5c13",
+      "recover_trading/gold_v2_mark_model.py": "6c53879273486e4ba7dc4938df347f1ac1df0527",
+      "tests/test_gold_v22_volatility_advisory.py": "9ec6d4e349afe35ea1f731ea71b9c0699982258b"
     },
     "public_key_sha256": null,
     "symbol": "XAUTUSD",

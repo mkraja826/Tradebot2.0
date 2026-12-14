@@ -91,14 +91,21 @@ class Analytics:
 
 
 class StrategyAPI:
-    def __init__(self, registry, maintenance, access, analytics=None, *, clock=time.time):
+    def __init__(self, registry, maintenance, access, analytics=None, *, clock=time.time, session_authorized=None):
         self.registry,self.maintenance,self.access,self.analytics = registry,maintenance,access,analytics
         self.clock = clock
+        self.session_authorized = session_authorized
 
-    def dispatch(self, method, target, headers, peer, payload=None):
+    def authorize(self, headers, peer):
         subject = self.access.subject(headers,peer)
         if not subject or not self.maintenance.owner_email:
             raise PermissionError("authenticated_owner_required")
+        if self.session_authorized is not None and not self.session_authorized(headers):
+            raise PermissionError("existing_pin_session_required")
+        return subject
+
+    def dispatch(self, method, target, headers, peer, payload=None):
+        self.authorize(headers,peer)
         url = urlsplit(target)
         query = parse_qs(url.query,keep_blank_values=True)
         if method=="GET" and url.path==PREFIX and not query:
@@ -163,22 +170,45 @@ def configured(policy_path, maintenance, analytics_path=None):
     registry = Registry(policy_path)
     registry.snapshot()  # Never initialize/recreate policy during HTTP startup.
     analytics = Analytics(analytics_path,config["account"]) if analytics_path else None
-    return StrategyAPI(registry,maintenance,access,analytics)
+    session_authorized = None
+    pin_path = os.environ.get("RECOVER_DASHBOARD_PIN_DB")
+    if pin_path:
+        # Reuse the deployed PIN store and middleware; never enroll or reset it.
+        if not Path(pin_path).is_file() or Path(pin_path).is_symlink():
+            raise ValueError("existing_pin_store_required")
+        from tradebot.pin.pin_store import PinStore
+        from tradebot.pin.middleware import allowed
+        pin_store = PinStore(pin_path)
+        session_authorized = lambda headers: allowed(pin_store,headers)
+    return StrategyAPI(registry,maintenance,access,analytics,session_authorized=session_authorized)
 
 
-def mount(base_handler, api, allowed_hosts=()):
+def mount(base_handler, api, allowed_hosts=(), *, ui=None):
     """Extend the existing handler; all unrelated routes retain their behavior."""
     if api is None:
         return base_handler
     hosts = {"127.0.0.1","localhost",*allowed_hosts}
+    page = None
+    if ui is not None:
+        path = Path(ui)
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+            raise ValueError("compiled_strategy_page_required")
+        page = path.read_bytes()
     class Handler(base_handler):
         def strategy_route(self, method, body=True):
             path = urlsplit(self.path).path
-            if path!=PREFIX and not path.startswith(PREFIX+"/"):
+            is_page = page is not None and path=="/strategy-controls" and method=="GET"
+            if not is_page and path!=PREFIX and not path.startswith(PREFIX+"/"):
                 return False
             try:
                 if self.headers.get("Host","").split(":")[0].lower() not in hosts:
                     raise PermissionError("invalid_host")
+                if is_page:
+                    api.authorize(self.headers,self.client_address[0])
+                    self._headers(len(page),"text/html; charset=utf-8",200)
+                    if body:
+                        self.wfile.write(page)
+                    return True
                 payload = None
                 if method=="POST":
                     if (self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length",[]))!=1

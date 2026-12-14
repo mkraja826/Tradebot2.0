@@ -129,7 +129,23 @@ SIX_STRATEGY_REVIEW_POLICY = {'base_composite_commit': '90b612e2d90b2b1dafd39d08
  'public_key_sha256': None,
  'symbol': 'XAUTUSD',
  'version': 3}
-V22_REVIEW_PROFILES=(V22_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY,ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY)
+VOLATILITY_ADVISORY_REVIEW_POLICY = {
+    "base_composite_commit": "9e200ea60122aea8000f8d0bc6677ffaaddda4ea",
+    "base_manifest_sha256": "6a5608ed2295026992ccf63b0618e17e8fb52b671e05884056392cf69554f6ba",
+    "base_release": "gold-v21-consolidated-9e200ea60122aea8000f8d0bc6677ffaaddda4ea",
+    "commit": "f06fcbc5920dce1a34ddff94bbccb153be89ec6b",
+    "environment": "demo",
+    "manifest_sha256": "46662372c062b7142c5a708231a415c69e4b9bfa726191a2480029d45bf1ecd7",
+    "patch_blobs": {
+        "recover_trading/gold_v2_mark_hybrid.py": "ad3d2ac551c64f798009dc2936cbc7eb2a6d5c13",
+        "recover_trading/gold_v2_mark_model.py": "6c53879273486e4ba7dc4938df347f1ac1df0527",
+        "tests/test_gold_v22_volatility_advisory.py": "9ec6d4e349afe35ea1f731ea71b9c0699982258b"
+    },
+    "public_key_sha256": None,
+    "symbol": "XAUTUSD",
+    "version": 3
+}
+V22_REVIEW_PROFILES=(V22_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY,ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY,VOLATILITY_ADVISORY_REVIEW_POLICY)
 
 
 def v22_review_policy(p):
@@ -249,7 +265,7 @@ def verify_amendment_package(base,candidate,p,*,trust=trusted):
     """Verify a narrow amendment against the exact prior inventory."""
     validate_amendment_policy(p,p["commit"],p["manifest_sha256"])
     paths=amendment_paths(p)
-    if p in (ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY):
+    if p in (ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY,VOLATILITY_ADVISORY_REVIEW_POLICY):
         return verify_adaptive_sl_package(base,candidate,p,trust=trust)
     if p in (V22_REVIEW_POLICY,ACTIVE_V22_REVIEW_POLICY):
         return verify_v22_package(base,candidate,p,trust=trust)
@@ -337,8 +353,11 @@ def verify_v22_package(base,candidate,p,*,trust=trusted):
 
 def verify_adaptive_sl_package(base,candidate,p,*,trust=trusted):
     """Verify an exact chained V2.2 inventory against its immediate rollback pair."""
-    if p not in (ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY):raise PermissionError('unapproved V2.2 successor profile')
-    prior=ADAPTIVE_SL_REVIEW_POLICY if p==SIX_STRATEGY_REVIEW_POLICY else ACTIVE_V22_REVIEW_POLICY
+    if p not in (ADAPTIVE_SL_REVIEW_POLICY,SIX_STRATEGY_REVIEW_POLICY,VOLATILITY_ADVISORY_REVIEW_POLICY):raise PermissionError('unapproved V2.2 successor profile')
+    if p==VOLATILITY_ADVISORY_REVIEW_POLICY:
+        prior=SIX_STRATEGY_REVIEW_POLICY
+    else:
+        prior=ADAPTIVE_SL_REVIEW_POLICY if p==SIX_STRATEGY_REVIEW_POLICY else ACTIVE_V22_REVIEW_POLICY
     if (p['base_composite_commit'],p['base_manifest_sha256'])!=(prior['commit'],prior['manifest_sha256']):
         raise PermissionError('adaptive SL rollback identity mismatch')
     name='gold-v22-runtime-manifest.json'
@@ -347,7 +366,10 @@ def verify_adaptive_sl_package(base,candidate,p,*,trust=trusted):
         raise ValueError('adaptive SL manifest digest mismatch')
     old,new=decode(oldraw),decode(raw)
     inherited=set(prior['patch_blobs'])
-    if p==SIX_STRATEGY_REVIEW_POLICY:inherited |= set(ACTIVE_V22_REVIEW_POLICY['patch_blobs'])
+    if p in (SIX_STRATEGY_REVIEW_POLICY,VOLATILITY_ADVISORY_REVIEW_POLICY):
+        inherited |= set(ACTIVE_V22_REVIEW_POLICY['patch_blobs'])
+    if p==VOLATILITY_ADVISORY_REVIEW_POLICY:
+        inherited |= set(ADAPTIVE_SL_REVIEW_POLICY['patch_blobs'])
     for doc,identity,paths in ((old,prior,inherited),
             (new,p,inherited|set(p['patch_blobs']))):
         expected=dict(schema_version=1,state='unsigned_offline_review_only',symbol='XAUTUSD',scope='demo_only',
@@ -359,7 +381,11 @@ def verify_adaptive_sl_package(base,candidate,p,*,trust=trusted):
             raise ValueError('adaptive SL manifest binding mismatch')
     before,after=old['sha256'],new['sha256'];paths=set(p['patch_blobs'])
     additions={'tests/test_gold_v22_six_strategy.py'} if p==SIX_STRATEGY_REVIEW_POLICY else set()
-    if (type(before) is not dict or type(after) is not dict or len(before)!=172 or len(after)!=172+len(additions)
+    prior_count=172
+    if p==VOLATILITY_ADVISORY_REVIEW_POLICY:
+        additions={'tests/test_gold_v22_volatility_advisory.py'}
+        prior_count=173
+    if (type(before) is not dict or type(after) is not dict or len(before)!=prior_count or len(after)!=prior_count+len(additions)
             or set(after)-set(before)!=additions or set(before)-set(after)
             or {n for n in after if before.get(n)!=after[n]}!=paths):
         raise ValueError('unexpected adaptive SL inventory change')

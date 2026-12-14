@@ -109,6 +109,62 @@ def build_operational(root,output,*,commit=SIX_STRATEGY_COMMIT):
         archive_sha256=digest,deployment_authorized=False)
 
 
+def build_v23(root,output,configuration,*,commit=None):
+    """Extend this existing builder with a complete unsigned V2.3 inventory.
+
+    The current deployed Gold baseline is preserved byte for byte. This is not
+    a registered deployment profile, a signature or installation authorization.
+    """
+    root=Path(root).resolve();output=Path(output)
+    commit=commit or subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
+    if len(commit)!=40 or any(c not in '0123456789abcdef' for c in commit):raise ValueError('exact commit required')
+    base='f06fcbc5920dce1a34ddff94bbccb153be89ec6b'
+    oldprefix='releases/gold-v22/source/'
+    def archived(ref,paths):
+        raw=subprocess.check_output(['git','-C',str(root),'-c','core.autocrlf=false','archive',ref,*paths])
+        with tarfile.open(fileobj=io.BytesIO(raw)) as source:
+            return {m.name:source.extractfile(m).read() for m in source if m.isfile()}
+    prior=archived(commit,[oldprefix.rstrip('/'),'research/gold_v22'])
+    files={n[len(oldprefix):]:raw for n,raw in prior.items() if n.startswith(oldprefix)}
+    for name in ('strategy_registry.py','signal_hypotheses.py','shadow_pipeline.py'):
+        path='research/gold_v22/'+name;files[path]=prior[path]
+    manifest_ref=commit+':releases/gold-v22/volatility-advisory-runtime-manifest.review.json'
+    base_raw=subprocess.check_output(['git','-C',str(root),'show',manifest_ref])
+    if hashlib.sha256(base_raw).hexdigest()!='46662372c062b7142c5a708231a415c69e4b9bfa726191a2480029d45bf1ecd7':raise ValueError('deployed baseline manifest mismatch')
+    if json.loads(base_raw)['sha256']!={name:hashlib.sha256(raw).hexdigest() for name,raw in sorted(files.items())}:
+        raise ValueError('deployed baseline source inventory mismatch')
+    # Include the immutable M01-M30 sources and the operational supplement,
+    # from the exact requested commit, never from dirty checkout files.
+    current=archived(commit,['research/gold_v23'])
+    for n,raw in current.items():
+        if '__pycache__' in n.split('/') or n.endswith(('.pyc','.sqlite')):raise ValueError('runtime data in source inventory')
+        if n in files and files[n]!=raw:raise ValueError('baseline collision')
+        files[n]=raw
+    required={'research/gold_v23/operational_entry.py','research/gold_v23/operational_runtime.py','research/gold_v23/demo_execution.py'}
+    if not required<=set(files):raise ValueError('committed operational entrypoint required')
+    from research.gold_v23.operational_entry import config_value,VERSION
+    from research.gold_v23.release_runtime import parse
+    data=parse(configuration,65536);config_value(data)
+    if len(files)>512 or any(len(v)>2*1024*1024 for v in files.values()):raise ValueError('bounded operational inventory required')
+    manifest=dict(schema_version=1,state='unsigned_operational_review_only',source_commit=commit,
+        base_source_commit=base,base_manifest_sha256='46662372c062b7142c5a708231a415c69e4b9bfa726191a2480029d45bf1ecd7',
+        symbol='XAUTUSD',environment='demo',entrypoint='research.gold_v23.operational_entry',
+        configuration_sha256=hashlib.sha256(configuration).hexdigest(),
+        dependencies=dict(python='3.11-3.13',sqlite_min='3.24.0',websockets='15.0.1'),
+        sha256={n:hashlib.sha256(raw).hexdigest() for n,raw in sorted(files.items())})
+    raw=json.dumps(manifest,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+    files['gold-v23-runtime-manifest.json']=raw
+    output.mkdir(parents=True,exist_ok=True);archive=output/'gold-v23-runtime.tar'
+    with tarfile.open(archive,'w',format=tarfile.USTAR_FORMAT) as tar:
+        for name,data in sorted(files.items()):
+            info=tarfile.TarInfo(name);info.mode=0o644;info.size=len(data);tar.addfile(info,io.BytesIO(data))
+    digest=hashlib.sha256(archive.read_bytes()).hexdigest()
+    (output/'gold-v23-runtime-manifest.json').write_bytes(raw)
+    (output/'gold-v23-runtime.sha256').write_text(digest+'  gold-v23-runtime.tar\n')
+    return dict(source_commit=commit,files=len(files)-1,manifest_sha256=hashlib.sha256(raw).hexdigest(),
+        archive_sha256=digest,configuration_sha256=manifest['configuration_sha256'],deployment_authorized=False)
+
+
 if __name__=='__main__':
     print(json.dumps(build(Path(__file__).resolve().parents[2],Path('review-artifacts/gold-v22')),sort_keys=True))
     print(json.dumps(build_operational(Path(__file__).resolve().parents[2],Path('review-artifacts/gold-v22')),sort_keys=True))

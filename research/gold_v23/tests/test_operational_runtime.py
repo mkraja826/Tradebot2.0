@@ -159,3 +159,39 @@ db=j.connect();db.execute('BEGIN IMMEDIATE');s=j.state(db);s['last_boundary']=99
             out=self.make().cycle()
         self.assertEqual(out['status'],'entry_preview')
         self.assertTrue(any(w['code']=='learning_projection_unavailable' for w in out['warnings']))
+
+    def test_existing_calendar_prevents_future_entry_without_new_global_pause(self):
+        with self.gate_patch():
+            x=self.make(True);x._leased=True;x.entry_calendar=lambda now:'existing_calendar'
+            out=x.cycle()
+        self.assertEqual(out['status'],'entry_scanning_paused');self.assertTrue(x.enabled)
+        self.assertFalse(self.j.report()['commands'])
+
+    def test_existing_real_account_flock_excludes_second_controller(self):
+        import ast,fcntl
+        from pathlib import Path
+        from contextlib import contextmanager
+        source=Path(__file__).resolve().parents[3]/'releases/gold-v22/source/recover_trading/gold_v2_runtime.py'
+        tree=ast.parse(source.read_text())
+        defs=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('account_id','owner_lock')]
+        ns=dict(Path=Path,contextmanager=contextmanager,fcntl=fcntl)
+        exec(compile(ast.Module(body=defs,type_ignores=[]),str(source),'exec'),ns)
+        module=ModuleType('recover_trading.gold_v2_runtime');module.owner_lock=ns['owner_lock'];module.LOCK_ROOT=self.root
+        stop=threading.Event();stop.set()
+        with self.gate_patch():
+            x=self.make(True)
+            with patch.dict(sys.modules,{'recover_trading.gold_v2_runtime':module}):
+                with ns['owner_lock'](self.root,self.scope.account_id):
+                    inode=(self.root/('gold-'+self.scope.account_id+'.lock')).stat().st_ino
+                    with self.assertRaises(BlockingIOError):x.run(stop)
+                x.run(stop)
+                self.assertEqual((self.root/('gold-'+self.scope.account_id+'.lock')).stat().st_ino,inode)
+        self.assertFalse(x._leased);self.assertFalse(self.j.report()['commands'])
+
+    def test_recovered_unattempted_entry_respects_the_existing_calendar(self):
+        with self.gate_patch():
+            x=self.make(True);x._leased=True
+            with patch.object(x,'_dispatch',return_value={'status':'interrupted'}):x.cycle()
+            x.entry_calendar=lambda now:'existing_calendar'
+            self.assertEqual(x.cycle()['status'],'entry_scanning_paused')
+        with closing(self.j.connect(True)) as db:self.assertEqual(self.j.pending(db)[2],'reserved')

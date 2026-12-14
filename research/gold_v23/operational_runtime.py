@@ -17,7 +17,7 @@ from .execution_contract import warning,equal
 
 class Runtime:
     def __init__(self,journal,collector,market,registry,config,*,transport=None,gate=None,
-                 enabled=False,clock=time.time,adapter=None,context=None):
+                 enabled=False,clock=time.time,adapter=None,context=None,entry_calendar=None):
         if (not isinstance(journal,Journal) or not isinstance(collector,Collector)
             or not isinstance(market,LiveMarket) or not isinstance(registry,Registry)
             or collector.scope!=journal.scope or market.scope!=journal.scope or registry.account!=journal.scope.account_id):
@@ -39,6 +39,9 @@ class Runtime:
         self.context=context or Context(market,clock=clock)
         if not isinstance(self.context,Context) or self.context.market is not market:raise ValueError("context_scope_mismatch")
         self._leased=False
+        self.release_identity=None
+        if entry_calendar is not None and not callable(entry_calendar):raise ValueError("existing_calendar_required")
+        self.entry_calendar=entry_calendar
     def settings(self,warnings):
         try:
             rev,modes,weights=self.registry.research_inputs()
@@ -52,7 +55,7 @@ class Runtime:
     def cycle(self,**kwargs):
         event=self._cycle(**kwargs)
         event.setdefault("warnings",[])
-        event.update(observed_at=int(self.clock()),account_lease_held=self._leased)
+        event.update(observed_at=int(self.clock()),account_lease_held=self._leased,release_identity=self.release_identity)
         try:
             from .operational_learning import sync
             projected=sync(self.journal,self.journal.path.with_name("v23-learning-operational.sqlite"))
@@ -135,6 +138,10 @@ class Runtime:
                     family_evaluations=[e|dict(mode=settings["modes"][e["family"]]) for e in evaluations],regime=classify(f).__dict__)
                 if not self.enabled:
                     return out|dict(status="entry_preview",candidates=len(candidates))
+                # Preserve the existing XAUT entry calendar. Owned management
+                # above never depends on entry hours, dashboard or analytics.
+                pause=self.entry_calendar(now) if self.entry_calendar else None
+                if pause is not None:return out|dict(status="entry_scanning_paused",pause_reason=pause)
                 # Reuse the protected gate around the complete reservation/send.
                 with self.gate.entry_window() as allowed:
                     if not allowed:return out|dict(status="protected_entry_paused")
@@ -156,6 +163,9 @@ class Runtime:
         def send():
             return self.transport.dispatch(self.journal,cid,snapshot=s,now=now,
                 modes=settings["modes"] if settings else None,enabled=True)
+        if kind=="entry" and self.entry_calendar is not None:
+            pause=self.entry_calendar(now)
+            if pause is not None:return out|dict(status="entry_scanning_paused",pause_reason=pause)
         if kind=="entry" and not gate_held:
             with self.gate.entry_window() as allowed:
                 if not allowed:return out|dict(status="protected_entry_paused")

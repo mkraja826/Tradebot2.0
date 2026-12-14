@@ -52,3 +52,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.request(s,projection.PAGE,headers=self.auth()|{"Host":"attacker.invalid"})[0],403)
         self.registry.account="999"
         with self.assertRaises(ValueError):projection.mount_dashboard(Base,self.j,self.registry,ExistingAPI())
+
+    def test_dashboard_execution_view_is_sqlite_read_only(self):
+        import sqlite3
+        view=projection.ReadOnlyJournal(self.j.path,self.scope);before=self.j.path.read_bytes()
+        with closing(view.connect()) as db:
+            with self.assertRaises(sqlite3.OperationalError):db.execute("UPDATE state SET payload='{}'")
+        r=projection.report(view,start=0,end=self.b.now+1,as_of=self.b.now)
+        self.assertEqual(len(r['strategies']),6);self.assertEqual(self.j.path.read_bytes(),before)

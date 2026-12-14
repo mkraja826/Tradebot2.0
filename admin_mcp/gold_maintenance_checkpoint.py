@@ -160,3 +160,72 @@ def checkpoint(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner
         return dict(checkpoint_id=rid,checkpoint_manifest_sha256=hashlib.sha256(raw).hexdigest(),
                     files=len(records),integrity_verified=True,logical_cross_database_consistency_verified=False,
                     restoration_authorized=False,deployment_authorized=False)
+
+
+V23_PREDECESSOR_EXTRA={
+    "strategy_policy":("strategy-policy.sqlite",True),
+    "reporting_session":(Path("/var/lib/recover-gold-control/reporting-session.json"),False),
+    "gold_configuration":(Path("/etc/recover-trading/gold-v2-demo.env"),False),
+    "gold_selector":(Path("/etc/systemd/system/recover-gold-v2-mark-demo.service.d/zzzzzz-recover-gold-project.conf"),False),
+}
+
+
+def checkpoint_v23_predecessor(*,request_id,commit_sha,manifest_sha256,maintenance,account,owner,
+        source=SOURCE,destination=DESTINATION,seconds=240,trust_destination=protected_directory):
+    """Extend the existing checkpoint under its SAME held maintenance boundary.
+
+    The extra backup is private on-host state, never part of the signing packet.
+    This copies history/settings/configuration and never restores or migrates
+    an execution journal. The original checkpoint's logical-consistency limit
+    remains explicit. No services, approvals or credentials are returned.
+    """
+    rid=hex_value(request_id,64);source=Path(source);destination=Path(destination)
+    with maintenance() as recheck,ExitStack() as stack:
+        if recheck() is not True:raise PermissionError("maintenance state unverified")
+        entries={label:((source/path) if isinstance(path,str) else Path(path),database)
+            for label,(path,database) in V23_PREDECESSOR_EXTRA.items()}
+        before={label:identity(path) for label,(path,_) in entries.items()}
+        for label,(path,database) in entries.items():
+            info=path.lstat()
+            if path.is_symlink() or info.st_mode&0o022:raise PermissionError("protected predecessor metadata required")
+            if database:
+                for suffix in ("-wal","-shm","-journal"):
+                    if os.path.lexists(str(path)+suffix):raise PermissionError("policy SQLite sidecar present")
+                db=stack.enter_context(closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True,timeout=1)))
+                db.execute("PRAGMA query_only=ON")
+                if db.execute("PRAGMA journal_mode").fetchone()!=("delete",):raise PermissionError("quiescent policy required")
+                db.execute("BEGIN");db.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        @contextmanager
+        def held():yield recheck
+        core=checkpoint(request_id=rid,commit_sha=commit_sha,manifest_sha256=manifest_sha256,
+            maintenance=held,account=account,owner=owner,source=source,destination=destination,
+            seconds=seconds,trust_destination=trust_destination)
+        root=destination/rid;extra=root/'ancillary';extra.mkdir(mode=0o700)
+        deadline=time.monotonic()+seconds;records=[]
+        for label,(path,database) in entries.items():
+            out=extra/label;h=hashlib.sha256();size=0
+            with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW),"rb") as f,os.fdopen(os.open(out,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),"wb") as g:
+                while True:
+                    chunk=f.read(CHUNK)
+                    if not chunk:break
+                    if time.monotonic()>deadline:raise TimeoutError("ancillary checkpoint deadline")
+                    h.update(chunk);g.write(chunk);size+=len(chunk)
+                g.flush();os.fsync(g.fileno())
+            if size!=before[label][2] or digest_file(out,deadline)!=h.hexdigest():raise ValueError("ancillary copy mismatch")
+            if database:
+                with closing(sqlite3.connect(out.absolute().as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+                    if db.execute("PRAGMA quick_check").fetchall()!=[("ok",)]:raise ValueError("policy backup integrity failure")
+            records.append(dict(label=label,source_path=str(path),bytes=size,sha256=h.hexdigest(),
+                source_identity=before[label],backup_identity=identity(out)))
+        if before!={label:identity(path) for label,(path,_) in entries.items()}:
+            raise PermissionError("predecessor configuration changed during checkpoint")
+        final=getattr(recheck,'fresh',recheck)
+        if final() is not True:raise PermissionError("final maintenance check failed")
+        raw=json.dumps(dict(version=1,scope="gold_v22_to_v23_private_backup",checkpoint=core,
+            ancillary=records,writer_quiescence_verified=True,logical_cross_database_consistency_verified=False,
+            restoration_authorized=False,deployment_authorized=False),sort_keys=True,separators=(",",":")).encode()
+        fd=os.open(root/'v23-migration-backup.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,'wb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
+        fsync_dir(extra);fsync_dir(root)
+        return dict(core,migration_backup_sha256=hashlib.sha256(raw).hexdigest(),ancillary_files=len(records),
+            restoration_authorized=False,deployment_authorized=False)

@@ -1,4 +1,4 @@
-# V2.3 operational runtime integration â€” development evidence
+# V2.3 operational runtime integration - development evidence
 
 Baseline: 722564cd35b45e442839554f86d0b7f3e534baba. December 14, 2026.
 This increment is not installed, signed, activated or independently approved.
@@ -72,7 +72,7 @@ semantics and existing-position handover. Current 502/503 results prevent this.
 Then: final executable candidate review, existing Ed25519 signature, transaction
 specific installation authorization, verified deployment and separately authorized
 activation. Do not request signing for this incomplete operational increment.
-Preserve V2.2 and its Dec 13â€“20 observation records. No V2.3 seven-day period starts
+Preserve V2.2 and its Dec 13-20 observation records. No V2.3 seven-day period starts
 until actual deployment and separately authorized activation have been verified.
 
 
@@ -130,3 +130,56 @@ The production dashboard launcher is still the existing policy bridge (SHA256
 c423e6cba92b0512ea1819424df0ee996c556b9b4b94a17ae092c790dc4bd89c).
 Its existing PIN-aware base and privileged policy routing must be preserved when
 mounting the final V2.3 package. No running dashboard or engine has been modified.
+
+
+## Release integration and predecessor preservation increment
+
+The exact 1ccae55 candidate passed689/689 tests on VM Python3.13 and full CI
+49297119148. Mobile owner/PIN denial, confirmed six-policy mode persistence,
+unchanged risk percentages and375/768/1440 layouts passed on Linux Chromium.
+
+The operational entry point now binds public operating configuration to the
+runtime manifest, verifies protected source files and actual imported module
+locations, checks existing dependency versions, uses the existing credential
+provider without displaying credentials, preserves account/allocation/leverage
+checks, and reuses the existing account lock, entry gate and entry calendar.
+Its preflight reads exchange state without reconciling or mutating journals.
+The running status adapter publishes only the existing monitoring file, with
+actual V2.3 version and loaded-source evidence. Historical journals stay intact.
+
+The existing package builder has a V2.3 path: committed Git bytes only, exact
+174-file deployed Gold baseline comparison, separate V2.3 source tree, public
+configuration digest and explicit dependency inventory. It is an unsigned build
+capability, not yet an approved release profile or deployment authorization.
+
+The existing checkpoint has an extension that copies the policy, reporting
+session, configuration and selector privately on-host while retaining the same
+held maintenance boundary as the original three journals. Source identities,
+independent backup hashes, SQLite checks and durable completion metadata are
+verified. A failed ancillary copy retains the verified core checkpoint and does
+not publish a completed migration manifest. No restoration is implemented.
+The original logical-cross-database-consistency limit remains explicitly false;
+writer quiescence is a distinct verified property, not fabricated reconciliation.
+
+The exact existing policy bridge source was recovered (SHA256
+0099d5d23ac031bbaa5b67349d3bae67a593e411fb9a299498a5e549ffd4eac3)
+and extended in the existing Admin bootstrap with optional V2.3 operations.
+The same Unix socket, peer UID check, bounded request/response and legacy
+protocol remain. V2.2/V2.3 policies stay isolated. Dashboard execution reads
+use a query-only SQLite adapter; policy writes use the existing socket rather
+than additional dashboard filesystem permissions. The optional launcher wraps
+the existing dashboard/PIN handler and preserves unrelated existing routes.
+
+Development source was reconciled with the exact six Admin files deployed at
+e12aced0, and the exact reviewed aa6fa41 PIN-aware backend (source SHA256
+e138ccf299ebebcb2456b608d33d4bbe238cabc8c7d560e6008ec9f29551d627).
+These preserve deployed improvements; no running service has been modified.
+Focused release/bridge/namespace/calendar/kernel-lock/checkpoint checks passed.
+
+Remaining: complete signed-registry profile and selector/backend/provisioner
+binding for the new executable package, current real demo REST acceptance,
+public operating-policy mapping and namespace provisioning, actual staged
+migration/rollback acceptance, final independent review/signing/transaction
+approval, supported deployment and separately authorized activation. No V2.3
+installation, signature, current broker verification or observation start is
+claimed by these component checks.
