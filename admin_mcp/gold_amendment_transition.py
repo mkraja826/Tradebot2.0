@@ -44,6 +44,49 @@ def plan(*,root,prior_commit,prior_manifest,candidate_commit,candidate_manifest,
         target_gate_sha256=digest(target_gate),deployment_authorized=False,
         execution_effect="none")
 
+def verified_v23_predecessor(policy,*,root,registry_root,trust,directory):
+    """Verify the signed, registered immediate predecessor independently.
+
+    The candidate's signed policy is verified by its registry before this
+    function is used. Recheck the old envelope and both installed source
+    inventories; do not use the old Admin release as active authority.
+    """
+    import vm_release
+    import consolidated_package as package
+    from gold_package_binding import bound_policy
+    from gold_release_registry import validate_v23_policy,verify_v23_package,bounded,decode
+    p=validate_v23_policy(policy,policy['commit'],policy['manifest_sha256'])
+    q=p['predecessor']
+    bundle=vm_release.CONSOLIDATED_CANDIDATES/q['admin_commit']
+    for name in (*package.ARTIFACTS,package.ENVELOPE,package.SIGNATURE):
+        trust(bundle/name)
+    key=bounded(vm_release.KEYS/'release.pub',8192,trust)
+    report,prior=bound_policy(bundle,q['admin_commit'],q['sequence'],public_key=key)
+    if (report.get('signature_verified') is not True or
+            report.get('manifest_sha256')!=q['admin_manifest_sha256']):
+        raise PermissionError('previous Admin envelope unverified')
+    validate_v23_policy(prior,q['commit'],q['manifest_sha256'])
+    for name in ('base_release','base_composite_commit','base_manifest_sha256',
+                 'configuration_sha256','operating_configuration'):
+        if prior[name]!=p[name]:raise PermissionError('predecessor configuration or integrity base differs')
+    root=Path(root)
+    base=directory(root/p['base_release'])
+    source=directory(root/release_name(q['commit']))
+    target=directory(root/release_name(p['commit']))
+    record=decode(bounded(Path(registry_root)/'gold-release-registry'/(q['commit']+'.json'),4096,trust))
+    if record!={k:prior[k] for k in ('commit','manifest_sha256','base_manifest_sha256')}:
+        raise PermissionError('previous Gold registration unverified')
+    verify_v23_package(base,source,prior,trust=trust)
+    verify_v23_package(base,target,p,trust=trust)
+    # A code-only correction may reuse the V2.3 namespace only when its
+    # persistent storage implementation is unchanged on both releases.
+    for name in ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py'):
+        rel='research/gold_v23/'+name
+        if bounded(source/rel,2097152,trust)!=bounded(target/rel,2097152,trust):
+            raise PermissionError('V2.3 persistent storage code differs: '+name)
+    return prior
+
+
 def verify_pair(*,root,policy,report,trust,directory):
     """Read-only verification of both installed release inventories.
 
