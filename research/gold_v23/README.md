@@ -3,8 +3,8 @@
 Baseline: f06fcbc5920dce1a34ddff94bbccb153be89ec6b.
 This directory is advisory/research-only and is not imported by the V2.2 runtime.
 Implemented research policies: Trend Pullback (M07), Swing Continuation (M08),
-Structure Breakout (M09), Volatility Expansion (M10), and VWAP Mean Reversion (M11).
-All use pure entry planning and strategy-owned
+Structure Breakout (M09), Volatility Expansion (M10), VWAP Mean Reversion (M11),
+and Opening Range Breakout (M12). All six use pure entry planning and strategy-owned
 advisory lifecycle decisions.
 No exchange access, executable order submission, database migrations or service changes.
 All inputs must be derived from completed observations in a future integration adapter.
@@ -51,10 +51,22 @@ adverse trend, giveback, equilibrium, eroded reward, time and session reset.
 Trade-print provenance, full session coverage, deduplication, feature derivation
 and persistent reversal identity remain future adapter responsibilities.
 
-Validation: 33 VWAP Mean Reversion tests and 98 regression tests (29 Volatility
-Expansion, 27 Structure Breakout, 24 Swing Continuation, 18 Trend Pullback)
-passed in separate isolated runs. No historical profitability validation or
-execution integration.
+Opening Range Breakout: research reference anchors Tokyo 09:00, London 08:00,
+New York 08:20 local time via IANA zoneinfo, with weekday/supplied-holiday
+handling. These are research anchors, not actual XAUTUSD venue opening hours.
+15/30-minute ranges from exact completed 5-minute bars, two-close acceptance,
+VWAP/momentum alignment, spread and fee-aware sizing, structural trailing,
+cost breakeven, bounded measured-move target extension, near-cutoff target
+contraction, failure/giveback/stall exits, and originating-session time cutoff.
+Default entry cutoff is 90 minutes and exit cutoff 180 minutes after the anchor.
+Venue calendar, trustworthy VWAP, complete bar history, stable setup revisions,
+and fill-relative lifecycle wiring require future integration validation.
 
-Next: Opening Range Breakout.
-Keep current V2.2 frozen.
+Validation: 33 Opening Range Breakout tests and 131 regression tests (33 VWAP,
+29 Volatility Expansion, 27 Structure Breakout, 24 Swing Continuation, 18 Trend
+Pullback) passed in separate isolated runs, including London/New York DST tests.
+All six standalone research policies implemented. No historical profitability
+validation or execution integration.
+
+Next: shared feature and cost adapters, strategy arbitration, persistent position
+ownership, replay and lifecycle integration tests; keep current V2.2 frozen.
