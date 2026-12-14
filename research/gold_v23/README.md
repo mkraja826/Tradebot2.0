@@ -3,7 +3,7 @@
 Baseline: f06fcbc5920dce1a34ddff94bbccb153be89ec6b.
 This directory is advisory/research-only and is not imported by the V2.2 runtime.
 Implemented research policies: Trend Pullback (M07), Swing Continuation (M08),
-and Structure Breakout (M09). All use pure entry planning and strategy-owned
+Structure Breakout (M09), and Volatility Expansion (M10). All use pure entry planning and strategy-owned
 advisory lifecycle decisions.
 No exchange access, executable order submission, database migrations or service changes.
 All inputs must be derived from completed observations in a future integration adapter.
@@ -30,9 +30,19 @@ measured-move target extension, rejection target contraction, range re-entry,
 profit giveback and time exits. Inputs and range revision must be derived from
 verified completed observations by a future integration adapter.
 
-Validation: 27 Structure Breakout tests, 24 Swing Continuation regression tests,
-and 18 Trend Pullback regression tests passed in separate isolated runs.
-No historical profitability validation or execution integration.
+Volatility Expansion: explicit compression-to-expansion transition using band
+width percentile, squeeze duration, ATR acceleration, candle strength,
+directional momentum and spread. Targets are bounded by range projection,
+ATR and structural barriers; require gross reward >= 2x estimated costs and
+net reward/risk >= 1.3. Adaptive volatility trailing, cost breakeven,
+renewed-expansion target extension, contraction target reduction and four
+independent exits. Cycle revision and evidence require a future adapter.
+Thresholds are uncalibrated hypotheses and costs must include execution costs
+and applicable funding without double-counting spread.
 
-Next: Volatility Expansion, VWAP Mean Reversion and Opening Range Breakout.
+Validation: 29 Volatility Expansion tests and 69 regression tests (27 Structure
+Breakout, 24 Swing Continuation, 18 Trend Pullback) passed in separate isolated
+runs. No historical profitability validation or execution integration.
+
+Next: VWAP Mean Reversion and Opening Range Breakout.
 Keep current V2.2 frozen.
