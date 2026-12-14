@@ -433,3 +433,17 @@ M29_RELEASE_REPORT.md and M29_RELEASE_SUMMARY.json. No exchange execution
 adapter, independent signature, live forward feed, production PIN/browser
 acceptance or V2.2 operational migration. Not deployed. M30 operational
 acceptance prerequisites remain; no automatic activation.
+
+M30 operational readiness supplement (no deployment): scoped read-only
+completed-bar adapter, local ownership evidence and normalized comparison,
+existing PIN-aware auth compatibility, immutable RC.1 signing-statement
+preparation and quiescent isolated restore checks. 609/609 tests passed
+(11 new +598 prior), zero emitted ResourceWarnings. Current archive check
+11/12 contiguous candles; local owner records match, 49 closed and four
+unverified-flat episode statuses. Installed auth method fixtures passed for
+five modules; actual PIN/browser and independent broker evidence unavailable.
+RC.1 digest unchanged, unsigned review statement only. See
+M30_READINESS_REPORT.md, M30_READINESS_SUMMARY.json,
+M30_READINESS_RUNBOOK.md and M30_SIGNING_STATEMENT.json. Frozen V2.2
+observation remains intact. Operational adapter, real evidence, signature,
+migration/rollback and deployment approval remain pending.

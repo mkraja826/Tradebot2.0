@@ -1,0 +1,31 @@
+{
+  "statement": {
+    "version": "gold-v23-m30-readiness.1",
+    "scope": "delta_india_demo:XAUTUSD:shadow_only",
+    "rc_commit": "e064f038205542eed521ff49ce79fd0ec46a2aa2",
+    "rc_bundle_sha256": "1f20fa5459c627ea1f5cba3d1b885e2a7d9b9d914f06816e43f2a8994b1e3ed5",
+    "rc_manifest_sha256": "ff732cf38e352039e9e66c7edb8d8e79175056e613a3c4a8dfe088f779da2466",
+    "readiness_files": [
+      {
+        "path": "research/gold_v23/operational_readiness.py",
+        "bytes": 11995,
+        "sha256": "850111adf8faec294555a271d55d023cbf6bbd1c89b566cb44833c3232025eff"
+      },
+      {
+        "path": "research/gold_v23/tests/test_operational_readiness.py",
+        "bytes": 8184,
+        "sha256": "32870fd45f339d25c7d611f77d02cecca9ff2ae5b0e920be829a5c59663c1a2c"
+      },
+      {
+        "path": "research/gold_v23/M30_READINESS_RUNBOOK.md",
+        "bytes": 4631,
+        "sha256": "0fa7583b64f00c52d79ac3c8f7b1051a2068db08d15dd4680675047e5b9be176"
+      }
+    ],
+    "execution_effect": "none",
+    "deployment_authorized": false,
+    "order_submission": false,
+    "independent_signature_verified": false
+  },
+  "statement_sha256": "30a5e09fdbddd2e71d54260b0564db9816b35bd14b210d80af992b010a4d651e"
+}

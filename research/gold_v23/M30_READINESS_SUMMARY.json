@@ -1,0 +1,126 @@
+{
+  "feed": {
+    "status": "partial",
+    "next_start": 1797245100,
+    "latest_completed_start": 1797244800,
+    "latest_age_seconds": 562,
+    "warnings": [
+      {
+        "code": "completed_interval_unavailable",
+        "severity": "warning",
+        "retry_start": 1797245100
+      }
+    ],
+    "origin_availability_verified": false,
+    "trade_tape_verified": false,
+    "broker_verified": false,
+    "execution_effect": "none",
+    "observation_count": 11,
+    "checked_at": 1797245662,
+    "requested_start": 1797241800,
+    "requested_end": 1797245400
+  },
+  "journal_ownership": {
+    "status": "local_observed",
+    "owner_records_match": true,
+    "episodes": 53,
+    "latest_status_counts": {
+      "closed": 49,
+      "flat_attribution_unverified": 4
+    },
+    "warnings": [
+      {
+        "code": "unverified_flat_attribution",
+        "severity": "warning",
+        "count": 4
+      },
+      {
+        "code": "independent_broker_evidence_required",
+        "severity": "warning"
+      }
+    ],
+    "broker_verified": false,
+    "position_verified": false,
+    "execution_effect": "none"
+  },
+  "auth": {
+    "status": "installed_method_fixture_passed",
+    "provenance": {
+      "StrategyAPI": {
+        "source_sha256": "e138ccf299ebebcb2456b608d33d4bbe238cabc8c7d560e6008ec9f29551d627",
+        "methods": [
+          "__init__",
+          "authorize"
+        ]
+      },
+      "StorageMaintenance": {
+        "source_sha256": "165f32dad3ad0a39b4197cedfdd642867347c256d5b03a7ac3e5bea1bb2a675f",
+        "methods": [
+          "__init__",
+          "authorize"
+        ]
+      }
+    },
+    "checks": {
+      "/strategy-controls-v23": true,
+      "/strategy-analytics-v23": true,
+      "/position-intelligence-v23": true,
+      "/trade-review-v23": true,
+      "/system-monitor-v23": true,
+      "invalid_host_rejected": true,
+      "existing_route_preserved": true,
+      "csrf_rejected": true,
+      "cross_origin_rejected": true,
+      "disposable_policy_write": true
+    },
+    "actual_pin_session_verified": false,
+    "real_access_assertion_verified": false,
+    "production_dashboard_changed": false
+  },
+  "tests": {
+    "prior": 598,
+    "new": 11,
+    "passed": 609,
+    "resource_warnings": 0
+  },
+  "signing": {
+    "statement": {
+      "version": "gold-v23-m30-readiness.1",
+      "scope": "delta_india_demo:XAUTUSD:shadow_only",
+      "rc_commit": "e064f038205542eed521ff49ce79fd0ec46a2aa2",
+      "rc_bundle_sha256": "1f20fa5459c627ea1f5cba3d1b885e2a7d9b9d914f06816e43f2a8994b1e3ed5",
+      "rc_manifest_sha256": "ff732cf38e352039e9e66c7edb8d8e79175056e613a3c4a8dfe088f779da2466",
+      "readiness_files": [
+        {
+          "path": "research/gold_v23/operational_readiness.py",
+          "bytes": 11995,
+          "sha256": "850111adf8faec294555a271d55d023cbf6bbd1c89b566cb44833c3232025eff"
+        },
+        {
+          "path": "research/gold_v23/tests/test_operational_readiness.py",
+          "bytes": 8184,
+          "sha256": "32870fd45f339d25c7d611f77d02cecca9ff2ae5b0e920be829a5c59663c1a2c"
+        },
+        {
+          "path": "research/gold_v23/M30_READINESS_RUNBOOK.md",
+          "bytes": 4631,
+          "sha256": "0fa7583b64f00c52d79ac3c8f7b1051a2068db08d15dd4680675047e5b9be176"
+        }
+      ],
+      "execution_effect": "none",
+      "deployment_authorized": false,
+      "order_submission": false,
+      "independent_signature_verified": false
+    },
+    "statement_sha256": "30a5e09fdbddd2e71d54260b0564db9816b35bd14b210d80af992b010a4d651e"
+  },
+  "independent_broker_packet_available": false,
+  "live_runtime_commit_verified": false,
+  "operational_rollback_verified": false,
+  "isolated_restore_test_passed": true,
+  "production_pin_verified": false,
+  "live_feed_subscribed": false,
+  "deployed": false,
+  "order_submission": false,
+  "operational_execution_ready": false
+}
