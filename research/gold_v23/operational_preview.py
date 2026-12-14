@@ -92,29 +92,26 @@ def feed_preview(path,config,snapshot,registry,journal,*,now,macro=None,adapter=
     if now-boundary>30:
         warnings.append(warning("entry_boundary_not_fresh"));return out
     bars=tuple(Bar(**x["bar"]) for x in r["observations"])
+    return preview_bars(bars,config,snapshot,registry,journal,now=now,macro=macro,adapter=adapter,warnings=warnings,market_origin_verified=False)
+
+
+def preview_bars(bars,config,snapshot,registry,journal,*,now,macro=None,adapter=None,warnings=(),market_origin_verified=False):
+    """Shared native decisions for explicitly sourced completed market bars."""
+    boundary=now//300*300
+    out=dict(status="preview_unavailable",observations=len(bars),boundary=boundary,warnings=list(warnings),
+        market_origin_verified=market_origin_verified,execution_effect="none")
+    warnings=out["warnings"]
+    if not isinstance(snapshot,Snapshot) or not snapshot.valid(journal.scope,now):return out
+    if not equal(config.tick,snapshot.tick) or not equal(config.contract_units,snapshot.contract_units):return out
+    from .historical_backtest import valid_bar
+    if (len(bars)!=config.history_bars or not bars or bars[-1].end!=boundary
+        or any(not valid_bar(b) for b in bars) or any(b.start!=bars[0].start+i*300 for i,b in enumerate(bars))):return out
     adapter=adapter or NativeAdapter()
     try:
         revision,modes,weights=registry.research_inputs()
-        f=adapter.features(bars,config)
-        if f is None:return out
-        f=replace(f,as_of=now,bid=snapshot.bid,ask=snapshot.ask)
-        if not f.valid():return out
-        candidates=[]
-        for family in FAMILIES:
-            if not adapter.available(family,bars):
-                warnings.append(warning("feature_evidence_missing:"+family));continue
-            for sig in adapter.signals(family,bars,config):
-                if sig.family!=family:raise ValueError("foreign_signal")
-                x=sig.setup;kw={"entry":f.entry(x.side)}
-                if hasattr(x,"spread"):kw["spread"]=f.spread
-                if hasattr(x,"as_of"):kw["as_of"]=f.as_of
-                candidates.append(Candidate(family,boundary,replace(x,**kw)))
-        e=Economics(snapshot.tick,snapshot.contract_units,snapshot.equity*config.risk_fraction,config.max_contracts,
-            snapshot.mark*2*config.commission_bps/10000,
-            snapshot.mark*2*config.slippage_bps/10000,snapshot.mark*config.funding_bps_per_8h/10000)
+        f,e,candidates,policy=native_inputs(bars,config,snapshot,now=now,weights=weights,warnings=warnings,adapter=adapter)
         capital=DemoCapital(journal.scope.environment,journal.scope.symbol,snapshot.equity,snapshot.available_margin,
             snapshot.leverage,snapshot.flat(),snapshot.pending_entry)
-        policy=RiskPolicy(config.risk_fraction,config.margin_fraction,weights)
         memory=journal.recovery_memory()
         x=lr.recover(f,e,candidates,capital,policy,memory,modes=modes,macro=macro)
         out.update(status=x.status,policy_revision=revision,candidates=len(candidates),
@@ -125,13 +122,37 @@ def feed_preview(path,config,snapshot,registry,journal,*,now,macro=None,adapter=
         warnings.append(warning("preview_evidence_unavailable"))
     return out
 
+
+def native_inputs(bars,config,snapshot,*,now,weights,warnings,adapter=None):
+    adapter=adapter or NativeAdapter()
+    boundary=now//300*300
+    f=adapter.features(bars,config)
+    if f is None:raise ValueError("native_features_unavailable")
+    f=replace(f,as_of=now,bid=snapshot.bid,ask=snapshot.ask)
+    if not f.valid():raise ValueError("native_features_invalid")
+    candidates=[]
+    for family in FAMILIES:
+        if not adapter.available(family,bars):
+            warnings.append(warning("feature_evidence_missing:"+family));continue
+        for sig in adapter.signals(family,bars,config):
+            if sig.family!=family:raise ValueError("foreign_signal")
+            x=sig.setup;kw={"entry":f.entry(x.side)}
+            if hasattr(x,"spread"):kw["spread"]=f.spread
+            if hasattr(x,"as_of"):kw["as_of"]=f.as_of
+            candidates.append(Candidate(family,boundary,replace(x,**kw)))
+    e=Economics(snapshot.tick,snapshot.contract_units,snapshot.equity*config.risk_fraction,config.max_contracts,
+        snapshot.mark*2*config.commission_bps/10000,
+        snapshot.mark*2*config.slippage_bps/10000,snapshot.mark*config.funding_bps_per_8h/10000)
+    policy=RiskPolicy(config.risk_fraction,config.margin_fraction,weights)
+    return f,e,tuple(candidates),policy
+
 class Runtime:
     """One isolated observation pass; no entry reservation, dispatch or scheduler.
 
     The caller supplies an already constructed read-only collector, explicit
     research settings and a dedicated journal. No V2.2 state import.
     """
-    def __init__(self,root,journal,collector,registry,config,archive,*,clock=time.time,adapter=None):
+    def __init__(self,root,journal,collector,registry,config,archive,*,clock=time.time,adapter=None,live_market=None):
         self.root=Path(root).absolute()
         if not isinstance(journal,Journal) or not isinstance(collector,Collector) or collector.scope!=journal.scope:
             raise ValueError("collector_journal_scope_mismatch")
@@ -141,6 +162,11 @@ class Runtime:
             raise ValueError("registry_scope_mismatch")
         config.validate()
         self.journal=journal;self.collector=collector;self.registry=registry;self.config=config;self.archive=archive;self.clock=clock;self.adapter=adapter
+        if live_market is not None:
+            from .live_market import LiveMarket
+            if not isinstance(live_market,LiveMarket) or live_market.scope!=journal.scope:
+                raise ValueError("live_market_scope_mismatch")
+        self.live_market=live_market
     def cycle(self,*,leverage,funding=None,macro=None):
         try:
             with local_lease(self.root,self.journal.scope):
@@ -158,7 +184,12 @@ class Runtime:
                     try:capture_protective_ids(self.journal,obs.snapshot)
                     except (OSError,ValueError):r["warnings"].append(warning("protective_lineage_record_unavailable"))
                 if state["status"]=="flat_observed":
-                    r["preview"]=feed_preview(self.archive,self.config,obs.snapshot,self.registry,self.journal,now=now,macro=macro,adapter=self.adapter)
+                    if self.live_market is None:
+                        r["preview"]=feed_preview(self.archive,self.config,obs.snapshot,self.registry,self.journal,now=now,macro=macro,adapter=self.adapter)
+                    else:
+                        frame=self.live_market.completed(count=self.config.history_bars)
+                        r["preview"]=preview_bars(frame.bars,self.config,obs.snapshot,self.registry,self.journal,
+                            now=int(self.clock()),macro=macro,adapter=self.adapter,warnings=frame.warnings,market_origin_verified=True)
                     r["warnings"].extend(r["preview"]["warnings"])
                 return r
         except BlockingIOError:

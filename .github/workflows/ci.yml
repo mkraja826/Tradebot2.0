@@ -23,6 +23,8 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Gold V2.2 controls, analytics and research regression
         run: python -B -m unittest discover -s research/gold_v22 -p 'test_*.py' -v
+      - name: Gold V2.3 operational integration regression
+        run: PYTHONDONTWRITEBYTECODE=1 python -W always::ResourceWarning -m unittest discover -s research/gold_v23/tests -v
       - run: python -m unittest discover -s admin_mcp -v
       - name: Exact Gold release regression
         working-directory: releases/gold-management-amendment/source

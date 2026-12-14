@@ -69,6 +69,7 @@ class Journal:
             return result("entry_evidence_unconfirmed",warnings=[warning("current_flatness_unverified")])
         if not f.valid() or not 0<=now-f.as_of<=30 or not equal(e.tick,snapshot.tick) or not equal(e.contract_units,snapshot.contract_units) or not equal(f.bid,snapshot.bid) or not equal(f.ask,snapshot.ask):
             return result("entry_features_unconfirmed",warnings=[warning("feature_or_product_mismatch")])
+        candidates=tuple(candidates)
         cap=DemoCapital(self.scope.environment,self.scope.symbol,snapshot.equity,snapshot.available_margin,snapshot.leverage,True,False)
         if not isinstance(modes,dict):return result("entry_policy_invalid")
         warnings=[]
@@ -96,7 +97,8 @@ class Journal:
             if s["owner"] is not None or self.pending(db):return result("owned_or_unresolved")
             if s["last_at"] is not None and snapshot.at<s["last_at"]:return result("stale_entry_observation")
             if s["last_boundary"] is not None and f.boundary<=s["last_boundary"]:return result("boundary_already_used")
-            owner=dict(entry_id=cid,plan=p,setup=key,features=f,opened_at=None,filled=0,entry_fee=None,
+            native_setup=next(c.setup for c in candidates if c.family==p.family and c.setup.side==p.side)
+            owner=dict(entry_id=cid,plan=p,setup=key,native_setup=native_setup,features=f,opened_at=None,filled=0,entry_fee=None,
                 fill=None,entry_order_id=None,entry_terminal=False,owned_qty=0,stop=p.stop,target=p.target,extensions=0,contract_units=snapshot.contract_units,tick=snapshot.tick)
             s.update(owner=owner,last_boundary=f.boundary,last_at=snapshot.at)
             self.save(db,s)

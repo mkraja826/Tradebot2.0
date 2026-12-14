@@ -1,0 +1,155 @@
+"""Offline runtime lifecycle and default-disabled integration."""
+import unittest,sys,threading
+from contextlib import contextmanager,closing
+from types import ModuleType
+from dataclasses import replace
+from unittest.mock import patch
+from research.gold_v23 import operational_runtime as rt,legacy_demo_transport as transport
+from research.gold_v23.live_market import LiveMarket
+from research.gold_v23 import shadow_trading as sh
+import test_live_market as market
+from test_integration import Adapter
+
+class Gate:
+    allowed=True
+    @contextmanager
+    def entry_window(self):yield self.allowed
+
+class RuntimeTests(unittest.TestCase):
+    setUp=market.MarketTests.setUp
+    archive=market.MarketTests.archive
+    collector_flat=market.MarketTests.collector_flat
+    def make(self,enabled=False):
+        return rt.Runtime(self.j,self.collector,self.feed,self.registry,self.config,
+            transport=transport.LegacyDemoTransport(self.b,self.scope) if enabled else None,
+            gate=Gate() if enabled else None,enabled=enabled,clock=lambda:self.b.now,adapter=Adapter(self.c))
+    def gate_patch(self):
+        mod=ModuleType("recover_trading.gold_runtime_gate");mod.EntryGate=Gate
+        return patch.dict(sys.modules,{"recover_trading.gold_runtime_gate":mod})
+    def test_default_disabled_does_not_prepare_or_submit(self):
+        out=self.make().cycle()
+        self.assertEqual(out["status"],"entry_preview",out)
+        self.assertFalse(self.j.report()["commands"])
+        self.assertFalse(any(c[0]!="GET" for c in self.calls))
+        self.assertEqual(len(out["evaluated_families"]),6)
+    def test_execution_requires_existing_gate_and_lease(self):
+        with self.assertRaises(ValueError):self.make(True)
+        with self.gate_patch():
+            x=self.make(True)
+            with self.assertRaises(RuntimeError):x.cycle()
+    def test_last_valid_policy_persists_across_restart(self):
+        x=self.make();self.assertEqual(x.cycle()["policy_revision"],0)
+        with patch.object(self.registry,"research_inputs",side_effect=OSError("offline")):
+            out=self.make().cycle()
+        self.assertEqual(out["status"],"entry_preview",out)
+        self.assertEqual(out["policy_revision"],0)
+        self.assertTrue(any(w["code"]=="strategy_policy_warning_using_last_valid" for w in out["warnings"]))
+    def test_retryable_market_failure_does_not_disable_runtime(self):
+        self.rows=[];x=self.make()
+        self.assertEqual(x.cycle()["status"],"market_read_retry")
+        self.rows=[dict(time=t,open=100,high=101,low=99,close=100,volume=5)
+            for t in range(216000-64*300,216000,300)]
+        self.assertEqual(x.cycle()["status"],"entry_preview")
+    def test_paused_entry_prevents_reservation(self):
+        with self.gate_patch():
+            x=self.make(True);x._leased=True;x.gate.allowed=False
+            self.assertEqual(x.cycle()["status"],"protected_entry_paused")
+        self.assertFalse(self.j.report()["commands"])
+    def test_reserved_entry_unknown_transport_is_never_retried(self):
+        old=self.b._request;mutations=[]
+        def send(method,path,**kw):
+            if method=="GET":return old(method,path,**kw)
+            mutations.append(kw);raise TimeoutError("uncertain fixture outcome")
+        self.b._request=send
+        with self.gate_patch():
+            x=self.make(True);x._leased=True
+            out=x.cycle();self.assertEqual(out["status"],"unknown",out)
+            cid=self.j.report()["owner"]["entry_id"]
+            self.b.receipts[cid]=dict(id=333,client_order_id=cid,product_id=777,side="buy",reduce_only=False,
+                state="open",size=1,unfilled_size=1)
+            self.assertEqual(x.cycle()["status"],"broker_read_retry")
+        self.assertEqual(len(mutations),1)
+    def test_fresh_reserved_no_attempt_can_resume_once(self):
+        # Interrupt immediately after the existing Journal.entry reservation.
+        with self.gate_patch():
+            x=self.make(True);x._leased=True
+            with patch.object(x,"_dispatch",return_value={"status":"interrupted_before_attempt"}):
+                self.assertEqual(x.cycle()["status"],"interrupted_before_attempt")
+            self.assertTrue(self.j.report()["pending"])
+            old=self.b._request;mutations=[]
+            def send(method,path,**kw):
+                if method=="GET":return old(method,path,**kw)
+                mutations.append(kw);return {"id":333}
+            self.b._request=send
+            self.assertEqual(x.cycle()["status"],"acknowledged")
+        self.assertEqual(len(mutations),1)
+    def test_stale_unattempted_reservation_expires_without_send(self):
+        with self.gate_patch():
+            x=self.make(True);x._leased=True
+            with patch.object(x,"_dispatch",return_value={"status":"interrupted"}):x.cycle()
+            self.b.now+=31
+            self.assertEqual(x.cycle()["status"],"expired_unattempted_reservation")
+        self.assertFalse(self.j.report()["pending"])
+        self.assertIsNone(self.j.report()["owner"])
+    def test_reporting_failure_does_not_terminate_controller_loop(self):
+        with self.gate_patch():
+            x=self.make(True)
+            mod=ModuleType("recover_trading.gold_v2_runtime");mod.LOCK_ROOT=self.root
+            @contextmanager
+            def owner_lock(root,account):yield
+            mod.owner_lock=owner_lock
+            stop=threading.Event();count=[]
+            def observe(event):
+                count.append(event);stop.set();raise OSError("dashboard offline")
+            with patch.dict(sys.modules,{"recover_trading.gold_v2_runtime":mod}):
+                with patch.object(x,"cycle",return_value={"status":"no_candidate"}):x.run(stop,observe=observe)
+            self.assertEqual(len(count),1);self.assertFalse(x._leased)
+
+    def test_abrupt_exit_after_attempt_fence_does_not_resend(self):
+        import subprocess,os
+        from pathlib import Path
+        with self.gate_patch():
+            x=self.make(True);x._leased=True
+            with patch.object(x,"_dispatch",return_value={"status":"interrupted"}):x.cycle()
+        cid=self.j.report()["owner"]["entry_id"];snap=self.collector_flat()
+        code="""import os,sys
+from research.gold_v23.demo_execution import Journal
+from research.gold_v23.execution_contract import Scope
+from research.gold_v23.shadow_trading import loads
+j=Journal(sys.argv[1],Scope('12345',777))
+s=loads(sys.argv[3]);m=loads(sys.argv[4])
+j.dispatch(sys.argv[2],lambda req:os._exit(71),enabled=True,snapshot=s,now=s.at,modes=m)
+"""
+        env=dict(os.environ,PYTHONDONTWRITEBYTECODE="1")
+        code=code.replace("s=loads(sys.argv[3]);m=loads(sys.argv[4])", "from research.gold_v23.execution_contract import Snapshot\nd=loads(sys.argv[3]);d['scope']=Scope(**d['scope']);s=Snapshot(**d);m=loads(sys.argv[4])")
+        from dataclasses import asdict
+        p=subprocess.run([sys.executable,"-B","-c",code,str(self.j.path),cid,sh.dumps(asdict(snap)),sh.dumps({k:'enabled' for k in self.registry.snapshot()['settings']})],env=env,capture_output=True)
+        self.assertEqual(p.returncode,71,p.stderr.decode())
+        with closing(self.j.connect(True)) as db:
+            self.assertEqual(self.j.pending(db)[2],"attempting")
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+        sent=[]
+        out=self.j.dispatch(cid,lambda req:sent.append(req),enabled=True,snapshot=snap,now=snap.at,modes={k:'enabled' for k in self.registry.snapshot()['settings']})
+        self.assertEqual(out['status'],'already_recorded_or_missing');self.assertFalse(sent)
+
+    def test_abrupt_uncommitted_state_change_rolls_back(self):
+        import subprocess,os
+        before=self.j.report()
+        code="""import os,sys
+from research.gold_v23.demo_execution import Journal
+from research.gold_v23.execution_contract import Scope
+j=Journal(sys.argv[1],Scope('12345',777))
+db=j.connect();db.execute('BEGIN IMMEDIATE');s=j.state(db);s['last_boundary']=999999;j.save(db,s);os._exit(72)
+"""
+        p=subprocess.run([sys.executable,'-B','-c',code,str(self.j.path)],env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1'),capture_output=True)
+        self.assertEqual(p.returncode,72,p.stderr.decode())
+        self.assertEqual(self.j.report(),before)
+        with closing(self.j.connect(True)) as db:self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0],'ok')
+
+    def test_broker_transport_error_retries_without_mode_change(self):
+        x=self.make()
+        with patch.object(self.feed,'leverage',side_effect=RuntimeError('private upstream text')):
+            out=x.cycle()
+        self.assertEqual(out['status'],'observation_retry')
+        self.assertNotIn('private upstream text',str(out))
+        self.assertEqual(x.cycle()['status'],'entry_preview')
