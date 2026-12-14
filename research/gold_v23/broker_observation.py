@@ -31,6 +31,17 @@ def stamp(x):
 
 def warn(code):return dict(code=code,severity="warning")
 
+def position_rows(raw,pid):
+    """Normalize only the observed product-scoped flat response."""
+    if (type(raw) is dict and set(raw)=={"entry_price","size"}
+            and type(raw["size"]) is int and raw["size"]==0
+            and (raw["entry_price"] is None or dec(raw["entry_price"])==0)):
+        return []
+    rows=[raw] if isinstance(raw,dict) else raw
+    if not isinstance(rows,list) or any(not isinstance(r,dict) or integer(r["product_id"])!=pid for r in rows):
+        raise ValueError("invalid_positions")
+    return rows
+
 def page(fetch,pid,limit=5):
     rows=[];cursor=None;seen=set()
     for _ in range(limit):
@@ -180,8 +191,7 @@ class Collector:
         equity=number(wallet["meta"]["net_equity"]);available=number(w[0]["available_balance"])
         tick=number(p["tick_size"]);units=number(p["contract_value"])
         if leverage is None:raise ValueError("leverage_evidence_required")
-        rows=b.positions(pid);rows=[rows] if isinstance(rows,dict) else rows
-        if not isinstance(rows,list) or any(integer(r["product_id"])!=pid for r in rows):raise ValueError("invalid_positions")
+        rows=position_rows(b.positions(pid),pid)
         live=[r for r in rows if integer(r["size"])]
         if len(live)>1:raise ValueError("multiple_positions")
         pos=live[0] if live else None
@@ -225,7 +235,7 @@ class Collector:
             # Never synthesize an entry ID for someone else's position.
             return Observation(None,None,None,None,(warn("unowned_broker_position"),))
         # A second exposure read detects obvious races; not an atomic venue snapshot.
-        again=b.positions(pid);again=[again] if isinstance(again,dict) else again
+        again=position_rows(b.positions(pid),pid)
         def position_identity(rs):
             if not isinstance(rs,list):raise ValueError("invalid_positions")
             return sorted((integer(r["product_id"]),integer(r["size"]),str(r.get("entry_price")),str(r.get("created_at")),str(r.get("margin_mode"))) for r in rs)
