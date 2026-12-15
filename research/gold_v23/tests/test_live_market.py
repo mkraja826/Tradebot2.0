@@ -35,15 +35,61 @@ class MarketTests(unittest.TestCase):
     def test_extreme_structurally_valid_volatility_accepted(self):
         self.rows[-1].update(high=100000,low=.01)
         self.assertEqual(len(self.feed.completed(count=64).bars),64)
-    def test_invalid_gap_duplicate_and_nonfinite_retry(self):
+    def test_delta_start_boundary_padding_and_current_exclusion(self):
         original=[dict(x) for x in self.rows]
-        for rows in (original[:-1],original+[original[-1]],original[:-1]+[dict(original[-1],close="NaN")],
+        def delta(method,path,**kw):
+            self.assertEqual(method,"GET")
+            p=kw["params"]
+            self.assertEqual(p["start"],original[0]["time"]-300)
+            self.assertEqual(p["end"],216000-1)
+            return [r for r in original if p["start"]<r["time"]<=p["end"]]
+        self.b._request=delta
+        f=self.feed.completed(count=64)
+        self.assertEqual(len(f.bars),64)
+        self.assertEqual(f.bars[0].start,original[0]["time"])
+        self.assertEqual(f.bars[-1].end,216000)
+    def test_historical_gaps_do_not_discard_valid_observations(self):
+        original=[dict(x) for x in self.rows]
+        for rows in (original[1:],original[:20]+original[21:],
+                     original[:20]+[dict(original[20],close="NaN")]+original[21:]):
+            self.rows=rows
+            f=self.feed.completed(count=64)
+            self.assertEqual(len(f.bars),63)
+            self.assertEqual(f.bars[-1].end,216000)
+            self.assertIn("live_candle_history_gap",{w["code"] for w in f.warnings})
+            self.assertNotIn("live_candles_retry_required",{w["code"] for w in f.warnings})
+    def test_identical_duplicates_ignored_conflicts_excluded(self):
+        original=[dict(x) for x in self.rows]
+        self.rows=original+[dict(original[20])]
+        f=self.feed.completed(count=64)
+        self.assertEqual(len(f.bars),64)
+        self.assertIn("live_candle_identical_duplicates_ignored",{w["code"] for w in f.warnings})
+        self.rows=original+[dict(original[20],close=100.5)]
+        f=self.feed.completed(count=64)
+        self.assertEqual(len(f.bars),63)
+        self.assertNotIn(original[20]["time"],{b.start for b in f.bars})
+        self.assertIn("live_candle_conflicting_rows_ignored",{w["code"] for w in f.warnings})
+    def test_latest_missing_or_invalid_retries_without_fabrication(self):
+        original=[dict(x) for x in self.rows]
+        for rows in (original[:-1],original[:-1]+[dict(original[-1],close="NaN")],
                      original[:-1]+[dict(original[-1],low=102)],original[:-1]+[dict(original[-1],time=215701)]):
             self.rows=rows
             f=self.feed.completed(count=64)
-            self.assertFalse(f.bars);self.assertEqual(f.warnings[0]["code"],"live_candles_retry_required")
+            self.assertFalse(f.bars)
+            codes={w["code"] for w in f.warnings}
+            self.assertIn("live_candle_latest_completed_missing",codes)
+            self.assertIn("live_candles_retry_required",codes)
         self.rows=original
         self.assertEqual(len(self.feed.completed(count=64).bars),64)
+    def test_higher_timeframe_group_never_fabricates_missing_slots(self):
+        from research.gold_v23.backtest_features import grouped
+        full=self.feed.completed(count=64).bars
+        missing=full[10].start
+        actual=tuple(b for b in full if b.start!=missing)
+        for step in (900,3600):
+            expected={b.start:b for b in grouped(full,step) if not b.start<=missing<b.start+step}
+            observed={b.start:b for b in grouped(actual,step)}
+            self.assertEqual(observed,expected)
     def test_leverage_authenticated_read_and_scope(self):
         self.assertEqual(self.feed.leverage(),20)
         self.assertEqual(self.calls[-1][0],"GET")

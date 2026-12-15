@@ -104,8 +104,13 @@ def preview_bars(bars,config,snapshot,registry,journal,*,now,macro=None,adapter=
     if not isinstance(snapshot,Snapshot) or not snapshot.valid(journal.scope,now):return out
     if not equal(config.tick,snapshot.tick) or not equal(config.contract_units,snapshot.contract_units):return out
     from .historical_backtest import valid_bar
-    if (len(bars)!=config.history_bars or not bars or bars[-1].end!=boundary
-        or any(not valid_bar(b) for b in bars) or any(b.start!=bars[0].start+i*300 for i,b in enumerate(bars))):return out
+    if (not bars or bars[-1].end!=boundary or any(not valid_bar(b) for b in bars)
+        or any(a.start>=b.start for a,b in zip(bars,bars[1:]))):return out
+    if not market_origin_verified and (len(bars)!=config.history_bars
+        or any(b.start!=bars[0].start+i*300 for i,b in enumerate(bars))):return out
+    if market_origin_verified and (len(bars)!=config.history_bars
+        or any(b.start!=bars[0].start+i*300 for i,b in enumerate(bars))):
+        warnings.append(warning("live_candle_history_gap"))
     adapter=adapter or NativeAdapter()
     try:
         revision,modes,weights=registry.research_inputs()

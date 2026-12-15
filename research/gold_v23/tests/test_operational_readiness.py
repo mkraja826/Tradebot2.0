@@ -115,7 +115,20 @@ class ReadinessTests(unittest.TestCase):
         self.assertFalse(r["operational_rollback_verified"])
         with self.assertRaises(ValueError):op.restore_check(src,self.root/"v23-integration-other",data)
     def test_signing_statement_exact_rc_and_addon(self):
-        p=self.root/"rc.zip";r=rc.build(ROOT,p)
+        # M30 identifies the historical immutable RC.1, not the evolving
+        # operational release. Reconstruct its exact original payload using
+        # the pinned historical fixture for the changed feature adapter.
+        frozen=self.root/"historical-rc1";frozen.mkdir()
+        fixture=json.loads((ROOT/rc.ROOT/"tests/fixtures/rc1_backtest_features.json").read_bytes())
+        historical=json.loads((ROOT/rc.MANIFEST).read_bytes())
+        from hashlib import sha256
+        self.assertEqual(sha256((ROOT/rc.MANIFEST).read_bytes()).hexdigest(),op.RC_MANIFEST_SHA)
+        for item in historical["files"]:
+            rel=item["path"]
+            raw=fixture["source"].encode() if rel==fixture["path"] else (ROOT/rel).read_bytes()
+            self.assertEqual((len(raw),sha256(raw).hexdigest()),(item["bytes"],item["sha256"]),rel)
+            target=frozen/rel;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
+        p=self.root/"rc.zip";r=rc.build(frozen,p)
         self.assertEqual(r["bundle_sha256"],op.RC_SHA)
         a=op.signing_statement(ROOT,p);b=op.signing_statement(ROOT,p)
         self.assertEqual(a,b);self.assertEqual(len(a["statement"]["readiness_files"]),3)
