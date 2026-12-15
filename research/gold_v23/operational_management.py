@@ -22,7 +22,7 @@ def sample(journal,snapshot,bars,config,*,now,adapter=None,exit_fee_rate=None,fu
     if not isinstance(snapshot,Snapshot) or not snapshot.valid(journal.scope,now):
         return dict(update=None,retention=None,warnings=[warning("management_quote_unavailable")])
     bars=tuple(bars)
-    if (not bars or bars[-1].end!=now//300*300 or any(not valid_bar(b) for b in bars)
+    if (len(bars)<2 or bars[-1].end!=now//300*300 or any(not valid_bar(b) for b in bars)
         or any(a.start>=b.start for a,b in zip(bars,bars[1:]))):
         return dict(update=None,retention=None,warnings=[warning("management_bars_retry_required")])
     adapter=adapter or NativeAdapter();x=adapter.context(bars)
