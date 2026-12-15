@@ -23,11 +23,13 @@ def sample(journal,snapshot,bars,config,*,now,adapter=None,exit_fee_rate=None,fu
         return dict(update=None,retention=None,warnings=[warning("management_quote_unavailable")])
     bars=tuple(bars)
     if (not bars or bars[-1].end!=now//300*300 or any(not valid_bar(b) for b in bars)
-        or any(b.start!=bars[0].start+i*300 for i,b in enumerate(bars))):
+        or any(a.start>=b.start for a,b in zip(bars,bars[1:]))):
         return dict(update=None,retention=None,warnings=[warning("management_bars_retry_required")])
     adapter=adapter or NativeAdapter();x=adapter.context(bars)
     if x is None:return dict(update=None,retention=None,warnings=[warning("management_features_unavailable")])
     warnings=[];retention=None
+    if any(a.end!=b.start for a,b in zip(bars,bars[1:])):
+        warnings.append(warning("management_observation_gap"))
     with closing(journal.connect()) as db,db:
         db.execute("BEGIN IMMEDIATE");state=journal.state(db);o=state["owner"]
         if (not o or not o["entry_terminal"] or snapshot.entry_id!=o["entry_id"]
