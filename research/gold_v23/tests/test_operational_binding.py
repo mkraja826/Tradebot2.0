@@ -156,6 +156,69 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],"owned_open")
         self.j=de.Journal(self.j.path,self.scope)
         with closing(self.j.connect(True)) as db:self.assertEqual(self.j.state(db)["owner"]["plan"].family,p.family)
+    def test_missing_history_verified_flat(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertEqual(
+            self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],
+            "owned_open"
+        )
+        self.b.rows=[]
+        self.b.orders=[]
+        self.b.now+=1
+        with patch.object(bo,"lookup_order",side_effect=ValueError("historical_order_unresolved")):
+            obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertIsNotNone(obs.snapshot,obs.warnings)
+        self.assertTrue(obs.snapshot.flat())
+        self.assertFalse(obs.fill_chain_complete)
+        self.assertIsNone(obs.close)
+        r=self.j.observe(obs.snapshot,obs.entry,now=self.b.now)
+        self.assertEqual(r["status"],"flat_attribution_unverified")
+        self.assertIsNone(self.j.report()["closed"][0]["net_usd"])
+        self.assertFalse(self.j.recovery_memory().reviews)
+        self.assertIsNone(self.j.report()["owner"])
+        self.assertEqual(self.j.observe(obs.snapshot,now=self.b.now)["status"],"flat_observed")
+
+    def test_missing_history_open_position_retains_protection(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        with patch.object(bo,"lookup_order",side_effect=ValueError("historical_order_unresolved")):
+            obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertIsNone(obs.snapshot)
+
+    def test_missing_history_unresolved_entry_not_cleared(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        self.b.rows=[]
+        self.b.orders=[]
+        self.b.now+=1
+        with patch.object(bo,"lookup_order",side_effect=ValueError("historical_order_unresolved")):
+            obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertIsNotNone(obs.snapshot)
+        r=self.j.observe(obs.snapshot,obs.entry,now=self.b.now)
+        self.assertEqual(r["status"],"entry_outcome_unconfirmed")
+        self.assertIsNotNone(self.j.report()["owner"])
+        self.assertTrue(self.j.report()["pending"])
+
+    def test_missing_history_active_orders_rejected(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        self.b.rows=[]
+        with patch.object(bo,"lookup_order",side_effect=ValueError("historical_order_unresolved")):
+            obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertIsNone(obs.snapshot)
+
+    def test_missing_history_exposure_race_rejected(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        live=self.b.rows
+        self.b.orders=[]
+        with patch.object(bo,"lookup_order",side_effect=ValueError("historical_order_unresolved")):
+            with patch.object(self.b,"positions",side_effect=[[],live]):
+                obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertIsNone(obs.snapshot)
+
     def test_wrong_fill_chain_and_unknown_protective_id(self):
         cid,p,q=self.prepare();seed,_=op.owned_seed(self.j)
         self.b.fills[0]["meta_data"]["new_position"]["size"]=q+1

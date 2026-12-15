@@ -262,6 +262,9 @@ class Collector:
         except Exception as exc:
             diagnostic = warn("broker_evidence_unavailable")
             diagnostic["error_type"] = type(exc).__name__
+            known_codes = ('ambiguous_fill_order', 'ambiguous_fill_time', 'current_size_mismatch', 'demo_client_scope_required', 'demo_endpoint_changed', 'duplicate_historical_order', 'duplicate_or_invalid_fill', 'duplicate_reduction', 'duplicate_reduction_client', 'entry_average_mismatch', 'entry_receipt_mismatch', 'fill_chain_mismatch', 'fill_currency_or_scope', 'fill_quantity_mismatch', 'fractional_contracts', 'historical_order_unresolved', 'incomplete_fill_history', 'incomplete_order_history', 'incomplete_orders', 'initial_bracket_mismatch', 'invalid_active_order_ids', 'invalid_cursor', 'invalid_fill_economics', 'invalid_historical_order_id', 'invalid_lookup_identity', 'invalid_number', 'invalid_order_id', 'invalid_order_quantity', 'invalid_page', 'invalid_positions', 'invalid_seed', 'isolated_margin_required', 'leverage_evidence_required', 'multiple_positions', 'nonterminal_order', 'normalized_snapshot_invalid', 'order_scope_mismatch', 'orders_changed_during_read', 'position_changed_during_read', 'position_lineage_mismatch', 'protective_receipt_mismatch', 'quote_stale_or_wrong_scope', 'reduction_receipt_mismatch', 'timestamp_required', 'timezone_required', 'unattributed_fill', 'unowned_reduction', 'unsupported_product', 'wallet_owner_changed', 'wrong_account', 'wrong_order_account', 'wrong_order_client_id', 'wrong_order_id', 'wrong_order_product', 'wrong_product_row')
+            if type(exc) is ValueError and str(exc) in known_codes:
+                diagnostic["validation_code"] = str(exc)
             from recover_trading import broker as broker_module
             broker_error = getattr(broker_module, "BrokerError", None)
             if broker_error is not None and isinstance(exc, broker_error):
@@ -296,33 +299,47 @@ class Collector:
         receipt=close=reduction=None;chain=False;warnings=[];entry_id=None
         if seed is not None:
             if not isinstance(seed,Seed) or seed.side not in (-1,1) or type(seed.anchor) is not int or seed.anchor<=0 or seed.anchor>start:raise ValueError("invalid_seed")
-            entry=lookup_order(b,s,client_id=seed.client_id)
-            reductions=[]
-            for cid in seed.reduction_clients:
-                r=lookup_order(b,s,client_id=cid)
-                if r.get("client_order_id")!=cid:raise ValueError("reduction_receipt_mismatch")
-                reductions.append(r)
-            fills,full=page(lambda product,after:b.fills_page(product,after,start_time_us=seed.anchor*1000000),pid)
-            if not full:raise ValueError("incomplete_fill_history")
-            # Only previously observed protective IDs may be resolved by numeric GET.
-            present={integer(f["order_id"]) for f in fills}
-            for rid in seed.protective_ids:
-                if rid in present:
-                    r=lookup_order(b,s,order_id=rid)
-                    if r.get("id")!=rid:raise ValueError("protective_receipt_mismatch")
+            try:
+                entry=lookup_order(b,s,client_id=seed.client_id)
+                reductions=[]
+                for cid in seed.reduction_clients:
+                    r=lookup_order(b,s,client_id=cid)
+                    if r.get("client_order_id")!=cid:raise ValueError("reduction_receipt_mismatch")
                     reductions.append(r)
-            replayed=replay(s,seed,entry,reductions,fills,now=self.clock())
-            if replayed["signed_size"]!=q:raise ValueError("current_size_mismatch")
-            receipt=replayed["receipt"];chain=True
-            if q:
-                if abs(dec(pos["entry_price"])-dec(replayed["entry_average"]))>Decimal("0.00000001") or not seed.anchor<=stamp(pos["created_at"])<=self.clock():raise ValueError("position_lineage_mismatch")
-                entry_id=seed.client_id
-            elif receipt.filled and not orders:
-                if not isinstance(funding_paid,FundingEvidence) or not funding_paid.valid(s,seed,self.clock(),replayed["last_fill"]):
-                    warnings.append(warn("funding_settlement_unverified"))
-                else:close=CloseEvidence(s,seed.client_id,receipt.filled,replayed["average_exit"],replayed["exit_fee"],number(funding_paid.paid_usd),True)
-            if pending_reduction in replayed["reductions"]:
-                reduction=ReductionReceipt(s,pending_reduction,True,replayed["reductions"][pending_reduction],True)
+                fills,full=page(lambda product,after:b.fills_page(product,after,start_time_us=seed.anchor*1000000),pid)
+                if not full:raise ValueError("incomplete_fill_history")
+                # Only previously observed protective IDs may be resolved by numeric GET.
+                present={integer(f["order_id"]) for f in fills}
+                for rid in seed.protective_ids:
+                    if rid in present:
+                        r=lookup_order(b,s,order_id=rid)
+                        if r.get("id")!=rid:raise ValueError("protective_receipt_mismatch")
+                        reductions.append(r)
+                replayed=replay(s,seed,entry,reductions,fills,now=self.clock())
+                if replayed["signed_size"]!=q:raise ValueError("current_size_mismatch")
+                receipt=replayed["receipt"];chain=True
+                if q:
+                    if abs(dec(pos["entry_price"])-dec(replayed["entry_average"]))>Decimal("0.00000001") or not seed.anchor<=stamp(pos["created_at"])<=self.clock():raise ValueError("position_lineage_mismatch")
+                    entry_id=seed.client_id
+                elif receipt.filled and not orders:
+                    if not isinstance(funding_paid,FundingEvidence) or not funding_paid.valid(s,seed,self.clock(),replayed["last_fill"]):
+                        warnings.append(warn("funding_settlement_unverified"))
+                    else:close=CloseEvidence(s,seed.client_id,receipt.filled,replayed["average_exit"],replayed["exit_fee"],number(funding_paid.paid_usd),True)
+                if pending_reduction in replayed["reductions"]:
+                    reduction=ReductionReceipt(s,pending_reduction,True,replayed["reductions"][pending_reduction],True)
+            except ValueError as exc:
+                historical_missing = str(exc) in (
+                    "historical_order_unresolved",
+                    "incomplete_order_history",
+                    "incomplete_fill_history",
+                )
+                if q or orders or not historical_missing:
+                    raise
+                receipt = close = reduction = None
+                chain = False
+                warnings.append(
+                    warn("historical_attribution_unavailable")
+                )
         elif q:
             # Never synthesize an entry ID for someone else's position.
             return Observation(None,None,None,None,(warn("unowned_broker_position"),))
