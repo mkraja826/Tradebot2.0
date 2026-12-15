@@ -50,6 +50,8 @@ def grouped(bars,step):
     for i,b in enumerate(bars):
         if b.start%step or i+n>len(bars):continue
         window=bars[i:i+n]
+        # A higher-timeframe candle is complete only when all real 5m slots exist.
+        if any(x.start!=b.start+j*STEP for j,x in enumerate(window)):continue
         groups.append(Bar(b.start,b.open,max(x.high for x in window),min(x.low for x in window),
                           window[-1].close,sum(x.volume for x in window)))
     return groups
@@ -58,6 +60,7 @@ def pivots(bars):
     out=[]
     for i in range(2,len(bars)-2):
         b=bars[i];w=bars[i-2:i+3]
+        if any(x.start!=w[0].start+j*STEP for j,x in enumerate(w)):continue
         if b.high>max(x.high for j,x in enumerate(w) if j!=2):out.append((b.end,1,b.high))
         if b.low<min(x.low for j,x in enumerate(w) if j!=2):out.append((b.end,-1,b.low))
     return out
