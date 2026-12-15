@@ -158,6 +158,92 @@ def replay(scope,seed,entry,reductions,fills,*,now):
     return dict(receipt=receipt,signed_size=seed.side*q,entry_average=float(avg) if avg is not None else None,
         last_fill=ordered[-1][0] if ordered else seed.anchor,exited=exited,average_exit=float(exit_value/exited) if exited else None,exit_fee=float(exit_fee),reductions={c:allowed[rid] for c,rid in clients.items()})
 
+
+
+def historical_orders_page(broker, product_id, after=None):
+    params = {
+        "product_ids": str(product_id),
+        "page_size": 50,
+    }
+    if after:
+        params["after"] = after
+
+    return broker._request(
+        "GET",
+        "/v2/orders/history",
+        params=params,
+        auth=True,
+        envelope=True,
+    )
+
+
+def lookup_order(broker, scope, *, client_id=None, order_id=None):
+
+    if (client_id is None) == (order_id is None):
+        raise ValueError("invalid_lookup_identity")
+
+    try:
+        if client_id is not None:
+            row = broker.order(client_id)
+        else:
+            if type(order_id) is not int or order_id <= 0:
+                raise ValueError("invalid_order_id")
+            row = broker._request(
+                "GET", "/v2/orders/" + str(order_id), auth=True
+            )
+    except Exception as exc:
+        from recover_trading.broker import BrokerError
+        if not isinstance(exc, BrokerError):
+            raise
+        if exc.exchange_code != "order_not_found":
+            raise
+
+        rows, complete = page(
+            lambda pid, cursor: historical_orders_page(
+                broker, pid, cursor
+            ),
+            scope.product_id
+        )
+
+        if not complete:
+            raise ValueError("incomplete_order_history")
+
+        ids = [r.get("id") for r in rows]
+        if any(type(i) is not int or i <= 0 for i in ids):
+            raise ValueError("invalid_historical_order_id")
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate_historical_order")
+
+        matches = [
+            r for r in rows
+            if (
+                r.get("client_order_id") == client_id
+                if client_id is not None
+                else r.get("id") == order_id
+            )
+        ]
+
+        if len(matches) != 1:
+            raise ValueError("historical_order_unresolved")
+
+        row = matches[0]
+
+    if integer(row["product_id"]) != scope.product_id:
+        raise ValueError("wrong_order_product")
+
+    if row.get("user_id") is not None:
+        if str(row["user_id"]) != scope.account_id:
+            raise ValueError("wrong_order_account")
+
+    if client_id is not None:
+        if row.get("client_order_id") != client_id:
+            raise ValueError("wrong_order_client_id")
+    elif row.get("id") != order_id:
+        raise ValueError("wrong_order_id")
+
+    return row
+
+
 class Collector:
     """Requires a caller-created existing authenticated DeltaDemo client.
 
@@ -173,8 +259,14 @@ class Collector:
         # leverage/funding must be supplied from independently checked
         # venue evidence; do not silently assume 20x or zero funding.
         try:return self._collect(seed,leverage,funding_paid,pending_reduction)
-        except Exception:
-            return Observation(None,None,None,None,(warn("broker_evidence_unavailable"),))
+        except Exception as exc:
+            diagnostic = warn("broker_evidence_unavailable")
+            diagnostic["error_type"] = type(exc).__name__
+            from recover_trading import broker as broker_module
+            broker_error = getattr(broker_module, "BrokerError", None)
+            if broker_error is not None and isinstance(exc, broker_error):
+                diagnostic.update(broker_module.error_detail(exc))
+            return Observation(None,None,None,None,(diagnostic,))
     def _collect(self,seed,leverage,funding_paid,pending_reduction):
         from recover_trading.broker import DeltaDemo,DEMO_API
         b=self.broker;s=self.scope;pid=s.product_id
@@ -204,10 +296,10 @@ class Collector:
         receipt=close=reduction=None;chain=False;warnings=[];entry_id=None
         if seed is not None:
             if not isinstance(seed,Seed) or seed.side not in (-1,1) or type(seed.anchor) is not int or seed.anchor<=0 or seed.anchor>start:raise ValueError("invalid_seed")
-            entry=b.order(seed.client_id)
+            entry=lookup_order(b,s,client_id=seed.client_id)
             reductions=[]
             for cid in seed.reduction_clients:
-                r=b.order(cid)
+                r=lookup_order(b,s,client_id=cid)
                 if r.get("client_order_id")!=cid:raise ValueError("reduction_receipt_mismatch")
                 reductions.append(r)
             fills,full=page(lambda product,after:b.fills_page(product,after,start_time_us=seed.anchor*1000000),pid)
@@ -216,7 +308,7 @@ class Collector:
             present={integer(f["order_id"]) for f in fills}
             for rid in seed.protective_ids:
                 if rid in present:
-                    r=b._request("GET","/v2/orders/"+str(rid),auth=True)
+                    r=lookup_order(b,s,order_id=rid)
                     if r.get("id")!=rid:raise ValueError("protective_receipt_mismatch")
                     reductions.append(r)
             replayed=replay(s,seed,entry,reductions,fills,now=self.clock())
