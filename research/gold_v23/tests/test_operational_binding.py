@@ -227,6 +227,79 @@ class BindingTests(unittest.TestCase):
         self.b.fills.append(self.fill("exit",999,"sell",q,p.entry-1,.2,self.now+2,0))
         self.b.rows=[];self.b.orders=[];self.b.now+=1
         self.assertIsNone(self.collector.collect(seed=seed,leverage=20).snapshot)
+    def test_recovered_historical_protective_exit(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+
+        entry=self.b.receipts[cid]
+        entry["created_at"]=iso(seed.anchor+0.1)
+
+        self.b.receipts[999]=dict(
+            id=999,
+            user_id=12345,
+            product_id=777,
+            product_symbol="XAUTUSD",
+            side="sell",
+            reduce_only=True,
+            state="closed",
+            size=q,
+            unfilled_size=0,
+            bracket_order=True,
+            stop_order_type="stop_loss_order",
+            stop_trigger_method="mark_price",
+            margin_mode="isolated",
+            stop_price=str(p.stop),
+            created_at=iso(seed.anchor+0.2),
+            meta_data={
+                "parent_type":"position",
+                "parent_id":"12345_XAUTUSD",
+                "entry_price":str(p.entry)
+            }
+        )
+
+        self.b.fills.append(
+            self.fill("exit",999,"sell",q,p.stop,
+                      .2,self.b.now+228,0)
+        )
+
+        self.b.rows=[]
+        self.b.orders=[]
+        self.b.now+=230
+
+        obs=self.collector.collect(seed=seed,leverage=20)
+
+        self.assertIsNotNone(obs.snapshot,obs.warnings)
+        self.assertTrue(obs.snapshot.flat())
+        self.assertTrue(obs.fill_chain_complete)
+        self.assertTrue(obs.entry.terminal)
+        self.assertEqual(obs.entry.filled,q)
+        self.assertIsNone(obs.close)
+
+        # Wrong account must not be accepted.
+        self.b.receipts[999]["user_id"]=99999
+        bad=self.collector.collect(seed=seed,leverage=20)
+        self.assertIsNone(bad.snapshot)
+
+        self.b.receipts[999]["user_id"]=12345
+
+        # Wrong stop price must not be accepted.
+        self.b.receipts[999]["stop_price"]=str(p.stop+10)
+        bad=self.collector.collect(seed=seed,leverage=20)
+        self.assertIsNone(bad.snapshot)
+
+        self.b.receipts[999]["stop_price"]=str(p.stop)
+
+        r=self.j.observe(
+            obs.snapshot,obs.entry,obs.close,
+            now=self.b.now
+        )
+
+        self.assertEqual(
+            r["status"],"flat_attribution_unverified"
+        )
+        self.assertIsNone(self.j.report()["owner"])
+        self.assertFalse(self.j.report()["pending"])
+
     def test_linked_close_funding_and_projection_restart(self):
         cid,p,q=self.prepare();seed,_=op.owned_seed(self.j)
         obs=self.collector.collect(seed=seed,leverage=20)
