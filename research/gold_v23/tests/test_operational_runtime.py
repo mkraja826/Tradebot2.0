@@ -50,6 +50,12 @@ class RuntimeTests(unittest.TestCase):
         self.rows=[dict(time=t,open=100,high=101,low=99,close=100,volume=5)
             for t in range(216000-64*300,216000,300)]
         self.assertEqual(x.cycle()["status"],"entry_preview")
+    def test_historical_gap_continues_native_decision_cycle(self):
+        self.rows=self.rows[1:]
+        out=self.make().cycle()
+        self.assertEqual(out["status"],"entry_preview",out)
+        self.assertIn("live_candle_history_gap",{w["code"] for w in out["warnings"]})
+        self.assertFalse(self.j.report()["commands"])
     def test_paused_entry_prevents_reservation(self):
         with self.gate_patch():
             x=self.make(True);x._leased=True;x.gate.allowed=False
