@@ -76,7 +76,9 @@ class ManagementTests(unittest.TestCase):
         self.assertIn("management_observation_gap",{w["code"] for w in out["warnings"]})
     def test_historical_gap_keeps_owned_management_available(self):
         j,s,bars,a=self.prepared()
-        actual=bars[:10]+bars[11:]
+        i=len(bars)//2
+        self.assertGreater(len(bars),2)
+        actual=bars[:i]+bars[i+1:]
         out=om.sample(j,s,actual,config(),now=s.at,adapter=a)
         self.assertIsNotNone(out["update"],out)
         self.assertIn("management_observation_gap",{w["code"] for w in out["warnings"]})
