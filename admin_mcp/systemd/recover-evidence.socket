@@ -1,0 +1,6 @@
+# Intentionally disabled: service-owned listener required for SO_PEERCRED.
+[Unit]
+Description=Disabled evidence socket activation placeholder
+ConditionPathExists=/dev/null/nonexistent
+[Socket]
+ListenStream=/run/recover-evidence-disabled.sock

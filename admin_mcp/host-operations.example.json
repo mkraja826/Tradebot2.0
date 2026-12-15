@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "approval_database": "/var/lib/recover-approval/passkeys.sqlite",
+  "units": [],
+  "configurations": {},
+  "databases": {},
+  "cleanup": {}
+}

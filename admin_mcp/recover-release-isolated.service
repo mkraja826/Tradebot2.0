@@ -1,0 +1,14 @@
+[Unit]
+Description=Recover isolated release verification service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/recover-release-admin/approval_release_worker.py /etc/recover-release-isolated.json
+Restart=no
+TimeoutStopSec=5
+NoNewPrivileges=yes
+UMask=0077
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,22 @@
+[Unit]
+Description=Independent Recover checkpoint retention
+After=network.target
+[Service]
+User=recover-retention
+Group=recover-retention
+ExecStart=/opt/recover-retention/venv/bin/python /opt/recover-retention/approval_remote_service.py
+StateDirectory=recover-retention
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+TimeoutStopSec=10

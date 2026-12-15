@@ -1,0 +1,14 @@
+[Unit]
+Description=Recover Admin V2 MCP session socket
+
+[Socket]
+ListenStream=/run/recover-admin-v2.sock
+SocketUser=tb2-admin
+SocketGroup=recover-approval
+SocketMode=0660
+Accept=yes
+MaxConnections=24
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

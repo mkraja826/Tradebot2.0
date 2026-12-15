@@ -1,0 +1,8 @@
+{
+  "recovery_type": "verified_signed_artifact_source",
+  "original_admin_commit": "bcf094818d7e07876cb1bee1037073faa782e3ca",
+  "original_manifest_sha256": "57bbb0a27388619b29a9f82c0272d0bf061b81feaa282151323e24f5969af08b",
+  "original_git_history_recovered": false,
+  "signature_verified": true,
+  "recovered_files": 169
+}

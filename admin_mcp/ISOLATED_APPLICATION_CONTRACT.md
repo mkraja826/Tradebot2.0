@@ -1,0 +1,3 @@
+# Isolated application contract
+
+The signed manifest must include service.py. The fixed launcher verifies the active release before executing that entrypoint with a clean environment. The application must bind only to 127.0.0.1 at RECOVER_HEALTH_PORT and return JSON {"status":"ok","commit":RECOVER_COMMIT} from /health after initialization. RECOVER_ISOLATED=1 is a convention, not a sandbox. Use a dedicated non-root account without trading credentials on an isolated test host. Do not install on the trading VM until explicitly authorized. Existing health-only fixture mode is for tests, not the systemd entrypoint.

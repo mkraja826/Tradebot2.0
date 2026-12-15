@@ -1,0 +1,31 @@
+[Unit]
+Description=Recover independent rollback signer (pinned revision %i)
+Conflicts=recover-rollback.service
+ConditionPathIsDirectory=/opt/recover-admin-v2/rollback-signer-candidates/%i/bootstrap
+
+[Service]
+Type=simple
+User=recover-rollback
+Group=recover-rollback-ipc
+ExecStart=/opt/recover-admin-v2/venv/bin/python -I -B /opt/recover-admin-v2/rollback-signer-candidates/%i/bootstrap/rollback_signer_runtime.py
+RuntimeDirectory=recover-rollback
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/recover-rollback
+InaccessiblePaths=-/var/lib/recover-approval -/opt/recover-admin-v2/bootstrap -/etc/recover-trading -/opt/recover-gold -/opt/recover-gold-v2-execution -/opt/recover-trading
+
+[Install]
+WantedBy=multi-user.target

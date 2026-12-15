@@ -1,0 +1,24 @@
+[Unit]
+Description=Independent isolated audit checkpoint signer
+[Service]
+Type=oneshot
+User=recover-checkpoint
+Group=recover-checkpoint
+ExecStart=/opt/recover-checkpoint/venv/bin/python /opt/recover-checkpoint/approval_checkpoint_service.py
+StateDirectory=recover-checkpoint
+StateDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ReadOnlyPaths=/var/lib/recover-audit /etc/recover-audit /etc/recover-checkpoint
+ReadWritePaths=/var/lib/recover-checkpoint

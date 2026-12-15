@@ -1,0 +1,20 @@
+[Unit]
+Description=Recover Admin V2 single release control request
+
+[Service]
+User=recover-approval
+Group=recover-approval
+SupplementaryGroups=recover-rollback-ipc
+ExecStart=/opt/recover-admin-v2/venv/bin/python -B /opt/recover-admin-v2/bootstrap/vm_control.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+ProtectSystem=strict
+ReadWritePaths=/var/lib/recover-admin-v2/control /var/lib/recover-admin-v2/approvals
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+UMask=0077

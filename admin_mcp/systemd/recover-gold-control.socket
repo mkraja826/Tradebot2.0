@@ -1,0 +1,14 @@
+[Unit]
+Description=Protected existing Gold demo control socket
+
+[Socket]
+ListenStream=/run/recover-gold-ops/control.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0700
+Accept=no
+Service=recover-gold-control.service
+
+[Install]
+WantedBy=sockets.target
