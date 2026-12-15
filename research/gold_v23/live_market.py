@@ -54,7 +54,7 @@ class LiveMarket:
             p=self.broker.product(self.scope.symbol)
         except Exception:
             return retry("live_candle_product_read_failed")
-        if p.get("id")!=self.scope.product_id or p.get("symbol")!=self.scope.symbol:
+        if not isinstance(p,dict) or p.get("id")!=self.scope.product_id or p.get("symbol")!=self.scope.symbol:
             return retry("live_candle_product_identity_changed")
         try:
             # Delta may exclude the requested start candle; pad one interval and
