@@ -71,8 +71,15 @@ class ManagementTests(unittest.TestCase):
         ctx=self.context(s.at);ctx.vwap=None;ctx.prior_vwap=None
         out=om.sample(j,s,bars,config(),now=s.at,adapter=SimpleNamespace(context=lambda _:ctx))
         self.assertIsNone(out["update"]);self.assertIsNone(out["retention"])
-        out=om.sample(j,s,bars[:-2]+bars[-1:],config(),now=s.at,adapter=a)
-        self.assertEqual(out["warnings"][0]["code"],"management_bars_retry_required")
+        out=om.sample(j,s,bars[:-2]+bars[-1:],config(),now=s.at,adapter=SimpleNamespace(context=lambda _:ctx))
+        self.assertIsNone(out["update"])
+        self.assertIn("management_observation_gap",{w["code"] for w in out["warnings"]})
+    def test_historical_gap_keeps_owned_management_available(self):
+        j,s,bars,a=self.prepared()
+        actual=bars[:10]+bars[11:]
+        out=om.sample(j,s,actual,config(),now=s.at,adapter=a)
+        self.assertIsNotNone(out["update"],out)
+        self.assertIn("management_observation_gap",{w["code"] for w in out["warnings"]})
     def test_partial_quantity_restarts_retention_without_fake_full_exposure(self):
         j,s,bars,a=self.prepared();q=abs(s.signed_size)-1
         with closing(j.connect()) as db,db:
