@@ -1,5 +1,5 @@
 """Read-only Delta Demo evidence normalization. No client creation or mutations."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from datetime import datetime
 from math import isfinite
@@ -106,6 +106,140 @@ def order_qty(r,pid,side,reduce):
     if type(oid) is not int or oid<=0:raise ValueError("invalid_order_id")
     return oid,q-left
 
+def terminal_entry_receipt(scope, seed, entry, fills, *, now):
+    """Verify terminal entry independently of historical exit attribution."""
+    pid = scope.product_id
+    side = "buy" if seed.side == 1 else "sell"
+
+    oid, qty = order_qty(entry, pid, side, False)
+
+    if entry.get("client_order_id") != seed.client_id:
+        raise ValueError("entry_receipt_mismatch")
+
+    if integer(entry["size"]) != seed.contracts:
+        raise ValueError("entry_receipt_mismatch")
+
+    if entry.get("user_id") is not None:
+        if str(entry["user_id"]) != scope.account_id:
+            raise ValueError("wrong_order_account")
+
+    if dec(entry["bracket_stop_loss_price"]) != dec(seed.stop):
+        raise ValueError("initial_bracket_mismatch")
+
+    if dec(entry["bracket_take_profit_price"]) != dec(seed.target):
+        raise ValueError("initial_bracket_mismatch")
+
+    seen = set()
+    filled = 0
+    value = fee = Decimal(0)
+
+    for f in fills:
+        if integer(f["order_id"]) != oid:
+            continue
+
+        if not seed.anchor <= stamp(f["created_at"]) <= now:
+            raise ValueError("ambiguous_fill_time")
+
+        fid = f["id"]
+
+        if isinstance(fid, bool) or not isinstance(fid, (str, int)):
+            raise ValueError("duplicate_or_invalid_fill")
+
+        if not str(fid) or str(fid) in seen:
+            raise ValueError("duplicate_or_invalid_fill")
+
+        seen.add(str(fid))
+
+        if (integer(f["product_id"]) != pid
+                or f["settling_asset_symbol"] != "USD"
+                or f["side"] != side):
+            raise ValueError("fill_currency_or_scope")
+
+        if f.get("user_id") is not None:
+            if str(f["user_id"]) != scope.account_id:
+                raise ValueError("wrong_order_account")
+
+        n = integer(f["size"])
+        px = dec(f["price"])
+        commission = dec(f["commission"])
+
+        if n <= 0 or px <= 0 or commission < 0:
+            raise ValueError("invalid_fill_economics")
+
+        filled += n
+        value += n * px
+        fee += commission
+
+    if filled != qty:
+        raise ValueError("fill_quantity_mismatch")
+
+    avg = value / filled if filled else None
+
+    if avg is not None:
+        if abs(avg - dec(entry["average_fill_price"])) > Decimal("0.00000001"):
+            raise ValueError("entry_average_mismatch")
+
+    receipt = EntryReceipt(
+        scope, seed.client_id, oid, True, filled,
+        float(avg) if filled else None,
+        float(fee) if filled else None
+    )
+
+    if not receipt.valid(scope, seed.client_id, seed.contracts):
+        raise ValueError("entry_receipt_mismatch")
+
+    return receipt
+
+
+def recover_protective_order(scope, seed, entry, order, receipt):
+    """Validate a previously unobserved historical bracket exit."""
+    side = "sell" if seed.side == 1 else "buy"
+
+    oid, qty = order_qty(
+        order, scope.product_id, side, True
+    )
+
+    kind = order.get("stop_order_type")
+
+    if kind not in ("stop_loss_order", "take_profit_order"):
+        raise ValueError("unattributed_fill")
+
+    expected = seed.stop if kind == "stop_loss_order" else seed.target
+
+    if (
+        str(order.get("user_id")) != scope.account_id
+        or order.get("product_symbol") != scope.symbol
+        or order.get("bracket_order") is not True
+        or order.get("stop_trigger_method") != "mark_price"
+        or order.get("margin_mode") != "isolated"
+        or order.get("state") != "closed"
+        or qty != receipt.filled
+        or integer(order["size"]) != receipt.filled
+        or dec(order["stop_price"]) != dec(expected)
+        or oid == receipt.order_id
+    ):
+        raise ValueError("unattributed_fill")
+
+    meta = order.get("meta_data", {})
+
+    if (
+        meta.get("parent_type") != "position"
+        or meta.get("parent_id") !=
+            f"{scope.account_id}_{scope.symbol}"
+        or dec(meta["entry_price"]) !=
+            dec(entry["average_fill_price"])
+    ):
+        raise ValueError("unattributed_fill")
+
+    created = stamp(order["created_at"])
+    opened = stamp(entry["created_at"])
+
+    if not seed.anchor <= opened <= created <= opened + 60:
+        raise ValueError("unattributed_fill")
+
+    return oid
+
+
 def replay(scope,seed,entry,reductions,fills,*,now):
     """Replay from a previously verified flat anchor, never from arbitrary fills.
 
@@ -160,11 +294,27 @@ def replay(scope,seed,entry,reductions,fills,*,now):
 
 
 
-def historical_orders_page(broker, product_id, after=None):
+def historical_orders_page(
+    broker, product_id, after=None, *,
+    start_time_us=None, end_time_us=None
+):
     params = {
         "product_ids": str(product_id),
         "page_size": 50,
     }
+    for name, value in (
+        ("start_time", start_time_us),
+        ("end_time", end_time_us),
+    ):
+        if value is not None:
+            if type(value) is not int or value <= 0:
+                raise ValueError("invalid_order_time_filter")
+            params[name] = value
+
+    if start_time_us is not None and end_time_us is not None:
+        if start_time_us > end_time_us:
+            raise ValueError("invalid_order_time_range")
+
     if after:
         params["after"] = after
 
@@ -177,7 +327,8 @@ def historical_orders_page(broker, product_id, after=None):
     )
 
 
-def lookup_order(broker, scope, *, client_id=None, order_id=None):
+def lookup_order(broker, scope, *, client_id=None, order_id=None,
+                 start_time_us=None, end_time_us=None):
 
     if (client_id is None) == (order_id is None):
         raise ValueError("invalid_lookup_identity")
@@ -200,9 +351,12 @@ def lookup_order(broker, scope, *, client_id=None, order_id=None):
 
         rows, complete = page(
             lambda pid, cursor: historical_orders_page(
-                broker, pid, cursor
+                broker, pid, cursor,
+                start_time_us=start_time_us,
+                end_time_us=end_time_us
             ),
-            scope.product_id
+            scope.product_id,
+            limit=20
         )
 
         if not complete:
@@ -297,25 +451,72 @@ class Collector:
         ids=[r["id"] for r in orders]
         if any(type(x) is not int or x<=0 for x in ids) or len(ids)!=len(set(ids)):raise ValueError("invalid_active_order_ids")
         receipt=close=reduction=None;chain=False;warnings=[];entry_id=None
+        verified_entry=None
         if seed is not None:
             if not isinstance(seed,Seed) or seed.side not in (-1,1) or type(seed.anchor) is not int or seed.anchor<=0 or seed.anchor>start:raise ValueError("invalid_seed")
             try:
-                entry=lookup_order(b,s,client_id=seed.client_id)
+                history_start=max(1,seed.anchor-60)*1000000
+                entry=lookup_order(b,s,client_id=seed.client_id,
+                    start_time_us=history_start)
                 reductions=[]
                 for cid in seed.reduction_clients:
-                    r=lookup_order(b,s,client_id=cid)
+                    r=lookup_order(b,s,client_id=cid,
+                        start_time_us=history_start)
                     if r.get("client_order_id")!=cid:raise ValueError("reduction_receipt_mismatch")
                     reductions.append(r)
-                fills,full=page(lambda product,after:b.fills_page(product,after,start_time_us=seed.anchor*1000000),pid)
+                fills,full=page(lambda product,after:b.fills_page(product,after,start_time_us=seed.anchor*1000000),pid,limit=20)
                 if not full:raise ValueError("incomplete_fill_history")
+
+                if not q and not orders:
+                    verified_entry=terminal_entry_receipt(
+                        s,seed,entry,fills,now=self.clock()
+                    )
+
                 # Only previously observed protective IDs may be resolved by numeric GET.
                 present={integer(f["order_id"]) for f in fills}
                 for rid in seed.protective_ids:
                     if rid in present:
-                        r=lookup_order(b,s,order_id=rid)
+                        r=lookup_order(b,s,order_id=rid,
+                            start_time_us=history_start)
                         if r.get("id")!=rid:raise ValueError("protective_receipt_mismatch")
                         reductions.append(r)
-                replayed=replay(s,seed,entry,reductions,fills,now=self.clock())
+                replay_seed = seed
+
+                if (
+                    not q and not orders
+                    and verified_entry is not None
+                    and verified_entry.filled > 0
+                    and not seed.protective_ids
+                    and not seed.reduction_clients
+                ):
+                    unknown = present - {verified_entry.order_id}
+
+                    if len(unknown) == 1:
+                        rid = next(iter(unknown))
+
+                        try:
+                            historical = lookup_order(
+                                b, s, order_id=rid,
+                                start_time_us=history_start
+                            )
+                        except (ValueError, KeyError):
+                            raise ValueError("unattributed_fill")
+
+                        recovered = recover_protective_order(
+                            s, seed, entry,
+                            historical, verified_entry
+                        )
+
+                        if recovered != rid:
+                            raise ValueError("unattributed_fill")
+
+                        replay_seed = replace(
+                            seed, protective_ids=(rid,)
+                        )
+
+                        reductions.append(historical)
+
+                replayed=replay(s,replay_seed,entry,reductions,fills,now=self.clock())
                 if replayed["signed_size"]!=q:raise ValueError("current_size_mismatch")
                 receipt=replayed["receipt"];chain=True
                 if q:
@@ -335,6 +536,7 @@ class Collector:
                 )
                 if q or orders or not historical_missing:
                     raise
+
                 receipt = close = reduction = None
                 chain = False
                 warnings.append(

@@ -155,8 +155,23 @@ class DeltaDemo:
             params["after"] = after
         return self._request("GET", "/v2/orders", params=params, auth=True, envelope=True)
 
-    def fills_page(self, product_id, after=None):
+    def fills_page(self, product_id, after=None, *, start_time_us=None, end_time_us=None):
         params = {"product_ids": str(product_id), "page_size": 50}
+
+        for name, value in (
+            ("start_time", start_time_us),
+            ("end_time", end_time_us),
+        ):
+            if value is not None:
+                if type(value) is not int or value <= 0:
+                    raise ValueError("invalid_fill_time_filter")
+                params[name] = value
+
+        if start_time_us is not None and end_time_us is not None:
+            if start_time_us > end_time_us:
+                raise ValueError("invalid_fill_time_range")
+
         if after:
             params["after"] = after
+
         return self._request("GET", "/v2/fills", params=params, auth=True, envelope=True)

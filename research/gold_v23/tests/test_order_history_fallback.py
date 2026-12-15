@@ -41,6 +41,39 @@ class HistoryFallbackTests(unittest.TestCase):
     def test_history_fallback(self):
         self.assertEqual(self.lookup(), self.row)
 
+    def test_history_428_orders(self):
+        rows=[self.row]+[
+            dict(
+                id=1000+i,
+                product_id=777,
+                client_order_id=f"other-{i}",
+                user_id=12345
+            )
+            for i in range(427)
+        ]
+
+        def request(method,path,**kwargs):
+            self.assertEqual(method,"GET")
+            self.assertEqual(path,"/v2/orders/history")
+            self.assertTrue(kwargs["auth"])
+
+            params=kwargs["params"]
+            offset=int(params.get("after",0))
+            end=min(offset+50,len(rows))
+
+            return {
+                "result":rows[offset:end],
+                "meta":{
+                    "after":str(end)
+                    if end<len(rows) else None
+                }
+            }
+
+        self.b._request.side_effect=request
+
+        self.assertEqual(self.lookup(),self.row)
+        self.assertEqual(self.b._request.call_count,9)
+
     def test_direct_lookup(self):
         self.b.order.side_effect = None
         self.b.order.return_value = self.row
