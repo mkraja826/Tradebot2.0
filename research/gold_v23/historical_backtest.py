@@ -211,7 +211,17 @@ def amend(a,d,b,c):
 def summary(trades):
     n=len(trades);wins=sum(r["net_usd"]>0 for r in trades);losses=sum(r["net_usd"]<0 for r in trades)
     pos=sum(max(0.,r["net_usd"]) for r in trades);neg=sum(max(0.,-r["net_usd"]) for r in trades)
-    return dict(trades=n,wins=wins,losses=losses,breakevens=n-wins-losses,win_rate=wins/n if n else None,
+    def average(key):
+        values=[key(r) for r in trades]
+        return sum(values)/n if n and None not in values else None
+    directions={label:[r["net_usd"] for r in trades if r.get("side")==side]
+                for label,side in (("long",1),("short",-1))}
+    return dict(average_win_usd=pos/wins if wins else None,
+        average_loss_usd=-neg/losses if losses else None,
+        mean_holding_seconds=average(lambda r:r["closed_at"]-r["opened_at"] if "opened_at" in r else None),
+        mean_giveback_usd=average(lambda r:r.get("giveback_usd")),
+        sides={k:dict(trades=len(v),net_usd=sum(v) if v else None) for k,v in directions.items()},
+        trades=n,wins=wins,losses=losses,breakevens=n-wins-losses,win_rate=wins/n if n else None,
         profit_factor=pos/neg if neg>EPS else None,profit_factor_status="defined" if neg>EPS else "no_losses" if n else "no_trades",
         net_usd=sum(r["net_usd"] for r in trades) if n else None,
         gross_usd=sum(r["gross_usd"] for r in trades) if n else None,

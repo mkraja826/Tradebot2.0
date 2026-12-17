@@ -81,6 +81,43 @@ class MarketTests(unittest.TestCase):
             self.assertIn("live_candles_retry_required",codes)
         self.rows=original
         self.assertEqual(len(self.feed.completed(count=64).bars),64)
+    def test_transient_candle_read_recovered(self):
+        original=self.b._request
+        attempts=[]
+        def flaky(method,path,**kw):
+            attempts.append(path)
+            if len(attempts)==1:raise TimeoutError()
+            return original(method,path,**kw)
+        self.b._request=flaky
+        f=self.feed.completed(count=64)
+        self.assertEqual(len(f.bars),64)
+        self.assertEqual(len(attempts),2)
+        self.assertIn("live_candle_retry_recovered",{w["code"] for w in f.warnings})
+        self.assertNotIn("live_candles_retry_required",{w["code"] for w in f.warnings})
+    def test_retry_never_fabricates_latest_candle(self):
+        self.rows.pop()
+        f=self.feed.completed(count=64)
+        self.assertFalse(f.bars)
+        self.assertEqual(len(self.calls),2)
+        self.assertIn("live_candle_retry_exhausted",{w["code"] for w in f.warnings})
+    def test_missing_latest_recovers_from_new_response_only(self):
+        original=self.b._request
+        attempts=[]
+        def changing(method,path,**kw):
+            attempts.append(path)
+            rows=original(method,path,**kw)
+            return rows[:-1] if len(attempts)==1 else rows
+        self.b._request=changing
+        f=self.feed.completed(count=64)
+        self.assertEqual(len(f.bars),64)
+        self.assertEqual(len(attempts),2)
+    def test_retry_not_started_after_boundary_changes(self):
+        self.rows.pop()
+        times=iter((216299,216299,216299,216300))
+        self.feed.clock=lambda:next(times)
+        f=self.feed.completed(count=64)
+        self.assertFalse(f.bars)
+        self.assertEqual(len(self.calls),1)
     def test_higher_timeframe_group_never_fabricates_missing_slots(self):
         from research.gold_v23.backtest_features import grouped
         full=self.feed.completed(count=64).bars

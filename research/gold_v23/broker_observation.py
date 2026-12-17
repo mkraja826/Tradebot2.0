@@ -31,6 +31,37 @@ def stamp(x):
 
 def warn(code):return dict(code=code,severity="warning")
 
+# Fixed schema names only: never emit arbitrary response keys or values.
+_SCHEMA_FIELDS = frozenset("""
+result meta net_equity available_balance asset_symbol user_id symbol id
+product_id contract_unit_currency settling_asset quoting_asset notional_type
+tick_size contract_value size entry_price margin_mode created_at side
+reduce_only unfilled_size state client_order_id order_id price fill_price
+commission fee fee_currency timestamp mark_price quotes best_bid best_ask
+stop_price stop_order_type stop_trigger_method after role
+meta_data new_position settling_asset_symbol average_fill_price
+bracket_stop_loss_price bracket_take_profit_price entry_price
+""".split())
+
+def missing_field_diagnostic(exc):
+    """Expose a bounded schema diagnostic, not response bodies or credentials."""
+    if not isinstance(exc, KeyError):
+        return {}
+    key = exc.args[0] if len(exc.args) == 1 else None
+    field = key if type(key) is str and key in _SCHEMA_FIELDS else "unknown_schema_field"
+    tb = exc.__traceback__
+    stage = "unknown"
+    while tb is not None:
+        frame = tb.tb_frame
+        if frame.f_globals.get("__name__") == __name__:
+            name = frame.f_code.co_name
+            if name in ("_collect", "position_rows", "page", "order_qty",
+                        "terminal_entry_receipt", "replay", "lookup_order",
+                        "recover_protective_order", "position_identity", "fill_position_size"):
+                stage = name
+        tb = tb.tb_next
+    return {"missing_field": field, "observation_stage": stage}
+
 def position_rows(raw,pid):
     """Normalize only the observed product-scoped flat response."""
     if (type(raw) is dict and set(raw)=={"entry_price","size"}
@@ -74,12 +105,12 @@ class FundingEvidence:
     scope:Scope
     entry_id:str
     paid_usd:float
-    through:int
+    through:int|float
     complete:bool
     source:str
     def valid(self,scope,seed,now,last_fill):
         return (self.scope==scope and self.entry_id==seed.client_id and self.complete is True
-            and type(self.through) is int and last_fill<=self.through<=now
+            and type(self.through) in (int,float) and isfinite(self.through) and last_fill<=self.through<=now
             and isinstance(self.source,str) and bool(self.source.strip())
             and isfinite(number(self.paid_usd)))
 
@@ -131,6 +162,7 @@ def terminal_entry_receipt(scope, seed, entry, fills, *, now):
 
     seen = set()
     filled = 0
+    entry_times = []
     value = fee = Decimal(0)
 
     for f in fills:
@@ -167,6 +199,7 @@ def terminal_entry_receipt(scope, seed, entry, fills, *, now):
             raise ValueError("invalid_fill_economics")
 
         filled += n
+        entry_times.append(stamp(f['created_at']))
         value += n * px
         fee += commission
 
@@ -182,7 +215,8 @@ def terminal_entry_receipt(scope, seed, entry, fills, *, now):
     receipt = EntryReceipt(
         scope, seed.client_id, oid, True, filled,
         float(avg) if filled else None,
-        float(fee) if filled else None
+        float(fee) if filled else None,
+        min(entry_times) if entry_times else None
     )
 
     if not receipt.valid(scope, seed.client_id, seed.contracts):
@@ -240,6 +274,20 @@ def recover_protective_order(scope, seed, entry, order, receipt):
     return oid
 
 
+def fill_position_size(fill):
+    """Normalize the observed nested position size, including decimal strings.
+
+    Missing evidence remains missing; no inferred exposure or default zero.
+    """
+    metadata = fill["meta_data"]
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid_fill_position_metadata")
+    position = metadata["new_position"]
+    if not isinstance(position, dict):
+        raise ValueError("invalid_fill_position_metadata")
+    return integer(position["size"])
+
+
 def replay(scope,seed,entry,reductions,fills,*,now):
     """Replay from a previously verified flat anchor, never from arbitrary fills.
 
@@ -284,11 +332,11 @@ def replay(scope,seed,entry,reductions,fills,*,now):
         elif rid in allowed and f["side"]==opp and filled==qty and n<=q:
             q-=n;exited+=n;exit_value+=n*px;exit_fee+=fee;counts[rid]+=n
         else:raise ValueError("unattributed_fill")
-        if integer(f["meta_data"]["new_position"]["size"])!=seed.side*q:raise ValueError("fill_chain_mismatch")
+        if fill_position_size(f)!=seed.side*q:raise ValueError("fill_chain_mismatch")
     if filled!=qty or counts!=allowed:raise ValueError("fill_quantity_mismatch")
     avg=entry_value/filled if filled else None
     if avg is not None and abs(avg-dec(entry["average_fill_price"]))>Decimal("0.00000001"):raise ValueError("entry_average_mismatch")
-    receipt=EntryReceipt(scope,seed.client_id,oid,True,filled,float(avg) if avg is not None else None,float(entry_fee) if filled else None)
+    receipt=EntryReceipt(scope,seed.client_id,oid,True,filled,float(avg) if avg is not None else None,float(entry_fee) if filled else None, next((t for t,f in ordered if integer(f['order_id'])==oid),None))
     return dict(receipt=receipt,signed_size=seed.side*q,entry_average=float(avg) if avg is not None else None,
         last_fill=ordered[-1][0] if ordered else seed.anchor,exited=exited,average_exit=float(exit_value/exited) if exited else None,exit_fee=float(exit_fee),reductions={c:allowed[rid] for c,rid in clients.items()})
 
@@ -398,6 +446,77 @@ def lookup_order(broker, scope, *, client_id=None, order_id=None,
     return row
 
 
+@dataclass(frozen=True)
+class CurrentExposure:
+    scope:Scope
+    observed_at:float
+    signed_size:int
+    active_order_ids:tuple
+    def flat(self):
+        return self.signed_size == 0 and not self.active_order_ids
+
+def read_current_exposure(broker, scope, *, clock=time.time):
+    """Current venue exposure only; never infer journal ownership or terminality."""
+    from recover_trading.broker import DeltaDemo, DEMO_API
+    if type(broker) is not DeltaDemo or DEMO_API != DEMO_ENDPOINT or not isinstance(scope, Scope) or not scope.valid():
+        raise ValueError("demo_client_scope_required")
+    start=clock()
+    wallet=broker.wallet()
+    usd=[r for r in wallet["result"] if r.get("asset_symbol")=="USD"]
+    if len(usd)!=1 or str(usd[0].get("user_id"))!=scope.account_id:
+        raise ValueError("wrong_account")
+    product=broker.product(scope.symbol)
+    if (product.get("id")!=scope.product_id or product.get("symbol")!=scope.symbol
+        or product.get("contract_unit_currency")!="XAUT"
+        or product.get("settling_asset",{}).get("symbol")!="USD"
+        or product.get("quoting_asset",{}).get("symbol")!="USD"
+        or product.get("notional_type")!="vanilla"):
+        raise ValueError("unsupported_product")
+    rows=position_rows(broker.positions(scope.product_id),scope.product_id)
+    live=[r for r in rows if integer(r["size"])]
+    if len(live)>1:raise ValueError("multiple_positions")
+    if live and live[0].get("margin_mode")!="isolated":
+        raise ValueError("isolated_margin_required")
+    for row in rows:
+        if row.get("user_id") is not None and str(row["user_id"])!=scope.account_id:
+            raise ValueError("wrong_account")
+    orders,complete=page(broker.active_orders_page,scope.product_id)
+    if not complete:raise ValueError("incomplete_orders")
+    ids=tuple(r["id"] for r in orders)
+    if any(type(i) is not int or i<=0 for i in ids) or len(set(ids))!=len(ids):
+        raise ValueError("invalid_active_order_ids")
+    for row in orders:
+        if row.get("user_id") is not None and str(row["user_id"])!=scope.account_id:
+            raise ValueError("wrong_order_account")
+    end=clock()
+    if not isfinite(start) or not isfinite(end) or not 0<=end-start<=30:
+        raise ValueError("exposure_read_stale")
+    return CurrentExposure(scope,end,integer(live[0]["size"]) if live else 0,tuple(sorted(ids)))
+
+def verify_current_flatness(broker, scope, *, clock=time.time):
+    """Two complete scoped reads; not atomic, and not submission evidence."""
+    start=clock()
+    first=read_current_exposure(broker,scope,clock=clock)
+    second=read_current_exposure(broker,scope,clock=clock)
+    if first.scope!=second.scope or first.signed_size!=second.signed_size:
+        raise ValueError("position_changed_during_read")
+    if first.active_order_ids!=second.active_order_ids:
+        raise ValueError("orders_changed_during_read")
+    if not 0<=first.observed_at-start<=second.observed_at-start<=30:
+        raise ValueError("exposure_read_stale")
+    return second
+
+def exit_reason(seed,reductions):
+    if len(reductions)==1:
+        leg=reductions[0]
+        if (integer(leg["id"]) in seed.protective_ids and leg.get("bracket_order") is True
+            and leg.get("stop_trigger_method")=="mark_price" and leg.get("reduce_only") is True):
+            kind=leg.get("stop_order_type")
+            if kind=="stop_loss_order":return "stop_loss"
+            if kind=="take_profit_order":return "take_profit"
+    return "unclassified_exchange_close"
+
+
 class Collector:
     """Requires a caller-created existing authenticated DeltaDemo client.
 
@@ -416,7 +535,8 @@ class Collector:
         except Exception as exc:
             diagnostic = warn("broker_evidence_unavailable")
             diagnostic["error_type"] = type(exc).__name__
-            known_codes = ('ambiguous_fill_order', 'ambiguous_fill_time', 'current_size_mismatch', 'demo_client_scope_required', 'demo_endpoint_changed', 'duplicate_historical_order', 'duplicate_or_invalid_fill', 'duplicate_reduction', 'duplicate_reduction_client', 'entry_average_mismatch', 'entry_receipt_mismatch', 'fill_chain_mismatch', 'fill_currency_or_scope', 'fill_quantity_mismatch', 'fractional_contracts', 'historical_order_unresolved', 'incomplete_fill_history', 'incomplete_order_history', 'incomplete_orders', 'initial_bracket_mismatch', 'invalid_active_order_ids', 'invalid_cursor', 'invalid_fill_economics', 'invalid_historical_order_id', 'invalid_lookup_identity', 'invalid_number', 'invalid_order_id', 'invalid_order_quantity', 'invalid_page', 'invalid_positions', 'invalid_seed', 'isolated_margin_required', 'leverage_evidence_required', 'multiple_positions', 'nonterminal_order', 'normalized_snapshot_invalid', 'order_scope_mismatch', 'orders_changed_during_read', 'position_changed_during_read', 'position_lineage_mismatch', 'protective_receipt_mismatch', 'quote_stale_or_wrong_scope', 'reduction_receipt_mismatch', 'timestamp_required', 'timezone_required', 'unattributed_fill', 'unowned_reduction', 'unsupported_product', 'wallet_owner_changed', 'wrong_account', 'wrong_order_account', 'wrong_order_client_id', 'wrong_order_id', 'wrong_order_product', 'wrong_product_row')
+            diagnostic.update(missing_field_diagnostic(exc))
+            known_codes = ('ambiguous_fill_order', 'ambiguous_fill_time', 'current_size_mismatch', 'demo_client_scope_required', 'demo_endpoint_changed', 'duplicate_historical_order', 'duplicate_or_invalid_fill', 'duplicate_reduction', 'duplicate_reduction_client', 'entry_average_mismatch', 'entry_receipt_mismatch', 'fill_chain_mismatch', 'fill_currency_or_scope', 'fill_quantity_mismatch', 'fractional_contracts', 'historical_order_unresolved', 'incomplete_fill_history', 'incomplete_order_history', 'incomplete_orders', 'initial_bracket_mismatch', 'invalid_active_order_ids', 'invalid_cursor', 'invalid_fill_economics', 'invalid_fill_position_metadata', 'invalid_historical_order_id', 'invalid_lookup_identity', 'invalid_number', 'invalid_order_id', 'invalid_order_quantity', 'invalid_page', 'invalid_positions', 'invalid_seed', 'isolated_margin_required', 'leverage_evidence_required', 'multiple_positions', 'nonterminal_order', 'normalized_snapshot_invalid', 'order_scope_mismatch', 'orders_changed_during_read', 'position_changed_during_read', 'position_lineage_mismatch', 'protective_receipt_mismatch', 'quote_stale_or_wrong_scope', 'reduction_receipt_mismatch', 'timestamp_required', 'timezone_required', 'unattributed_fill', 'unowned_reduction', 'unsupported_product', 'wallet_owner_changed', 'wrong_account', 'wrong_order_account', 'wrong_order_client_id', 'wrong_order_id', 'wrong_order_product', 'wrong_product_row')
             if type(exc) is ValueError and str(exc) in known_codes:
                 diagnostic["validation_code"] = str(exc)
             from recover_trading import broker as broker_module
@@ -499,8 +619,15 @@ class Collector:
                                 b, s, order_id=rid,
                                 start_time_us=history_start
                             )
-                        except (ValueError, KeyError):
-                            raise ValueError("unattributed_fill")
+                        except ValueError as exc:
+                            # Delayed history is not proof of a foreign fill.
+                            # Keep the independently verified terminal receipt.
+                            if str(exc) in ("historical_order_unresolved",
+                                            "incomplete_order_history"):
+                                raise
+                            raise ValueError("unattributed_fill") from None
+                        except KeyError:
+                            raise ValueError("unattributed_fill") from None
 
                         recovered = recover_protective_order(
                             s, seed, entry,
@@ -525,7 +652,9 @@ class Collector:
                 elif receipt.filled and not orders:
                     if not isinstance(funding_paid,FundingEvidence) or not funding_paid.valid(s,seed,self.clock(),replayed["last_fill"]):
                         warnings.append(warn("funding_settlement_unverified"))
-                    else:close=CloseEvidence(s,seed.client_id,receipt.filled,replayed["average_exit"],replayed["exit_fee"],number(funding_paid.paid_usd),True)
+                    else:
+                        reason=exit_reason(replay_seed,reductions)
+                        close=CloseEvidence(s,seed.client_id,receipt.filled,replayed["average_exit"],replayed["exit_fee"],number(funding_paid.paid_usd),True,reason,replayed["last_fill"])
                 if pending_reduction in replayed["reductions"]:
                     reduction=ReductionReceipt(s,pending_reduction,True,replayed["reductions"][pending_reduction],True)
             except ValueError as exc:
@@ -537,7 +666,10 @@ class Collector:
                 if q or orders or not historical_missing:
                     raise
 
-                receipt = close = reduction = None
+                # Only retain a receipt already independently verified above.
+                # No receipt means the ambiguous submission remains unresolved.
+                receipt = verified_entry
+                close = reduction = None
                 chain = False
                 warnings.append(
                     warn("historical_attribution_unavailable")
@@ -568,7 +700,7 @@ class Collector:
             else:
                 other+=1;pending|=r.get("reduce_only") is False
         sl=legs.get("stop_loss_order");tp=legs.get("take_profit_order")
-        snap=Snapshot(s,int(end),number(t["mark_price"]),tick,units,equity,available,number(leverage),q,
+        snap=Snapshot(s,int(end),number(t["mark_price"]),tick,units,equity,available,number(leverage),q,observed_at=end if end!=int(end) else None,
             entry_id=entry_id,fill=number(pos["entry_price"]) if pos else None,
             stop=number(sl["stop_price"]) if sl else None,target=number(tp["stop_price"]) if tp else None,
             stop_id=sl["id"] if sl else None,target_id=tp["id"] if tp else None,

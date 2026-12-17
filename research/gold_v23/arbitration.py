@@ -211,9 +211,62 @@ def arbitrate(f: Features,e: Economics,candidates,*,modes=None,macro=None)->Resu
                 ranked.append(Ranked(family,side,mode,p,adjusted,fit,rr,eff,points,adj))
         except (ValueError,TypeError,ArithmeticError,AttributeError):
             diag.append(Diagnostic(family,side,"candidate_evaluation_error"))
-    ranked.sort(key=lambda r:(-r.score,-r.net_reward_risk,-r.fee_efficiency,_ORDER[r.family],r.side))
+    from .macro_intelligence import MacroSnapshot
+    daily=macro.daily_bias if isinstance(macro,MacroSnapshot) and macro.as_of==f.as_of else None
+    if type(daily) is not int or daily not in (-1,1):daily=0
+    ranked.sort(key=lambda r:(-r.score,-r.net_reward_risk,-r.fee_efficiency,-daily*r.side,_ORDER[r.family],r.side))
     diag.sort(key=lambda d:(d.family,d.side,d.reason))
     winner=next((r for r in ranked if r.mode=="enabled"),None)
     return Result("selected" if winner else "no_enabled_opportunity",regime,winner,tuple(ranked),tuple(diag),macro_context=context)
 
+def margins(candidate):
+    """Selected native thresholds. Signed distance in the named units, not a win probability."""
+    x=candidate.setup;s=x.side;a=x.atr
+    if candidate.family==tp.FAMILY:
+        return dict(adx=x.adx15-tp.Policy().min_adx,hourly_alignment=s*(x.hourly_ema20-x.hourly_ema50),
+                    reclaim=s*(x.last_close-x.ema9),pullback=s*(x.prior_ema9-x.prior_close))
+    if candidate.family==sw.FAMILY:
+        return dict(adx=x.adx-22,impulse=s*(x.impulse-x.old_impulse),
+                    breakout=s*(x.close-x.impulse)-.1*a,momentum=s*(x.macd-x.prior_macd))
+    if candidate.family==sb.FAMILY:
+        return dict(atr=x.atr-1.1*x.prior_atr,range_width=x.range_high-x.range_low-1.5*a,
+                    breakout=s*(x.breakout.close-(x.range_high if s==1 else x.range_low))-.15*a)
+    if candidate.family==ve.FAMILY:
+        return dict(atr=a-1.2*x.prior_atr,compression=25-x.compression_percentile,
+                    expansion=x.band_width-1.25*x.prior_band_width,spread=.2*a-x.spread)
+    if candidate.family==vw.FAMILY:
+        return dict(adx=22-x.adx,spread=.2*a-x.spread,stability=.15*a-abs(x.vwap.value-x.prior_vwap.value),
+                    reclaim=s*(x.close-x.vwap.value)+1.5*x.vwap.sigma)
+    edge=x.range.high if s==1 else x.range.low
+    return dict(acceptance=s*(x.acceptance.close-edge)-.15*a,spread=.2*a-x.spread,
+                vwap_alignment=s*(x.entry-x.vwap),momentum=s*x.momentum)
 
+
+def explain(event,recovery,candidates):
+    """Reuse the actual ranked result. Diagnostics have no execution authority."""
+    ar=recovery.baseline.arbitration if recovery.baseline else None
+    if ar is None:return
+    ranked={(r.family,r.side):r for r in ar.ranked}
+    rejected={(d.family,d.side):d.reason for d in ar.diagnostics}
+    for row in event.get("family_evaluations",()):
+        details=[]
+        for c in candidates:
+            if c.family!=row["family"]:continue
+            side=c.setup.side;key=(c.family,side);r=ranked.get(key)
+            reason=rejected.get(key)
+            if c.family+":"+str(side) in recovery.rejected:reason="failed_setup_repeat"
+            values=margins(c)
+            strict={"hourly_alignment","momentum","vwap_alignment","impulse"}
+            if c.family==tp.FAMILY:strict.add("reclaim")
+            failed=[k for k,v in values.items() if v<0 or (k in strict and v==0)]
+            details.append(dict(side=side,reason=reason,score=r.score if r else None,
+                net_reward_risk=r.net_reward_risk if r else None,
+                margins=values,failed=failed,passed=[k for k in values if k not in failed]))
+        row["directions"]=details
+    a=recovery.allocation
+    if a:
+        event["selection"]=dict(family=a.plan.family,side=a.plan.side,score=a.score,
+            contracts=a.plan.contracts,stop=a.plan.stop,target=a.plan.target,
+            planned_loss_usd=a.plan.risk_usd,net_reward_usd=a.plan.net_reward_usd,
+            notional_usd=a.notional_usd,estimated_margin_usd=a.estimated_margin_usd,
+            limiting_caps=a.limiting_caps)

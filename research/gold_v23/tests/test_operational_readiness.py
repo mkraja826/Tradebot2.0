@@ -117,15 +117,18 @@ class ReadinessTests(unittest.TestCase):
     def test_signing_statement_exact_rc_and_addon(self):
         # M30 identifies the historical immutable RC.1, not the evolving
         # operational release. Reconstruct its exact original payload using
-        # the pinned historical fixture for the changed feature adapter.
+        # pinned, hash-checked sources for files changed since RC.1.
         frozen=self.root/"historical-rc1";frozen.mkdir()
         fixture=json.loads((ROOT/rc.ROOT/"tests/fixtures/rc1_backtest_features.json").read_bytes())
         historical=json.loads((ROOT/rc.MANIFEST).read_bytes())
+        sources=json.loads((ROOT/rc.ROOT/"tests/fixtures/rc1_before_v104.json").read_bytes())
+        self.assertEqual(set(sources),{rc.ROOT+n+".py" for n in ("arbitration","historical_backtest","macro_intelligence")})
+        sources[fixture["path"]]=fixture["source"]
         from hashlib import sha256
         self.assertEqual(sha256((ROOT/rc.MANIFEST).read_bytes()).hexdigest(),op.RC_MANIFEST_SHA)
         for item in historical["files"]:
             rel=item["path"]
-            raw=fixture["source"].encode() if rel==fixture["path"] else (ROOT/rel).read_bytes()
+            raw=sources[rel].encode() if rel in sources else (ROOT/rel).read_bytes()
             self.assertEqual((len(raw),sha256(raw).hexdigest()),(item["bytes"],item["sha256"]),rel)
             target=frozen/rel;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
         p=self.root/"rc.zip";r=rc.build(frozen,p)

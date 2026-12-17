@@ -177,7 +177,16 @@ db=j.connect();db.execute('BEGIN IMMEDIATE');s=j.state(db);s['last_boundary']=99
         import ast,fcntl
         from pathlib import Path
         from contextlib import contextmanager
-        source=Path(__file__).resolve().parents[3]/'releases/gold-v22/source/recover_trading/gold_v2_runtime.py'
+        import hashlib,json
+        root=Path(__file__).resolve().parents[3]
+        rel="recover_trading/gold_v2_runtime.py"
+        manifest=root/"gold-v23-runtime-manifest.json"
+        if manifest.is_file():
+            source=root/rel
+            expected=json.loads(manifest.read_bytes())["sha256"][rel]
+            self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(),expected)
+        else:
+            source=root/"releases/gold-v22/source"/rel
         tree=ast.parse(source.read_text())
         defs=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('account_id','owner_lock')]
         ns=dict(Path=Path,contextmanager=contextmanager,fcntl=fcntl)
@@ -201,3 +210,169 @@ db=j.connect();db.execute('BEGIN IMMEDIATE');s=j.state(db);s['last_boundary']=99
             x.entry_calendar=lambda now:'existing_calendar'
             self.assertEqual(x.cycle()['status'],'entry_scanning_paused')
         with closing(self.j.connect(True)) as db:self.assertEqual(self.j.pending(db)[2],'reserved')
+
+    def test_accounting_backlog_does_not_gate_flat_preview(self):
+        from research.gold_v23 import accounting_worker as aw
+        with closing(self.j.connect()) as db,db:
+            db.execute("INSERT INTO closed VALUES(?,?)",("old-trade",sh.dumps(dict(entry_id="old-trade",accounting_backlog=dict(status="pending",attempts=0,next_retry_at=0)))))
+        w=aw.RecoveryWorker(self.j,lambda: (_ for _ in ()).throw(RuntimeError("fixture")),clock=lambda:self.b.now)
+        self.assertEqual(w.step(),"accounting_retry_warning")
+        self.assertEqual(self.make().cycle()["status"],"entry_preview")
+        self.assertIsNone(self.j.report()["owner"])
+
+    def test_worker_network_wait_does_not_block_scan(self):
+        from research.gold_v23 import accounting_worker as aw
+        with closing(self.j.connect()) as db,db:
+            db.execute("INSERT INTO closed VALUES(?,?)",("old-trade",sh.dumps(dict(entry_id="old-trade",accounting_backlog=dict(status="pending",attempts=0,next_retry_at=0)))))
+        entered=threading.Event();release=threading.Event()
+        def factory():
+            entered.set();release.wait(5);raise RuntimeError("fixture")
+        w=aw.RecoveryWorker(self.j,factory,clock=lambda:self.b.now)
+        t=threading.Thread(target=w.step);t.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            self.assertEqual(self.make().cycle()["status"],"entry_preview")
+            self.assertTrue(t.is_alive())
+        finally:
+            release.set();t.join(3)
+        self.assertFalse(t.is_alive())
+
+    def test_worker_lifecycle_under_runtime_lease(self):
+        from research.gold_v23 import accounting_worker as aw
+        with self.gate_patch():
+            x=self.make(True)
+            x.recovery_worker=aw.RecoveryWorker(self.j,lambda:None,clock=lambda:self.b.now)
+            mod=ModuleType("recover_trading.gold_v2_runtime");mod.LOCK_ROOT=self.root
+            @contextmanager
+            def owner_lock(root,account):yield
+            mod.owner_lock=owner_lock
+            stop=threading.Event();started=threading.Event()
+            def step():
+                started.set();return "accounting_idle"
+            def cycle():
+                self.assertTrue(started.wait(2));stop.set();return {"status":"fixture"}
+            with patch.dict(sys.modules,{"recover_trading.gold_v2_runtime":mod}),patch.object(x.recovery_worker,"step",side_effect=step),patch.object(x,"cycle",side_effect=cycle):
+                x.run(stop)
+            self.assertFalse(x._leased)
+            self.assertFalse(any(t.name=="gold-accounting-recovery" and t.is_alive() for t in threading.enumerate()))
+
+    def test_closure_immediate_rescan_uses_fresh_cycle(self):
+        from unittest.mock import Mock
+        with self.gate_patch():
+            x=self.make(True)
+            mod=ModuleType("recover_trading.gold_v2_runtime");mod.LOCK_ROOT=self.root
+            @contextmanager
+            def owner_lock(root,account):yield
+            mod.owner_lock=owner_lock
+            stop=Mock(wraps=threading.Event())
+            events=[]
+            def cycle():
+                if not events:
+                    return dict(status="flat_attribution_unverified",lifecycle="flat_attribution_unverified",rescan_immediately=True)
+                stop.set()
+                return dict(status="fixture")
+            with patch.dict(sys.modules,{"recover_trading.gold_v2_runtime":mod}),patch.object(x,"cycle",side_effect=cycle):
+                x.run(stop,observe=events.append)
+            self.assertEqual(len(events),2)
+            self.assertEqual(stop.wait.call_count,1)
+            self.assertFalse(x._leased)
+
+    def test_rapid_reentry_defers_learning_until_fresh_cycle(self):
+        x=self.make()
+        closure=dict(status="flat_attribution_unverified",lifecycle="flat_attribution_unverified",rescan_immediately=True)
+        with patch.object(x,"_cycle",side_effect=[closure,dict(status="entry_preview")]),patch("research.gold_v23.operational_learning.sync",return_value=dict(recorded=0,warnings=[])) as sync:
+            out=x.cycle()
+            self.assertTrue(out["learning_projection_deferred"])
+            sync.assert_not_called()
+            self.assertEqual(x.cycle()["status"],"entry_preview")
+            sync.assert_called_once()
+
+    def test_rapid_reentry_bounded_followup(self):
+        from unittest.mock import Mock
+        with self.gate_patch():
+            x=self.make(True)
+            mod=ModuleType("recover_trading.gold_v2_runtime");mod.LOCK_ROOT=self.root
+            @contextmanager
+            def owner_lock(root,account):yield
+            mod.owner_lock=owner_lock
+            stop=Mock(wraps=threading.Event())
+            stop.wait.side_effect=lambda timeout:stop.set()
+            closure=dict(status="closed",lifecycle="closed",rescan_immediately=True)
+            with patch.dict(sys.modules,{"recover_trading.gold_v2_runtime":mod}),patch.object(x,"cycle",return_value=closure) as cycle:
+                x.run(stop)
+            self.assertEqual(cycle.call_count,2)
+            stop.wait.assert_called_once()
+
+    def test_stale_reservation_expiry_does_not_require_broker(self):
+        with self.gate_patch():
+            x=self.make(True);x._leased=True
+            with patch.object(x,"_dispatch",return_value={"status":"interrupted"}):x.cycle()
+            self.b.now+=31
+            with patch.object(x.collector,"collect",side_effect=AssertionError("broker forbidden")) as collect:
+                out=x.cycle()
+                self.assertEqual(out["status"],"expired_unattempted_reservation")
+                self.assertTrue(out["rescan_immediately"])
+                collect.assert_not_called()
+        self.assertFalse(self.j.report()["pending"])
+
+    def test_recovered_entry_rechecks_current_flatness(self):
+        from types import SimpleNamespace
+        with self.gate_patch():
+            x=self.make(True);x._leased=True
+            with patch.object(x,"_dispatch",return_value={"status":"interrupted"}):x.cycle()
+            with patch("research.gold_v23.operational_runtime.verify_current_flatness",return_value=SimpleNamespace(flat=lambda:False)),patch.object(x.transport,"dispatch") as send:
+                self.assertEqual(x.cycle()["status"],"current_exposure_not_flat")
+                send.assert_not_called()
+        self.assertTrue(self.j.report()["pending"])
+
+    def test_independent_strategy_failure_does_not_abort_other_families(self):
+        from research.gold_v23.arbitration import FAMILIES
+        x=self.make()
+        healthy=self.c.module.FAMILY
+        broken=next(f for f in FAMILIES if f!=healthy)
+        original=x.adapter.signals;seen=[]
+        def signals(family,bars,config):
+            seen.append(family)
+            if family==broken:raise RuntimeError("fixture")
+            return original(family,bars,config)
+        with patch.object(x.adapter,"available",return_value=True),patch.object(x.adapter,"signals",side_effect=signals):
+            out=x.cycle()
+        self.assertEqual(out["status"],"entry_preview",out)
+        self.assertEqual(set(seen),set(FAMILIES))
+        self.assertGreater(out["candidates"],0)
+        self.assertEqual(next(r for r in out["family_evaluations"] if r["family"]==broken)["status"],"evaluation_failed")
+
+    def test_fresh_all_family_evaluation_after_actual_journal_closure(self):
+        from test_operational_binding import BindingTests
+        from research.gold_v23.arbitration import FAMILIES
+        from research.gold_v23 import operational_preview as op
+        self.fill=BindingTests.fill.__get__(self)
+        self.leg=BindingTests.leg.__get__(self)
+        cid,p,q=BindingTests.prepare(self)
+        seed,_=op.owned_seed(self.j)
+        obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertEqual(self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],"owned_open")
+        self.b.rows=[];self.b.orders=[];self.b.now+=2
+        x=self.make()
+        self.assertEqual(x.cycle()["status"],"flat_attribution_unverified")
+        self.assertIsNone(self.j.report()["owner"])
+        self.assertEqual(len(self.j.accounting_pending(now=self.b.now)),1)
+        seen=[]
+        original=x.adapter.signals
+        def signals(family,bars,config):
+            seen.append(family);return original(family,bars,config)
+        self.b.calls.clear()
+        with patch.object(x.adapter,"available",return_value=True),patch.object(x.adapter,"signals",side_effect=signals),patch.object(self.b,"fills_page",side_effect=AssertionError("history forbidden")):
+            out=x.cycle()
+        self.assertEqual(out["status"],"entry_preview",out)
+        self.assertEqual(seen,list(FAMILIES))
+        self.assertIn("ticker",self.b.calls)
+        self.assertEqual(len(out["family_evaluations"]),6)
+        self.assertEqual(len(self.j.accounting_pending(now=self.b.now)),1)
+
+    def test_lifecycle_analytics_failure_is_warning_only(self):
+        x=self.make()
+        with patch.object(x.lifecycle_metrics,"observe",side_effect=RuntimeError("fixture")):
+            out=x.cycle()
+        self.assertEqual(out["status"],"entry_preview")
+        self.assertIn("lifecycle_analytics_unavailable",{w["code"] for w in out["warnings"]})

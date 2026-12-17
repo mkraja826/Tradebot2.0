@@ -49,7 +49,10 @@ class Snapshot:
     ask:float|None=None
     mark_triggered:bool=False
     reduce_only_legs:bool=False
+    observed_at:float|None=None
     def valid(self,scope,now):
+        if self.observed_at is not None and (not finite(self.observed_at) or int(self.observed_at)!=self.at):
+            return False
         if not (self.scope==scope and scope.valid() and integer(self.at) and integer(now) and 0<=now-self.at<=30
                 and finite(self.mark,self.tick,self.contract_units,self.equity,self.available_margin,self.leverage)
                 and min(self.mark,self.tick,self.contract_units,self.equity)>0 and 0<=self.available_margin<=self.equity
@@ -77,9 +80,10 @@ class EntryReceipt:
     filled:int
     fill_price:float|None
     entry_fee:float|None
+    first_fill_at:float|None=None
     def valid(self,scope,cid,qty):
         return (self.scope==scope and self.client_id==cid and integer(self.order_id) and self.order_id>0 and type(self.terminal) is bool
-            and integer(self.filled) and 0<=self.filled<=qty and ((not self.filled and self.fill_price is None and self.entry_fee is None)
+            and integer(self.filled) and 0<=self.filled<=qty and (self.first_fill_at is None or (self.filled>0 and finite(self.first_fill_at) and self.first_fill_at>0)) and ((not self.filled and self.fill_price is None and self.entry_fee is None)
             or (self.filled>0 and finite(self.fill_price,self.entry_fee) and self.fill_price>0 and self.entry_fee>=0)))
 
 @dataclass(frozen=True)
@@ -92,8 +96,9 @@ class CloseEvidence:
     funding_paid:float
     complete:bool
     reason:str="unclassified_exchange_close"
+    last_fill_at:float|None=None
     def valid(self,scope,cid,q):
-        return self.scope==scope and self.entry_id==cid and self.complete is True and integer(self.filled) and self.filled==q and finite(self.average_exit,self.exit_fees,self.funding_paid) and self.average_exit>0 and self.exit_fees>=0 and ident(self.reason)
+        return self.scope==scope and self.entry_id==cid and self.complete is True and integer(self.filled) and self.filled==q and finite(self.average_exit,self.exit_fees,self.funding_paid) and self.average_exit>0 and self.exit_fees>=0 and ident(self.reason) and (self.last_fill_at is None or (finite(self.last_fill_at) and self.last_fill_at>0))
 
 @dataclass(frozen=True)
 class ReductionReceipt:

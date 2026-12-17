@@ -8,7 +8,7 @@ from dataclasses import replace
 from .backtest_features import NativeAdapter,vwap_at
 from .historical_backtest import valid_bar
 from .execution_contract import equal,Snapshot,warning
-from .contracts import MarketUpdate
+from .contracts import MarketUpdate,finite
 from . import swing_continuation as sw,structure_breakout as sb,volatility_expansion as ve
 from . import vwap_mean_reversion as vw,opening_range_breakout as orb,profit_retention as pr
 
@@ -53,7 +53,6 @@ def sample(journal,snapshot,bars,config,*,now,adapter=None,exit_fee_rate=None,fu
         # Retention requires known current quantity, observed fees and explicit
         # settlement evidence. Never silently assume funding is zero.
         if exit_fee_rate is not None and funding_paid is not None:
-            from .contracts import finite
             if finite(exit_fee_rate,funding_paid) and exit_fee_rate>=0 and o["entry_fee"] is not None:
                 ep=o.get("retention_episode")
                 if ep is None or ep.plan.contracts!=o["owned_qty"]:
@@ -81,11 +80,18 @@ def sample(journal,snapshot,bars,config,*,now,adapter=None,exit_fee_rate=None,fu
         return count
     swing=min(z.low for z in bars[-3:]) if s==1 else max(z.high for z in bars[-3:])
     target=max(z.high for z in bars[-73:-1]) if s==1 else min(z.low for z in bars[-73:-1])
-    cost=p.costs_per_unit  # Original approved planning estimate, not actual fees.
+    cost=p.costs_per_unit
+    # Keep the plan's slippage allowance. Replace planned trading charges only
+    # when actual entry commission and a current exit fee estimate are available.
+    if (o["filled"]==o["owned_qty"] and o.get("entry_fee") is not None
+        and finite(exit_fee_rate,funding_paid) and exit_fee_rate>=0):
+        units=o["filled"]*o["contract_units"]
+        observed=(o["entry_fee"]+funding_paid)/units+mark*exit_fee_rate
+        cost=max(cost,observed+mark*2*config.slippage_bps/10000)
     update=None
     if p.family=="mark_trend_pullback":
         update=MarketUpdate(mark,b.close,a,n,best,swing,target,
-            trend_aligned=x.mid_direction==s and s*(x.hourly20-x.hourly50)>0,
+            trend_aligned=x.hourly50 is not None and x.mid_direction==s and s*(x.hourly20-x.hourly50)>0,
             structure_invalidated=s*(b.close-setup.pullback_extreme)<0,momentum_confirmed=s*x.macd>0,costs_per_unit=cost)
     elif p.family==sw.FAMILY:
         update=sw.SwingUpdate(mark,b.close,a,n,best,extreme,x.ema9,x.ema21,x.prior_macd,x.macd,since,
@@ -98,7 +104,7 @@ def sample(journal,snapshot,bars,config,*,now,adapter=None,exit_fee_rate=None,fu
             streak(lambda z:s*(z.close-level)<=0),rejection_confirmed=s*(b.close-prev.close)<0,
             consolidation_low=lo,consolidation_high=hi,consolidation_break_confirmed=s*(b.close-(hi if s==1 else lo))>.1*a,
             costs_per_unit=cost)
-    elif p.family==ve.FAMILY:
+    elif p.family==ve.FAMILY and x.width and x.prior_width:
         update=ve.ExpansionUpdate(mark,b.close,a,x.width,x.prior_width,b.close-prev.close,spread,n,best,extreme,
             min(n,x.contraction_streak),since,fresh_expansion=x.width>=1.15*x.prior_width,next_barrier=target,costs_per_unit=cost)
     elif p.family==vw.FAMILY and x.vwap and x.prior_vwap:

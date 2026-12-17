@@ -227,3 +227,34 @@ class BridgeTests(unittest.TestCase):
             s,RiskPolicy(.01,.2),None,modes=self.modes,now=f.as_of)
         self.assertEqual(r["status"],"prepared")
         self.assertIn("external_recovery_memory_invalid",[x["code"] for x in r["warnings"]])
+
+    def test_expire_reserved_is_local_and_restart_safe(self):
+        j=self.journal();s=self.flat();r=self.propose(j)
+        self.assertEqual(j.expire_unattempted(now=s.at+30)["status"],"no_expired_reservation")
+        j=self.journal()
+        self.assertEqual(j.expire_unattempted(now=s.at+31)["status"],"expired_unattempted_reservation")
+        self.assertIsNone(self.owner(j))
+        self.assertFalse(j.report()["pending"])
+        self.assertFalse(self.calls)
+        self.assertEqual(self.send(j,r,s)["status"],"already_recorded_or_missing")
+
+    def test_expiry_never_releases_unknown_attempt(self):
+        j=self.journal();s=self.flat();r=self.propose(j)
+        def fail(req):raise TimeoutError()
+        self.assertEqual(self.send(j,r,s,fail)["status"],"unknown")
+        j=self.journal()
+        self.assertEqual(j.expire_unattempted(now=s.at+3600)["status"],"no_expired_reservation")
+        self.assertIsNotNone(self.owner(j))
+        self.assertTrue(j.report()["pending"])
+
+    def test_fractional_closure_bound_survives_restart(self):
+        from research.gold_v23.broker_observation import CurrentExposure
+        j=self.journal();s,_,_=self.owned(j)
+        at=s.at+1.75
+        r=j.recognize_flat_closure(CurrentExposure(self.scope,at,0,()),expected_entry_id=s.entry_id,now=int(at))
+        self.assertEqual(r["status"],"flat_attribution_unverified")
+        j=self.journal()
+        row=j.report()["closed"][0]
+        self.assertEqual(row["closed_observed_at"],at)
+        self.assertEqual(row["accounting_backlog"]["upper_bound"],at)
+        self.assertIsNone(self.owner(j))

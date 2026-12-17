@@ -98,6 +98,63 @@ class BindingTests(unittest.TestCase):
             stop_order_type=kind,stop_trigger_method="mark_price",stop_price=str(px))
     def runtime(self,path,adapter=None):
         return op.Runtime(self.root,self.j,self.collector,self.registry,self.config,path,clock=lambda:self.b.now,adapter=adapter)
+    def test_repeated_flatness_verification_without_history(self):
+        with patch.object(self.b,"positions",wraps=self.b.positions) as pos, patch.object(self.b,"active_orders_page",wraps=self.b.active_orders_page) as orders, patch.object(self.b,"fills_page",side_effect=AssertionError("history forbidden")), patch.object(self.b,"order",side_effect=AssertionError("history forbidden")):
+            result=bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now)
+            self.assertTrue(result.flat())
+            self.assertEqual(pos.call_count,2)
+            self.assertEqual(orders.call_count,2)
+
+    def test_repeated_flatness_detects_position_change(self):
+        with patch.object(self.b,"positions",side_effect=[[],[dict(product_id=777,size=-5,margin_mode="isolated")]]):
+            with self.assertRaisesRegex(ValueError,"position_changed_during_read"):
+                bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now)
+
+    def test_repeated_flatness_detects_order_change(self):
+        with patch.object(self.b,"active_orders_page",side_effect=[dict(result=[],meta={}),dict(result=[dict(id=111,product_id=777)],meta={})]):
+            with self.assertRaisesRegex(ValueError,"orders_changed_during_read"):
+                bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now)
+
+    def test_repeated_flatness_detects_account_change(self):
+        good=self.b.wallet()
+        bad={"result":[dict(asset_symbol="USD",user_id=999)]}
+        with patch.object(self.b,"wallet",side_effect=[good,bad]):
+            with self.assertRaisesRegex(ValueError,"wrong_account"):
+                bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now)
+
+    def test_repeated_flatness_nonflat_not_ready(self):
+        self.b.orders=[dict(id=111,product_id=777)]
+        self.assertFalse(bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now).flat())
+
+    def test_repeated_flatness_does_not_clear_pending_submission(self):
+        cid,p,q=self.prepare()
+        self.b.rows=[];self.b.orders=[]
+        self.assertTrue(bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now).flat())
+        self.assertTrue(self.j.report()["pending"])
+        self.assertIsNotNone(self.j.report()["owner"])
+
+    def test_independent_exposure_reader(self):
+        with patch.object(self.b,"fills_page",side_effect=AssertionError("history forbidden")), patch.object(self.b,"order",side_effect=AssertionError("history forbidden")):
+            exposure=bo.read_current_exposure(self.b,self.scope,clock=lambda:self.b.now)
+            self.assertTrue(exposure.flat())
+            self.b.rows=[dict(product_id=777,size=-5,margin_mode="isolated")]
+            exposure=bo.read_current_exposure(self.b,self.scope,clock=lambda:self.b.now)
+            self.assertEqual(exposure.signed_size,-5)
+            self.assertFalse(exposure.flat())
+            self.b.rows=[]
+            self.b.orders=[dict(id=111,product_id=777)]
+            self.assertFalse(bo.read_current_exposure(self.b,self.scope,clock=lambda:self.b.now).flat())
+
+    def test_independent_exposure_wrong_scope(self):
+        self.b.account=999
+        with self.assertRaisesRegex(ValueError,"wrong_account"):
+            bo.read_current_exposure(self.b,self.scope,clock=lambda:self.b.now)
+
+    def test_independent_exposure_incomplete_orders(self):
+        self.b.cursor="repeat"
+        with self.assertRaisesRegex(ValueError,"invalid_cursor"):
+            bo.read_current_exposure(self.b,self.scope,clock=lambda:self.b.now)
+
     def test_flat_read_only_scope_and_missing_leverage(self):
         self.collector_flat()
         self.assertIsNone(self.collector.collect().snapshot)
@@ -275,6 +332,18 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(obs.entry.filled,q)
         self.assertIsNone(obs.close)
 
+        funding=bo.FundingEvidence(self.scope,cid,.01,self.b.now,True,"fixture settlement")
+        classified=self.collector.collect(seed=seed,leverage=20,funding_paid=funding)
+        self.assertEqual(classified.close.reason,"stop_loss")
+        self.assertAlmostEqual(classified.entry.first_fill_at,seed.anchor+1)
+        self.assertAlmostEqual(classified.close.last_fill_at,self.b.now-2)
+        self.b.receipts[999]["stop_order_type"]="take_profit_order"
+        self.b.receipts[999]["stop_price"]=str(p.target)
+        tp=self.collector.collect(seed=seed,leverage=20,funding_paid=funding)
+        self.assertEqual(tp.close.reason,"take_profit")
+        self.b.receipts[999]["stop_order_type"]="stop_loss_order"
+        self.b.receipts[999]["stop_price"]=str(p.stop)
+
         # Wrong account must not be accepted.
         self.b.receipts[999]["user_id"]=99999
         bad=self.collector.collect(seed=seed,leverage=20)
@@ -300,6 +369,138 @@ class BindingTests(unittest.TestCase):
         self.assertIsNone(self.j.report()["owner"])
         self.assertFalse(self.j.report()["pending"])
 
+    def test_delayed_protective_history_retains_terminal_receipt(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        self.b.rows=[];self.b.orders=[]
+        self.b.fills.append(self.fill("exit",999,"sell",q,p.stop,.2,self.b.now+1,0))
+        self.b.now+=2
+        entry=self.b.receipts[cid]
+        def lookup(b,scope,**kw):
+            if kw.get("client_id")==cid:return entry
+            raise ValueError("historical_order_unresolved")
+        with patch.object(bo,"lookup_order",side_effect=lookup):
+            obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertTrue(obs.snapshot.flat())
+        self.assertTrue(obs.entry.terminal)
+        self.assertFalse(obs.fill_chain_complete)
+        self.assertIsNone(obs.close)
+        self.assertEqual(self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],
+                         "flat_attribution_unverified")
+        self.assertIsNone(self.j.report()["owner"])
+
+    def test_accounting_backlog_survives_restart_and_does_not_own_exposure(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        self.b.rows=[];self.b.orders=[];self.b.now+=2
+        self.b.fills.append(self.fill("exit",999,"sell",q,p.stop,.2,self.b.now-1,0))
+        entry=self.b.receipts[cid]
+        def lookup(b,scope,**kw):
+            if kw.get("client_id")==cid:return entry
+            raise ValueError("historical_order_unresolved")
+        with patch.object(bo,"lookup_order",side_effect=lookup):
+            obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertEqual(self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],
+                         "flat_attribution_unverified")
+        self.j=de.Journal(self.j.path,self.scope)
+        pending=self.j.accounting_pending(now=self.b.now)
+        self.assertEqual(len(pending),1)
+        self.assertEqual(pending[0][0],cid)
+        self.assertEqual(pending[0][1]["filled"],q)
+        self.assertEqual(pending[0][1]["entry_order_id"],333)
+        self.assertIsNone(self.j.report()["closed"][0]["net_usd"])
+        self.assertIsNone(self.j.report()["owner"])
+        self.assertFalse(self.j.report()["pending"])
+        self.assertEqual(self.j.observe(obs.snapshot,now=self.b.now)["status"],"flat_observed")
+        self.assertTrue(self.j.accounting_retry(cid,now=self.b.now))
+        self.assertFalse(self.j.accounting_retry(cid,now=self.b.now))
+        self.assertEqual(self.j.accounting_pending(now=self.b.now),())
+        self.assertEqual(len(self.j.accounting_pending(now=self.b.now+60)),1)
+
+    def test_idempotent_accounting_enrichment_restart(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        self.b.rows=[];self.b.orders=[];self.b.now+=2
+        self.b.fills.append(self.fill("exit",999,"sell",q,p.stop,.2,self.b.now-1,0))
+        entry=self.b.receipts[cid]
+        def lookup(b,scope,**kw):
+            if kw.get("client_id")==cid:return entry
+            raise ValueError("historical_order_unresolved")
+        with patch.object(bo,"lookup_order",side_effect=lookup):
+            obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertEqual(self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],
+                         "flat_attribution_unverified")
+        recovery=dict(receipt=obs.entry,signed_size=0,exited=q,average_exit=p.stop,
+                      exit_fee=.2,last_fill=self.b.now-1,fill_ids=("entry","exit"),order_ids=(333,999))
+        now=self.b.now
+        from contextlib import closing
+        from research.gold_v23 import shadow_trading as sh
+        with closing(self.j.connect()) as db,db:
+            db.execute("INSERT INTO closed VALUES(?,?)",("foreign-fixture",sh.dumps(dict(entry_id="foreign-fixture",accounting_enrichment=dict(fill_ids=("exit",),order_ids=(888,))))))
+        self.assertEqual(self.j.accounting_enrich(cid,recovery,now=now)["status"],
+                         "accounting_cross_trade_conflict")
+        with closing(self.j.connect()) as db,db:
+            db.execute("DELETE FROM closed WHERE entry_id=?",("foreign-fixture",))
+        self.assertEqual(self.j.accounting_enrich(cid,recovery,now=now)["status"],
+                         "accounting_funding_pending")
+        self.j=de.Journal(self.j.path,self.scope)
+        row=self.j.report()["closed"][0]
+        self.assertIsNone(row["net_usd"])
+        self.assertEqual(row["exit_fees"],.2)
+        self.assertFalse(self.j.recovery_memory().reviews)
+        self.assertEqual(len(self.j.accounting_pending(now=now)),1)
+        self.assertEqual(self.j.accounting_enrich(cid,recovery,now=now)["status"],
+                         "accounting_already_recorded")
+        self.assertEqual(self.j.report()["closed"][0],row)
+        self.assertEqual(self.j.accounting_enrich(cid,dict(recovery,average_exit=p.stop+1),now=now)["status"],
+                         "accounting_conflict")
+        self.assertEqual(self.j.report()["closed"][0],row)
+        funding=bo.FundingEvidence(self.scope,cid,0.,now,True,"fixture")
+        self.assertEqual(self.j.accounting_enrich(cid,recovery,funding=funding,now=now)["status"],
+                         "accounting_resolved")
+        self.j=de.Journal(self.j.path,self.scope)
+        row=self.j.report()["closed"][0]
+        self.assertIsNotNone(row["net_usd"])
+        self.assertEqual(row["accounting_backlog"]["status"],"resolved")
+        self.assertEqual(self.j.accounting_pending(now=now+3600),())
+        self.assertEqual(self.j.accounting_enrich(cid,recovery,funding=funding,now=now)["status"],
+                         "accounting_already_recorded")
+        self.assertEqual(self.j.accounting_enrich(cid,recovery,now=now)["status"],
+                         "accounting_already_recorded")
+        self.assertEqual(self.j.accounting_enrich(cid,recovery,funding=replace(funding,paid_usd=1),now=now)["status"],
+                         "accounting_conflict")
+        self.assertEqual(self.j.report()["closed"],[row])
+        self.assertIsNone(self.j.report()["owner"])
+        self.assertFalse(self.j.report()["pending"])
+        # M10: a fully verified reconstruction is learnable exactly once.
+        reviews=self.j.recovery_memory().reviews
+        self.assertEqual(len(reviews),1)
+        self.assertEqual(reviews[0].trade_id,cid)
+        self.assertAlmostEqual(reviews[0].net_usd,row["net_usd"])
+        from research.gold_v23.operational_learning import sync
+        path=self.j.path.with_name("v23-learning-recovery.sqlite")
+        self.assertEqual(sync(self.j,path)["recorded"],1)
+        self.assertEqual(sync(de.Journal(self.j.path,self.scope),path)["recorded"],0)
+        report=proj.report(self.j,start=0,end=now+1,as_of=now)
+        self.assertEqual(len(report["trades"]),1)
+        self.assertEqual(report["accounting_pending"],0)
+
+    def test_delayed_history_without_terminal_entry_stays_pending(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        self.b.rows=[];self.b.orders=[];self.b.now+=2
+        with patch.object(bo,"lookup_order",side_effect=ValueError("historical_order_unresolved")):
+            obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertTrue(obs.snapshot.flat())
+        self.assertIsNone(obs.entry)
+        self.assertEqual(self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],
+                         "entry_outcome_unconfirmed")
+        self.assertTrue(self.j.report()["pending"])
+        # Restart must not turn a missing receipt into permission to resend.
+        self.j=de.Journal(self.j.path,self.scope)
+        self.assertEqual(self.j.observe(obs.snapshot,now=self.b.now)["status"],"entry_outcome_unconfirmed")
+        self.assertTrue(self.j.report()["pending"])
+
     def test_linked_close_funding_and_projection_restart(self):
         cid,p,q=self.prepare();seed,_=op.owned_seed(self.j)
         obs=self.collector.collect(seed=seed,leverage=20)
@@ -319,6 +520,9 @@ class BindingTests(unittest.TestCase):
         self.j=de.Journal(self.j.path,self.scope)
         r=proj.report(self.j,start=0,end=self.b.now+1,as_of=self.b.now)
         self.assertEqual(len(r["trades"]),1)
+        row=self.j.report()["closed"][0]
+        self.assertIsNotNone(row["exchange_entry_at"])
+        self.assertEqual(row["exchange_exit_at"],self.b.now-1)
         self.assertAlmostEqual(r["trades"][0]["net_usd"],-q*.001-.31)
         self.assertIsNone(r["trades"][0]["mfe_usd"])
         self.assertEqual(len(self.j.recovery_memory().reviews),1)
@@ -367,3 +571,22 @@ class BindingTests(unittest.TestCase):
         self.assertFalse(self.j.recovery_memory().reviews)
         data=proj.report(self.j,start=0,end=self.b.now+1,as_of=self.b.now)
         self.assertFalse(data["trades"]);self.assertEqual(data["undated_unattributed"],1)
+
+    def test_direct_flat_closure_without_quote_or_history(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        obs=self.collector.collect(seed=seed,leverage=20)
+        self.assertEqual(self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],"owned_open")
+        self.b.rows=[];self.b.orders=[];self.b.now+=2
+        with patch.object(self.b,"ticker",side_effect=AssertionError("quote forbidden")),patch.object(self.b,"fills_page",side_effect=AssertionError("history forbidden")):
+            current=bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now)
+            self.assertEqual(self.j.recognize_flat_closure(current,expected_entry_id=cid,now=self.b.now)["status"],"flat_attribution_unverified")
+        self.assertIsNone(self.j.report()["owner"])
+        self.assertEqual(len(self.j.accounting_pending(now=self.b.now)),1)
+
+    def test_direct_flat_closure_preserves_ambiguous_submission(self):
+        cid,p,q=self.prepare()
+        self.b.rows=[];self.b.orders=[]
+        current=bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now)
+        self.assertEqual(self.j.recognize_flat_closure(current,expected_entry_id=cid,now=self.b.now)["status"],"entry_outcome_unconfirmed")
+        self.assertTrue(self.j.report()["pending"])
