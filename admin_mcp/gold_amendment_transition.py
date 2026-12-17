@@ -78,13 +78,50 @@ def verified_v23_predecessor(policy,*,root,registry_root,trust,directory):
         raise PermissionError('previous Gold registration unverified')
     verify_v23_package(base,source,prior,trust=trust)
     verify_v23_package(base,target,p,trust=trust)
-    # A code-only correction may reuse the V2.3 namespace only when its
-    # persistent storage implementation is unchanged on both releases.
+    verify_v23_storage(source,target,p,trust=trust)
+    return prior
+
+
+def verify_v23_storage(source,target,policy,*,trust):
+    """Run only after both complete inventories and predecessor proof pass.
+
+    Keep byte equality for ordinary transitions. Like verify_journal_classes,
+    bind the reviewed storage change to both exact inventories. Never accept
+    another patch on the strength of a matching schema alone.
+    """
+    from gold_release_registry import bounded
+    reviewed=policy['commit']=='7371e0b2b916e89dcee798f564cda7425cc99cae'
+    pins={
+        'demo_execution.py':(
+            'a84dfae70700bf0dfa07ebef71fb2d47a3f5d7e66645ca78705cee67475ec3aa',
+            '64de06eb38f5015df36fa27e9f425f4eb7bdbb7a587601b9bf84a1b6331ffcef'),
+        'execution_contract.py':(
+            'ead7f491157c8b2a2108e8d3fce44a288250eed12cede391871b5af9e5dbb504',
+            '4a65deda75c628129543cb2701be8c0f83a0bfd1cfe0f9653d99eca97a75d64a'),
+        'live_tape.py':(
+            '5eb23bb536116b642467d1754b66e8ac752e619d6f0e898a2976c6ceea943a9d',
+            '453e8a07ca3390c006a4f39e5771ad7dfa47bd5bb7f17a730962a4449f814f87'),
+    }
+    if reviewed:
+        expected=dict(commit='8dba959092757c91bb559074d7610131d553ebad',
+            manifest_sha256='056877831aaa793a9b782a98927fc0f9ac3fbfe10c9bdb2e51d5e97ae1cb00e8',
+            admin_commit='41a7e4f8fd57a4086e3f42fecd05e93e3edd5afd',
+            admin_manifest_sha256='a7586bd379d44d14d726847081320e3375bde9bf9ad8ddbbbe4804ff1ae7786b',
+            sequence=1797367527)
+        if (policy.get('predecessor')!=expected or policy['version']!=4
+                or policy['environment']!='demo' or policy['symbol']!='XAUTUSD'
+                or policy['manifest_sha256']!='013c91c59d96639080ba2c7ff5a654ece18dd0f7a2794966787541ee8d9b0742'
+                or policy['configuration_sha256']!='8af0b7766e188128553668b85ee1605fda238b4a7a8440e4b901ba96855dc309'):
+            raise PermissionError('unreviewed V1.0.4 storage transition')
     for name in ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py'):
         rel='research/gold_v23/'+name
-        if bounded(source/rel,2097152,trust)!=bounded(target/rel,2097152,trust):
+        before=bounded(source/rel,2097152,trust)
+        after=bounded(target/rel,2097152,trust)
+        if reviewed and name in pins:
+            if (sha(before),sha(after))!=pins[name]:
+                raise PermissionError('unreviewed storage pair: '+name)
+        elif before!=after:
             raise PermissionError('V2.3 persistent storage code differs: '+name)
-    return prior
 
 
 def verify_pair(*,root,policy,report,trust,directory):
