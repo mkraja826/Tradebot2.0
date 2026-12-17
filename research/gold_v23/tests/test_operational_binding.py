@@ -98,6 +98,63 @@ class BindingTests(unittest.TestCase):
             stop_order_type=kind,stop_trigger_method="mark_price",stop_price=str(px))
     def runtime(self,path,adapter=None):
         return op.Runtime(self.root,self.j,self.collector,self.registry,self.config,path,clock=lambda:self.b.now,adapter=adapter)
+    def test_compact_open_requires_matching_margined_evidence(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        row=dict(self.b.rows[0],user_id=self.b.account,product_symbol="XAUTUSD")
+        self.b.rows=dict(size=q,entry_price=str(p.entry))
+        with patch.object(self.b,"margined_positions",create=True,return_value=[row]) as details:
+            obs=self.collector.collect(seed=seed,leverage=20)
+            self.assertIsNotNone(obs.snapshot,obs.warnings)
+            self.assertTrue(obs.snapshot.protected())
+            self.assertEqual(details.call_count,2)
+            self.assertEqual(self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],"owned_open")
+            op.capture_protective_ids(self.j,obs.snapshot)
+            self.assertEqual(op.owned_seed(self.j)[0].protective_ids,(111,222))
+            self.assertFalse(bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now).flat())
+            for bad in ([],[row,row],*[ [dict(row,**change)] for change in
+                    (dict(user_id=9),dict(product_id=9),dict(product_symbol="other"),dict(size=-q),
+                     dict(entry_price="1"),dict(margin_mode="cross"),dict(created_at=None)) ]):
+                details.return_value=bad
+                self.assertIsNone(self.collector.collect(seed=seed,leverage=20).snapshot)
+            details.side_effect=[[row],[]]
+            self.assertIsNone(self.collector.collect(seed=seed,leverage=20).snapshot)
+        self.b.rows=dict(size=0,entry_price=None)
+        self.b.orders=[]
+        self.b.now+=2
+        current=bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now)
+        self.assertEqual(self.j.recognize_flat_closure(current,expected_entry_id=cid,now=self.b.now)["status"],
+                         "flat_attribution_unverified")
+        self.assertEqual(len(self.j.accounting_pending(now=self.b.now)),1)
+
+    def test_defer_missing_exit_requires_terminal_receipt_and_stable_flatness(self):
+        cid,p,q=self.prepare()
+        seed,_=op.owned_seed(self.j)
+        self.b.receipts[cid].update(user_id=self.b.account,product_symbol=self.scope.symbol)
+        # Authenticated exit exists but has no verified protective parent metadata.
+        self.b.receipts[999]=dict(id=999,product_id=777,user_id=self.b.account,product_symbol=self.scope.symbol,
+            side="sell",reduce_only=True,state="closed",size=q,unfilled_size=0)
+        self.b.fills.append(self.fill("exit",999,"sell",q,p.stop,.2,self.now+2,0))
+        self.b.rows=[];self.b.orders=[];self.b.now+=1
+        def collect():
+            return self.collector.collect(seed=seed,leverage=20,defer_exit_history=True)
+        with patch.object(self.b,"positions",side_effect=[[],[dict(product_id=777,size=q)]]):
+            self.assertIsNone(collect().snapshot)
+        with patch.object(self.b,"active_orders_page",side_effect=[dict(result=[],meta={}),dict(result=[dict(product_id=777,id=1)],meta={})]):
+            self.assertIsNone(collect().snapshot)
+        self.b.receipts[cid]["state"]="pending"
+        self.assertIsNone(collect().snapshot)
+        self.assertTrue(self.j.report()["pending"])
+        self.b.receipts[cid]["state"]="closed"
+        obs=collect()
+        self.assertIsNotNone(obs.snapshot,obs.warnings)
+        self.assertTrue(obs.snapshot.flat())
+        self.assertFalse(obs.fill_chain_complete)
+        self.assertIsNone(obs.close)
+        self.assertEqual(self.j.observe(obs.snapshot,obs.entry,now=self.b.now)["status"],"flat_attribution_unverified")
+        self.assertIsNone(self.j.report()["owner"])
+        self.assertEqual(len(self.j.accounting_pending(now=self.b.now)),1)
+
     def test_repeated_flatness_verification_without_history(self):
         with patch.object(self.b,"positions",wraps=self.b.positions) as pos, patch.object(self.b,"active_orders_page",wraps=self.b.active_orders_page) as orders, patch.object(self.b,"fills_page",side_effect=AssertionError("history forbidden")), patch.object(self.b,"order",side_effect=AssertionError("history forbidden")):
             result=bo.verify_current_flatness(self.b,self.scope,clock=lambda:self.b.now)

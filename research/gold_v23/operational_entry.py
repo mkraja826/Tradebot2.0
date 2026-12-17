@@ -23,6 +23,7 @@ VERSION="gold-v23-operational.1"
 DATA_ROOT=Path("/var/lib/recover-trading/gold-v23-execution")
 CONFIG_PATH=Path("/etc/recover-trading/gold-v23-runtime.json")
 STATUS_PATH=Path("/var/lib/recover-trading/gold-v2-mark-execution/mark_execution_status.json")
+MACRO_PATH=STATUS_PATH.with_name("v23-public-macro.json")
 MANIFEST_NAME="gold-v23-runtime-manifest.json"
 BASE_COMMIT="f06fcbc5920dce1a34ddff94bbccb153be89ec6b"
 BASE_MANIFEST="46662372c062b7142c5a708231a415c69e4b9bfa726191a2480029d45bf1ecd7"
@@ -163,7 +164,7 @@ def main(argv=None):
         from .operational_runtime import Runtime
         from recover_trading.gold_v2_entry_hours import entry_pause_reason
         from .live_context import Context,PublishedContext
-        published=PublishedContext(DATA_ROOT/"v23-public-macro.json")
+        published=PublishedContext(MACRO_PATH)
         runtime=Runtime(journal,collector,market,registry,model,context=Context(market,macro_source=published),transport=LegacyDemoTransport(broker,scope),gate=gate,enabled=True,entry_calendar=entry_pause_reason,recovery_factory=lambda:DeltaDemo(key,secret))
         runtime.release_identity=identity
         stop=threading.Event()

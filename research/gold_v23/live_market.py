@@ -119,6 +119,11 @@ class LiveMarket:
         if self.tape is not None:
             try:ordered=self.tape.attach(ordered,contract_units=number(p["contract_value"]))
             except Exception:warnings.append(warn("trade_tape_read_warning"))
+        if self.tape is not None:
+            try:
+                from .tape_continuity import supplement
+                ordered=supplement(ordered,self.scope,number(p["contract_value"]))
+            except Exception:warnings.append(warn("public_tape_read_warning"))
         complete=len(ordered)==count and all(b.prints is not None for b in ordered)
         if not complete:warnings.append(warn("complete_trade_tape_unavailable"))
         return Frame(ordered,boundary,observed,tuple(warnings),trade_tape_complete=complete)

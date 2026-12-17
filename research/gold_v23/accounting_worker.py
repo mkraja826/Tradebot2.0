@@ -5,6 +5,20 @@ from . import broker_observation as bo
 from .historical_recovery import QueryBudget, recover_trade
 from .execution_contract import Scope
 
+def funding_identity(row):
+    from uuid import UUID
+    if row.get("uuid") is not None:
+        value=UUID(row["uuid"])
+        if value.int==0 or row["uuid"].lower() not in (str(value),value.hex):
+            raise ValueError("invalid_funding_uuid")
+        if row.get("id") is not None and bo.integer(row["id"])<=0:
+            raise ValueError("invalid_funding_id")
+        return str(value)
+    n=bo.integer(row["id"])
+    if n<=0:raise ValueError("invalid_funding_id")
+    return n
+
+
 def read_funding(broker,scope,cid,backlog,recovered,*,budget):
     from recover_trading.broker import DeltaDemo, DEMO_API
     if type(broker) is not DeltaDemo or DEMO_API!=bo.DEMO_ENDPOINT or not isinstance(scope,Scope) or not scope.valid():
@@ -34,8 +48,8 @@ def read_funding(broker,scope,cid,backlog,recovered,*,budget):
         if not isinstance(page["result"],list) or not isinstance(page["meta"],dict) or len(page["result"])>100:
             raise ValueError("invalid_funding_page")
         for row in page["result"]:
-            rid=bo.integer(row["id"]);at=bo.stamp(row["created_at"])
-            if rid<=0 or rid in ids:raise ValueError("duplicate_funding_row")
+            rid=funding_identity(row);at=bo.stamp(row["created_at"])
+            if rid in ids:raise ValueError("duplicate_funding_row")
             ids.add(rid)
             if (row["transaction_type"]!="funding" or bo.integer(row["asset_id"])!=asset
                 or row["asset_symbol"]!="USD" or not anchor<=at<=end
@@ -63,12 +77,23 @@ class RecoveryWorker:
             raise ValueError("invalid_recovery_worker")
         self.journal=journal;self.factory=broker_factory;self.clock=clock
         self.poll_seconds=poll_seconds;self.lock=threading.Lock()
+        self.next_discovery=0
+        self.discovery_index=0
 
     def step(self):
         if not self.lock.acquire(blocking=False):return "accounting_worker_busy"
         try:
             now=int(self.clock())
             pending=self.journal.accounting_pending(now=now)
+            if not pending and now>=self.next_discovery:
+                from .legacy_accounting import candidates,discover
+                self.next_discovery=now+900
+                legacy=list(candidates(self.journal))
+                if legacy:
+                    candidate=legacy[self.discovery_index%len(legacy)]
+                    self.discovery_index+=1
+                    if discover(self.journal,self.factory(),candidate,now,QueryBudget()):
+                        return "accounting_legacy_discovered"
             if not pending:return "accounting_idle"
             cid,backlog=pending[0]
             # Atomic durable retry reservation, before any network calls.

@@ -73,6 +73,26 @@ def position_rows(raw,pid):
         raise ValueError("invalid_positions")
     return rows
 
+def scoped_positions(broker,scope):
+    """Delta real-time size and price must agree with a fully identified open row."""
+    pid=scope.product_id
+    raw=broker.positions(pid)
+    if type(raw) is not dict or set(raw)!={"size","entry_price"} or not integer(raw["size"]):
+        return position_rows(raw,pid)
+    # The margined endpoint can lag. Never use it alone to infer exposure or flatness.
+    details=broker.margined_positions(pid)
+    if not isinstance(details,list) or len(details)!=1:
+        raise ValueError("invalid_positions")
+    row=position_rows(details,pid)[0]
+    if str(row.get("user_id"))!=scope.account_id:
+        raise ValueError("wrong_account")
+    if (row.get("product_symbol")!=scope.symbol or row.get("symbol",scope.symbol)!=scope.symbol
+            or row.get("margin_mode")!="isolated" or integer(row["size"])!=integer(raw["size"])
+            or dec(row["entry_price"])!=dec(raw["entry_price"]) or dec(raw["entry_price"])<=0
+            or stamp(row["created_at"])<=0):
+        raise ValueError("position_lineage_mismatch")
+    return details
+
 def page(fetch,pid,limit=5):
     rows=[];cursor=None;seen=set()
     for _ in range(limit):
@@ -472,7 +492,7 @@ def read_current_exposure(broker, scope, *, clock=time.time):
         or product.get("quoting_asset",{}).get("symbol")!="USD"
         or product.get("notional_type")!="vanilla"):
         raise ValueError("unsupported_product")
-    rows=position_rows(broker.positions(scope.product_id),scope.product_id)
+    rows=scoped_positions(broker,scope)
     live=[r for r in rows if integer(r["size"])]
     if len(live)>1:raise ValueError("multiple_positions")
     if live and live[0].get("margin_mode")!="isolated":
@@ -528,10 +548,10 @@ class Collector:
         if type(broker) is not DeltaDemo or DEMO_API!=DEMO_ENDPOINT or not isinstance(scope,Scope) or not scope.valid():
             raise ValueError("demo_client_scope_required")
         self.broker=broker;self.scope=scope;self.clock=clock
-    def collect(self,*,seed=None,leverage=None,funding_paid=None,pending_reduction=None):
+    def collect(self,*,seed=None,leverage=None,funding_paid=None,pending_reduction=None,defer_exit_history=False):
         # leverage/funding must be supplied from independently checked
         # venue evidence; do not silently assume 20x or zero funding.
-        try:return self._collect(seed,leverage,funding_paid,pending_reduction)
+        try:return self._collect(seed,leverage,funding_paid,pending_reduction,defer_exit_history)
         except Exception as exc:
             diagnostic = warn("broker_evidence_unavailable")
             diagnostic["error_type"] = type(exc).__name__
@@ -544,7 +564,7 @@ class Collector:
             if broker_error is not None and isinstance(exc, broker_error):
                 diagnostic.update(broker_module.error_detail(exc))
             return Observation(None,None,None,None,(diagnostic,))
-    def _collect(self,seed,leverage,funding_paid,pending_reduction):
+    def _collect(self,seed,leverage,funding_paid,pending_reduction,defer_exit_history=False):
         from recover_trading.broker import DeltaDemo,DEMO_API
         b=self.broker;s=self.scope;pid=s.product_id
         if type(b) is not DeltaDemo or DEMO_API!=DEMO_ENDPOINT:raise ValueError("demo_endpoint_changed")
@@ -560,7 +580,7 @@ class Collector:
         equity=number(wallet["meta"]["net_equity"]);available=number(w[0]["available_balance"])
         tick=number(p["tick_size"]);units=number(p["contract_value"])
         if leverage is None:raise ValueError("leverage_evidence_required")
-        rows=position_rows(b.positions(pid),pid)
+        rows=scoped_positions(b,s)
         live=[r for r in rows if integer(r["size"])]
         if len(live)>1:raise ValueError("multiple_positions")
         pos=live[0] if live else None
@@ -663,6 +683,14 @@ class Collector:
                     "incomplete_order_history",
                     "incomplete_fill_history",
                 )
+                # The operational journal can defer an unseen exit to its accounting
+                # worker. Never assign that fill, or release an unresolved entry.
+                # Both exposure reads, wallet, order and quote checks still apply.
+                if (defer_exit_history is True and str(exc)=="unattributed_fill"
+                        and verified_entry is not None and verified_entry.terminal and verified_entry.filled>0
+                        and str(entry.get("user_id"))==s.account_id and entry.get("product_symbol")==s.symbol
+                        and not seed.reduction_clients and not seed.protective_ids and not pending_reduction):
+                    historical_missing=True
                 if q or orders or not historical_missing:
                     raise
 
@@ -678,7 +706,7 @@ class Collector:
             # Never synthesize an entry ID for someone else's position.
             return Observation(None,None,None,None,(warn("unowned_broker_position"),))
         # A second exposure read detects obvious races; not an atomic venue snapshot.
-        again=position_rows(b.positions(pid),pid)
+        again=scoped_positions(b,s)
         def position_identity(rs):
             if not isinstance(rs,list):raise ValueError("invalid_positions")
             return sorted((integer(r["product_id"]),integer(r["size"]),str(r.get("entry_price")),str(r.get("created_at")),str(r.get("margin_mode"))) for r in rs)

@@ -139,7 +139,8 @@ class Runtime:
             out["macro_context"]=ctx["macro_context"]
             if obs is None:
                 lev=self.market.leverage()
-                obs=self.collector.collect(seed=seed,leverage=lev,funding_paid=funding,pending_reduction=pending)
+                obs=self.collector.collect(seed=seed,leverage=lev,funding_paid=funding,pending_reduction=pending,
+                    defer_exit_history=bool(seed and owner and not owner["entry_terminal"] and owner["entry_id"]==seed.client_id))
             warnings.extend(obs.warnings)
             if obs.snapshot is None:return out|dict(status="broker_read_retry")
             s=obs.snapshot;now=int(self.clock())
@@ -179,7 +180,11 @@ class Runtime:
             if macro is not None:macro=replace(macro,as_of=now)
             if not frame.bars:return out|dict(status="market_read_retry")
             out["market"]["closes"]=[[b.end,b.close] for b in frame.bars[-96:]]
-            out["engine_version"]="Gold V1.0.4"
+            out["engine_version"]="Gold V1.0.5"
+            try:
+                from .tape_continuity import estimate
+                out["market"]["estimated_candle_vwap"]=estimate(frame.bars)
+            except Exception:warnings.append(warning("candle_estimate_unavailable"))
             if not s.valid(self.journal.scope,now):return out|dict(status="quote_read_retry")
             if observed["status"]=="owned_open":
                 if obs.fill_chain_complete and observed.get("protected"):op.capture_protective_ids(self.journal,s)
@@ -267,7 +272,8 @@ class Runtime:
             self._leased=True
             import threading,asyncio
             tape_stop=threading.Event();tape_thread=None
-            if self.market.tape is not None:
+            from .tape_continuity import external_ready
+            if self.market.tape is not None and not external_ready(self.journal.scope):
                 from .live_tape import observe as observe_tape
                 def collect_tape():
                     try:asyncio.run(observe_tape(self.market.tape,tape_stop))
