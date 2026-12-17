@@ -46,7 +46,22 @@ class BoundedReader:
     def order(self, cid):
         return self.budget.call(self.broker.order,cid)
     def fills_page(self, pid, cursor, **kw):
-        return self.budget.call(self.broker.fills_page,pid,cursor,**kw)
+        # The frozen demo client predates the upper-bound keyword. Bind
+        # before I/O so an exception during a real read cannot cause a retry.
+        from inspect import signature
+        fn=self.broker.fills_page
+        try:
+            signature(fn).bind(pid,cursor,**kw)
+        except TypeError:
+            if set(kw)!={"start_time_us","end_time_us"}:raise
+            start,end=kw["start_time_us"],kw["end_time_us"]
+            if type(start) is not int or type(end) is not int or not 0<start<end:
+                raise ValueError("invalid_accounting_window")
+            params={"product_ids":str(pid),"page_size":50,"start_time":start,"end_time":end}
+            if cursor:params["after"]=cursor
+            return self.budget.call(self.broker._request,"GET","/v2/fills",
+                                    params=params,auth=True,envelope=True)
+        return self.budget.call(fn,pid,cursor,**kw)
     def _request(self, method, path, **kw):
         if method!="GET" or kw.get("auth") is not True or not path.startswith("/v2/orders/"):
             raise ValueError("historical_read_only_required")

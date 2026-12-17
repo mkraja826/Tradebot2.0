@@ -65,11 +65,14 @@ class Journal:
         with closing(self.connect(True)) as db:
             self.state(db)
             rows=[]
-            for (raw,) in db.execute("SELECT payload FROM closed ORDER BY rowid"):
-                row=sh.loads(raw);b=row.get("accounting_backlog")
-                if b and b["status"]=="pending" and b["next_retry_at"]<=now:
-                    rows.append((row["entry_id"],b))
-                    if len(rows)>=limit:break
+            for cid,raw in db.execute("SELECT entry_id,payload FROM closed ORDER BY rowid"):
+                try:
+                    row=sh.loads(raw);b=row.get("accounting_backlog")
+                    if b and row["entry_id"]==cid and b["status"]=="pending" and b["next_retry_at"]<=now:
+                        rows.append((cid,b))
+                        if len(rows)>=limit:break
+                except (ValueError,KeyError,TypeError,AttributeError,OverflowError,RecursionError):
+                    continue
             return tuple(rows)
     def accounting_retry(self,cid,*,now):
         with closing(self.connect()) as db,db:
@@ -155,11 +158,22 @@ class Journal:
                         row["learning_warning"]="recovered_episode_unavailable"
             db.execute("UPDATE closed SET payload=? WHERE entry_id=?",(sh.dumps(row),cid))
             return result("accounting_resolved" if b["status"]=="resolved" else "accounting_funding_pending")
-    def recovery_memory(self):
+    def recovery_memory(self,warnings=None):
+        reviews=[]
         with closing(self.connect(True)) as db:
             self.state(db)
-            reviews=tuple(r["review"] for (raw,) in db.execute("SELECT payload FROM closed ORDER BY rowid")
-                          if (r:=sh.loads(raw)).get("review") is not None)
+            for cid,raw in db.execute("SELECT entry_id,payload FROM closed ORDER BY rowid"):
+                try:
+                    row=sh.loads(raw);review=row.get("review")
+                    if review is None:continue
+                    if (not lr.valid_review(review) or review.trade_id!=cid or row["entry_id"]!=cid
+                        or review.setup.family!=row["family"] or not equal(review.net_usd,row["net_usd"])
+                        or (row["status"]!="closed" and (row.get("accounting_backlog") or {}).get("status")!="resolved")):
+                        raise ValueError("invalid_closed_review")
+                    reviews.append(review)
+                except (ValueError,KeyError,TypeError,AttributeError,OverflowError,RecursionError):
+                    if warnings is not None and warning("invalid_closed_review") not in warnings:
+                        warnings.append(warning("invalid_closed_review"))
         return lr.Memory(tuple(sorted(reviews,key=lambda x:(x.closed_at,x.trade_id))))
     def signal_ids(self,boundary,key):
         # Only the originating strategy's revision can change a signal.
@@ -187,7 +201,7 @@ class Journal:
         for x in memory.reviews:
             if x.closed_at<=f.as_of:combined[x.trade_id]=x
             else:warnings.append(warning("future_recovery_record_ignored"))
-        for x in self.recovery_memory().reviews:
+        for x in self.recovery_memory(warnings).reviews:
             if x.closed_at>f.as_of:
                 warnings.append(warning("future_recovery_record_ignored"));continue
             if x.trade_id in combined and combined[x.trade_id]!=x:warnings.append(warning("conflicting_external_recovery_record"))

@@ -64,11 +64,16 @@ class LegacyDemoTransport:
     def dispatch(self,journal,cid,*,snapshot,now,modes,enabled=False):
         if enabled is not True:return dict(status="execution_disabled",execution_effect="none")
         if journal.scope!=self.scope:raise ValueError("journal_transport_scope_mismatch")
-        # The journal reserves attempts durably before this closure is called.
-        # Authentication/product failure is conservatively an unknown attempt;
-        # there is never an automatic retry.
+        # Read-only failures leave the reservation unattempted. The journal
+        # still serializes the write and retains genuinely ambiguous sends.
+        from time import monotonic
+        started=monotonic()
+        try:
+            self.account_product_check()
+        except Exception:
+            return dict(status="broker_preflight_failed",execution_effect="none",transport_attempted=False)
+        now+=int(monotonic()-started)
         def send(req):
             check_wire(req,self.scope.product_id)
-            self.account_product_check()
             return self._broker._request(req["method"],req["path"],payload=req["payload"],auth=True)
         return journal.dispatch(cid,send,enabled=True,snapshot=snapshot,now=now,modes=modes)

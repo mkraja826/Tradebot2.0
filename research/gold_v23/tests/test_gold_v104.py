@@ -157,3 +157,85 @@ class TapeRetentionTests(unittest.TestCase):
             with closing(tape.connect(True)) as db:
                 self.assertEqual(db.execute("SELECT trade_us FROM prints").fetchall(),[(start*6,)])
                 self.assertEqual(db.execute("SELECT start_us FROM sessions").fetchone()[0],start*2)
+
+
+class FinalAcceptance(unittest.TestCase):
+    def setUp(self):
+        import test_demo_execution
+        self.fx=test_demo_execution.BridgeTests()
+        self.fx.setUp()
+        self.addCleanup(self.fx.doCleanups)
+
+    def test_frozen_client_preserves_both_bounds_and_cursor(self):
+        from research.gold_v23.historical_recovery import BoundedReader,QueryBudget
+        from unittest.mock import Mock
+        class Frozen:
+            _request=Mock(return_value={"result":[]})
+            def fills_page(self,product_id,after=None,*,start_time_us=None):
+                raise AssertionError("unbounded")
+        b=Frozen();budget=QueryBudget(max_requests=1)
+        r=BoundedReader(b,budget)
+        r.fills_page(777,"cursor",start_time_us=1000000,end_time_us=2111111)
+        b._request.assert_called_once_with("GET","/v2/fills",auth=True,envelope=True,
+            params={"product_ids":"777","page_size":50,"start_time":1000000,
+                    "end_time":2111111,"after":"cursor"})
+        self.assertEqual(budget.remaining,0)
+
+    def test_read_type_error_does_not_issue_second_call(self):
+        from research.gold_v23.historical_recovery import BoundedReader,QueryBudget
+        from unittest.mock import Mock
+        b=Mock();b.fills_page.side_effect=TypeError("read")
+        with self.assertRaises(TypeError):
+            BoundedReader(b,QueryBudget()).fills_page(777,None,start_time_us=1,end_time_us=2)
+        b._request.assert_not_called()
+        self.assertEqual(b.fills_page.call_count,1)
+
+    def test_confirmed_swing_can_qualify_both_sides(self):
+        from types import SimpleNamespace as N
+        from research.gold_v23 import backtest_features as bf,swing_continuation as sw
+        for s in (1,-1):
+            adapter=bf.NativeAdapter()
+            x=N(atr=1,ema9=100-s,ema21=100-2*s,adx5=26,prior_macd=s,macd=2*s,
+                pivots=[(1,s,100-3*s),(2,-s,100-6*s),(3,s,100-.5*s)])
+            adapter.context=lambda bars:x
+            adapter.available=lambda *args:True
+            adapter.regime=lambda *args:"trend"
+            bars=[N(close=100-s,low=98,high=102),N(close=100)]
+            c=N(half_spread_bps=1)
+            self.assertFalse(adapter.signals(sw.FAMILY,bars,c))
+            x.pivots.append((4,-s,100-3*s))
+            setup=next(z.setup for z in adapter.signals(sw.FAMILY,bars,c) if z.setup.side==s)
+            self.assertEqual(setup.swing_revision,4)
+            p=sw.plan(setup,tick=.01,contract_units=.001,risk_budget_usd=10,
+                      max_contracts=10000,costs_per_unit=.3)
+            self.assertIsNotNone(p)
+            self.assertAlmostEqual(p.stop,100-3.3*s)
+            self.assertAlmostEqual(p.target,100+7.75*s)
+
+    def test_preflight_failure_and_ambiguous_write_are_distinct(self):
+        from research.gold_v23.legacy_demo_transport import LegacyDemoTransport
+        from unittest.mock import Mock
+        fx=self.fx;j=fx.journal();snap=fx.flat();cid=fx.propose(j)["command_id"]
+        t=object.__new__(LegacyDemoTransport);t.scope=fx.scope;t._broker=Mock()
+        t.account_product_check=Mock(side_effect=[TimeoutError(),None,None])
+        t._broker._request.side_effect=TimeoutError()
+        def go():
+            return t.dispatch(fx.journal(),cid,snapshot=snap,now=snap.at,modes=fx.modes,enabled=True)
+        self.assertFalse(go()["transport_attempted"])
+        t._broker._request.assert_not_called()
+        self.assertEqual(go()["status"],"unknown")
+        self.assertEqual(go()["status"],"already_recorded_or_missing")
+        self.assertEqual(t._broker._request.call_count,1)
+
+    def test_invalid_history_cannot_block_flat_or_unlock_pending(self):
+        from contextlib import closing
+        fx=self.fx;j=fx.journal()
+        with closing(j.connect()) as db,db:
+            db.execute("INSERT INTO closed VALUES(?,?)",("a"*32,"{"))
+            db.execute("INSERT INTO closed VALUES(?,?)",("b"*32,'{"review":42}'))
+        warnings=[]
+        self.assertEqual(j.recovery_memory(warnings).reviews,())
+        self.assertTrue(warnings)
+        self.assertEqual(j.accounting_pending(now=fx.flat().at),())
+        self.assertEqual(fx.propose(j)["status"],"prepared")
+        self.assertEqual(fx.propose(fx.journal())["status"],"duplicate_signal")

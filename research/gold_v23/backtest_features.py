@@ -206,12 +206,14 @@ class NativeAdapter:
                 impulses=[p for p in x.pivots if p[1]==s]
                 if len(impulses)>=2:
                     old,cur=impulses[-2:]
-                    before=[p for p in x.pivots if p[1]==-s and p[0]<old[0]]
+                    after=[p for p in x.pivots if p[1]==-s and p[0]>cur[0]]
                     middle=[p for p in x.pivots if p[1]==-s and old[0]<p[0]<cur[0]]
-                    if before and middle:
-                        retr=middle[-1][2];projection=cur[2]+s*1.5*abs(cur[2]-retr)
+                    if middle and after:
+                        # Project the completed impulse. The more recent
+                        # confirmed pullback defines invalidation and identity.
+                        retr=after[-1][2];projection=cur[2]+s*1.5*abs(cur[2]-middle[-1][2])
                         setup=sw.SwingSetup(s,b.close,a,x.ema9,x.ema21,x.adx5,x.prior_macd,x.macd,
-                            prev.close,b.close,old[2],before[-1][2],cur[2],retr,projection,cur[0])
+                            prev.close,b.close,old[2],middle[-1][2],cur[2],retr,projection,after[-1][0])
             elif family==sb.FAMILY:
                 # Direct breakout variant; retest support remains native policy.
                 setup=sb.BreakoutSetup(s,b.close,lo,hi,a,x.prior_atr,prev.close,
