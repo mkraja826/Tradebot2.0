@@ -10,7 +10,7 @@ from math import sqrt
 from . import (trend_pullback as tp,swing_continuation as sw,structure_breakout as sb,
     volatility_expansion as ve,vwap_mean_reversion as vw,opening_range_breakout as orb)
 from .contracts import MarketUpdate,Decision
-from .historical_backtest import Bar,Signal,STEP
+from .historical_backtest import Bar,Signal,STEP,valid_bar
 from .market_features import Features,classify
 
 def ema(xs,n):
@@ -66,13 +66,18 @@ def pivots(bars):
     return out
 
 def vwap_at(bars,anchor,boundary):
-    if anchor>=boundary:return None
-    if bars[-1].prints is None and boundary==bars[-1].end:return None
-    part=[b for b in bars if anchor<=b.start and b.end<=boundary]
-    if len(part)!=(boundary-anchor)//STEP or not part or part[0].start!=anchor or part[-1].end!=boundary:
+    """Compute only from a complete, ordered, causal window of actual prints."""
+    if (type(anchor) is not int or type(boundary) is not int
+        or not 0<=anchor<boundary or anchor%STEP or boundary%STEP):
         return None
-    if any(b.prints is None for b in part):return None
+    part=[b for b in bars if anchor<=b.start and b.end<=boundary]
+    if len(part)!=(boundary-anchor)//STEP or not part:
+        return None
+    for i,b in enumerate(part):
+        if b.start!=anchor+i*STEP or not valid_bar(b) or b.prints is None:
+            return None
     return vw.from_trades((t for b in part for t in b.prints),anchor=anchor,boundary=boundary)
+
 
 def orb_windows(end):
     day=datetime.fromtimestamp(end,timezone.utc).date()
@@ -87,20 +92,20 @@ class Context:
     atr:float
     prior_atr:float
     adx5:float
-    adx15:float
+    adx15:float|None
     rsi:float
     prior_rsi:float
     ema9:float
     ema21:float
     prior_ema9:float
-    hourly20:float
-    hourly50:float
-    mid_direction:int
+    hourly20:float|None
+    hourly50:float|None
+    mid_direction:int|None
     macd:float
     prior_macd:float
-    width:float
-    prior_width:float
-    percentile:float
+    width:float|None
+    prior_width:float|None
+    percentile:float|None
     squeeze:int
     contraction_streak:int
     pivots:tuple
@@ -117,25 +122,24 @@ class NativeAdapter:
         # identity is safe because runner passes the same tuple per scan;
         # do not reuse cache across different histories ending at same timestamp.
         if bars is self.cached_history:return self.cached_context
-        self.cached_history=bars;self.cached_context=None
-        if len(bars)<640:return None
+        self.cached_history=bars;self.cached_context=None;self._session_vwaps={}
+        if len(bars)<28:return None
         h=grouped(bars,3600);m=grouped(bars,900)
-        if len(h)<50 or len(m)<28:return None
         atr,adx,rsi,e9,e21,macd=indicators(bars)
-        ma,md,_,m9,m21,_=indicators(m)
+        ma,md,_,m9,m21,_=indicators(m) if len(m)>=28 else (None,[None],None,None,None,None)
         hc=[x.close for x in h]
-        h20=ema(hc,20)[-1];h50=ema(hc,50)[-1]
-        mid=1 if m9[-1]>m21[-1] else -1 if m9[-1]<m21[-1] else 0
+        h20=ema(hc,20)[-1] if len(h)>=20 else None;h50=ema(hc,50)[-1] if len(h)>=50 else None
+        mid=None if m9 is None else 1 if m9[-1]>m21[-1] else -1 if m9[-1]<m21[-1] else 0
         closes=[b.close for b in bars]
         def width(i):
             window=closes[i-19:i+1];mean=sum(window)/20
             return 4*sqrt(sum((v-mean)**2 for v in window)/20)
-        widths=[width(i) for i in range(len(closes)-84,len(closes))]
-        if min(widths[-2:],default=0)<=0 or min(atr[-2:])<=0:return None
+        widths=[width(i) for i in range(max(19,len(closes)-84),len(closes))]
+        if min(atr[-2:])<=0:return None
         def percentile(i):
             prior=widths[max(0,i-60):i]
             return 100*sum(x<=widths[i] for x in prior)/len(prior)
-        ix=len(widths)-2;perc=percentile(ix);squeeze=0
+        ix=len(widths)-2;perc=percentile(ix) if ix>=60 and min(widths[-2:])>0 else None;squeeze=0
         while ix>=60 and percentile(ix)<=25:
             squeeze+=1;ix-=1
         contraction=0
@@ -145,15 +149,23 @@ class NativeAdapter:
         end=bars[-1].end;anchor=(end-1)//86400*86400
         v=vwap_at(bars,anchor,end);pv=vwap_at(bars,anchor,end-STEP)
         self.cached_context=Context(atr[-1],atr[-2],adx[-1],md[-1],rsi[-1],rsi[-2],
-            e9[-1],e21[-1],e9[-2],h20,h50,mid,macd[-1],macd[-2],widths[-1],widths[-2],
+            e9[-1],e21[-1],e9[-2],h20,h50,mid,macd[-1],macd[-2],widths[-1] or None,widths[-2] or None,
             perc,squeeze,contraction,tuple(pivots(bars[-120:-1])),v,pv,orb_windows(end))
         return self.cached_context
+    def session_vwap(self,bars,window):
+        self.context(bars)
+        if window.start not in self._session_vwaps:
+            self._session_vwaps[window.start]=vwap_at(bars,window.start,bars[-1].end)
+        return self._session_vwaps[window.start]
     def available(self,family,bars):
         x=self.context(bars)
         if x is None:return False
+        if family==tp.FAMILY:return x.hourly50 is not None and x.adx15 is not None
+        if family==sw.FAMILY:return len(bars)>=35
+        if family==ve.FAMILY:return x.percentile is not None and len(bars)>=103
         if family==vw.FAMILY:return x.vwap is not None and x.prior_vwap is not None
         if family==orb.FAMILY:return any(w.range_end<=bars[-1].end<w.entry_cutoff
-            and vwap_at(bars,w.start,bars[-1].end) is not None for w in x.windows)
+            and self.session_vwap(bars,w) is not None for w in x.windows)
         return True
     def spread(self,b,c):return b.close*2*c.half_spread_bps/10000
     def features(self,bars,c):
@@ -167,15 +179,18 @@ class NativeAdapter:
             bandwidth=x.width,prior_bandwidth=x.prior_width,compression_percentile=x.percentile,
             vwap=x.vwap.value if x.vwap else None,prior_vwap=x.prior_vwap.value if x.prior_vwap else None,
             sessions=x.windows,session_vwaps=tuple((w,v.value) for w in x.windows
-                if (v:=vwap_at(bars,w.start,b.end)) is not None))
+                if (v:=self.session_vwap(bars,w)) is not None))
         # sessions may contain multiple dates for one family in edge cases;
         # windows are at most 3h long and do not overlap same session name.
         return f
     def regime(self,bars,x,c):
-        return classify(self.features(bars,c)).primary
+        if getattr(self,"_regime_key",None)!=(id(bars),c) or self._regime_bars is not bars:
+            self._regime=classify(self.features(bars,c)).primary
+            self._regime_key=(id(bars),c);self._regime_bars=bars
+        return self._regime
     def signals(self,family,bars,c):
         x=self.context(bars)
-        if x is None:return ()
+        if x is None or not self.available(family,bars):return ()
         b=bars[-1];prev=bars[-2];a=x.atr;spread=self.spread(b,c)
         regime=self.regime(bars,x,c);out=[]
         prior=bars[-13:-1];lo=min(z.low for z in prior);hi=max(z.high for z in prior)
@@ -212,7 +227,7 @@ class NativeAdapter:
             elif family==orb.FAMILY:
                 for w in x.windows:
                     if not w.range_end<=b.end<w.entry_cutoff:continue
-                    v=vwap_at(bars,w.start,b.end)
+                    v=self.session_vwap(bars,w)
                     r=orb.opening_range(w,[bar5(z) for z in bars if w.start<=z.start and z.end<=w.range_end],as_of=b.end)
                     if v is not None and r is not None:
                         out.append(Signal(family,orb.OrbSetup(s,b.close,r,bar5(bars[-3]),bar5(prev),bar5(b),
@@ -235,7 +250,7 @@ class NativeAdapter:
         next_target=max(z.high for z in bars[-73:-1]) if s==1 else min(z.low for z in bars[-73:-1])
         if family==tp.FAMILY:
             m=MarketUpdate(mark,mark,atr,n,a.best_close,swing,next_target,
-                trend_aligned=x.mid_direction==s and s*(x.hourly20-x.hourly50)>0,
+                trend_aligned=x.hourly50 is not None and x.mid_direction==s and s*(x.hourly20-x.hourly50)>0,
                 structure_invalidated=s*(mark-a.signal.setup.pullback_extreme)<0,momentum_confirmed=s*x.macd>0,costs_per_unit=cost)
             return tp.manage(a.position,m,tick=c.tick)
         if family==sw.FAMILY:

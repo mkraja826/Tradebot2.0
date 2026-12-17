@@ -162,11 +162,17 @@ def main(argv=None):
         gate=EntryGate(args.entry_gate_commit,args.entry_gate_manifest)
         from .operational_runtime import Runtime
         from recover_trading.gold_v2_entry_hours import entry_pause_reason
-        runtime=Runtime(journal,collector,market,registry,model,transport=LegacyDemoTransport(broker,scope),gate=gate,enabled=True,entry_calendar=entry_pause_reason)
+        from .live_context import Context,PublishedContext
+        published=PublishedContext(DATA_ROOT/"v23-public-macro.json")
+        runtime=Runtime(journal,collector,market,registry,model,context=Context(market,macro_source=published),transport=LegacyDemoTransport(broker,scope),gate=gate,enabled=True,entry_calendar=entry_pause_reason,recovery_factory=lambda:DeltaDemo(key,secret))
         runtime.release_identity=identity
         stop=threading.Event()
         for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:stop.set())
-        runtime.run(stop,interval=args.interval,observe=publish_status)
+        try:
+            threading.Thread(target=published.run,args=(stop,),daemon=True,name="gold-public-macro").start()
+        except RuntimeError:published.failed=("worker_start",)
+        try:runtime.run(stop,interval=args.interval,observe=publish_status)
+        finally:stop.set()
         return 0
     except Exception as exc:
         print(json.dumps(dict(version=VERSION,status="runtime_not_started_or_stopped",error_type=type(exc).__name__,execution_effect="unverified" if args.execute_demo else "none")),flush=True)

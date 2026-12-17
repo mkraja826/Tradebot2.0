@@ -4,7 +4,7 @@ No credential construction, trade submission or account configuration. Candle
 volume never substitutes for complete trade prints. Historical gaps are reported
 without inventing candles; structurally valid volatility has no rejection threshold.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 import time
 from .broker_observation import number, integer, warn
@@ -42,6 +42,27 @@ class LiveMarket:
         if not 1<=value<=20:raise ValueError("unsupported_observed_leverage")
         return value
     def completed(self, *, count=720):
+        """One bounded fresh read for transient candle failures, never stale fallback."""
+        started=time.monotonic()
+        frame=self._completed_once(count=count)
+        retryable={"live_candle_product_read_failed","live_candle_exchange_read_failed",
+                   "live_candle_response_shape","live_candle_latest_completed_missing"}
+        if frame.bars or not retryable.intersection(w["code"] for w in frame.warnings):
+            return frame
+        # Never extend a slow read into an unbounded retry or mix candle windows.
+        now=int(self.clock())
+        if now//300*300!=frame.boundary or not 0<=now-frame.observed_at<=30:
+            return frame
+        if time.monotonic()-started>=5:
+            return Frame((),frame.boundary,frame.observed_at,frame.warnings+(warn("live_candle_retry_budget_spent"),))
+        second=self._completed_once(count=count)
+        if second.boundary!=frame.boundary or not 0<=second.observed_at-now<=30:
+            return Frame((),second.boundary,second.observed_at,
+                (warn("live_candle_retry_crossed_boundary"),warn("live_candles_retry_required")))
+        label="live_candle_retry_recovered" if second.bars else "live_candle_retry_exhausted"
+        return replace(second,warnings=second.warnings+(warn(label),))
+
+    def _completed_once(self, *, count=720):
         self._check()
         if type(count) is not int or not 64<=count<=2000:raise ValueError("invalid_candle_count")
         now=int(self.clock()); boundary=now//300*300; start=boundary-count*300

@@ -19,7 +19,7 @@ ASSETS={PAGE:("gold.html","text/html; charset=utf-8"),PAGE+".js":("gold.js","app
 def report(journal,*,start,end,as_of,family=None):
     validate_window(start,end,as_of,family=family)
     if not isinstance(journal,Journal):raise ValueError("journal_required")
-    warnings=[];rows=[];undated=0
+    warnings=[];rows=[];undated=0;backlog=0;pending_rows=[];latencies=[]
     with closing(journal.connect(True)) as db:
         db.execute("BEGIN")
         state=journal.state(db);o=state["owner"]
@@ -42,20 +42,45 @@ def report(journal,*,start,end,as_of,family=None):
                 r=sh.loads(raw);f=r["family"]
                 if f not in OWNERS or r["version"]!=OWNERS[f]:raise ValueError("unknown_owner")
                 if family and f!=family:continue
+                pending=r.get("accounting_backlog") or {}
+                closed=r.get("closed_observed_at");exit_at=r.get("exchange_exit_at")
+                if pending.get("status")=="pending":
+                    backlog+=1
+                    if closed is not None and start<=closed<end and closed<=as_of:
+                        pending_rows.append(dict(family=f,recognized_at=closed,
+                            status=r.get("accounting_status","attribution_pending"),gross_usd=r.get("gross_usd")))
+                if exit_at is not None and closed is not None and start<=exit_at<end and exit_at<=closed<=as_of:
+                    latencies.append(closed-exit_at)
                 x=r.get("review")
                 # Bridge deliberately lacks reliable close times on unknown
                 # attribution records. Never place those rows in a date bucket.
                 if x is None:
-                    undated+=r["status"]=="flat_attribution_unverified"
+                    if (pending.get("status")=="resolved" and exit_at is not None and
+                        start<=exit_at<end and exit_at<=as_of and pending["resolved_at"]<=as_of):
+                        net,gross=r["net_usd"],r["gross_usd"];fee=r["entry_fee"]+r["exit_fees"]
+                        if not finite(net,gross,fee,r["funding_paid"]) or abs(net-(gross-fee-r["funding_paid"]))>1e-7:
+                            raise ValueError("pnl_mismatch")
+                        rows.append(dict(family=f,version=r["version"],side=pending["side"],closed_at=exit_at,
+                            entry_at=r["exchange_entry_at"],entry_price=r["entry_price"],exit_price=r["exit_price"],
+                            contracts=r["filled"],net_usd=net,gross_usd=gross,fees_usd=fee,funding_usd=r["funding_paid"],
+                            accounting="verified_as_observed",exit_reason=r.get("exit_reason") or "unclassified",
+                            initial_planned_risk_usd=None,mfe_usd=None,mae_usd=None,profit_capture=None,loss_label=None))
+                    undated+=r["status"]=="flat_attribution_unverified" and exit_at is None
                     continue
-                if not lr.valid_review(x) or x.setup.family!=f or x.trade_id!=r["entry_id"] or r["status"]!="closed":
+                if not lr.valid_review(x) or x.setup.family!=f or x.trade_id!=r["entry_id"] or (r["status"]!="closed" and pending.get("status")!="resolved"):
                     raise ValueError("invalid_review")
-                if not start<=x.closed_at<end or x.closed_at>as_of:continue
+                when=exit_at if exit_at is not None else x.closed_at
+                if not start<=when<end or max(when,x.closed_at)>as_of:continue
                 net,gross=x.net_usd,x.gross_usd
                 fee,fund=r["entry_fee"]+r["exit_fees"],r["funding_paid"]
                 if not finite(net,gross,fee,fund,r["net_usd"]) or fee<0 or abs(net-(gross-fee-fund))>1e-7 or abs(net-r["net_usd"])>1e-7:
                     raise ValueError("pnl_mismatch")
-                rows.append(dict(family=f,version=x.setup.version,side=x.setup.side,closed_at=x.closed_at,
+                rows.append(dict(family=f,version=x.setup.version,side=x.setup.side,closed_at=when,
+                    time_source="exchange" if exit_at is not None else "journal",accounting="verified_as_observed",
+                    entry_at=r.get("exchange_entry_at"),entry_price=r.get("entry_price"),exit_price=r.get("exit_price"),
+                    contracts=r.get("filled"),leverage=r.get("leverage"),estimated_margin_usd=r.get("estimated_margin_usd"),
+                    initial_stop=r.get("initial_stop"),initial_target=r.get("initial_target"),
+                    final_stop=r.get("final_stop"),final_target=r.get("final_target"),
                     net_usd=net,gross_usd=gross,fees_usd=fee,funding_usd=fund,loss_label=x.label,
                     exit_reason=x.exit_reason,initial_planned_risk_usd=x.initial_risk_usd,
                     mfe_usd=None,mae_usd=None,profit_capture=None))
@@ -89,7 +114,8 @@ def report(journal,*,start,end,as_of,family=None):
             profit_factor=positive/negative if negative>0 else None,
             mean_mfe_usd=None,mean_mae_usd=None))
     return dict(version=VERSION,source="execution_journal_supplied_broker_evidence",broker_independently_verified=False,
-        strategies=summaries,trades=rows,position=pos,undated_unattributed=undated,warnings=warnings,
+        strategies=summaries,trades=rows,position=pos,accounting_pending=backlog,
+        pending=pending_rows,closure_latency_seconds=latencies[-100:],undated_unattributed=undated,warnings=warnings,
         runtime_connected=runtime is not None,runtime=runtime,movements=movements,execution_effect="none")
 
 class ReadOnlyJournal(Journal):

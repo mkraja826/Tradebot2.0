@@ -62,6 +62,8 @@ class MacroSnapshot:
     us2y: Move|None=None
     us10y: Move|None=None
     events: tuple[Event,...]|None=None
+    # Separately dated published observations. Used only for exact ranking ties.
+    daily_bias: int|None=None
 
 @dataclass(frozen=True)
 class MacroContext:

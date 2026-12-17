@@ -49,6 +49,35 @@ class TapeTests(unittest.TestCase):
         self.t.start(216320000000)
         b=Bar(216300,101,101,101,101,0)
         self.assertIsNone(self.t.attach((b,),contract_units=.001)[0].prints)
+    def test_disconnect_does_not_invent_confirmed_coverage(self):
+        self.t.progress(self.sid,216100000000)
+        self.t.end(self.sid)
+        self.t.end(self.sid)
+        with closing(self.t.connect(True)) as db:
+            self.assertEqual(db.execute("SELECT through_us,ended FROM sessions WHERE id=?",(self.sid,)).fetchone(),(216100000000,1))
+        self.assertIsNone(self.t.attach((Bar(216000,100,100,100,100,0),),contract_units=.001)[0].prints)
+    def test_incomplete_overlap_does_not_mask_certified_session(self):
+        self.complete()
+        expected=self.t.attach((self.b,),contract_units=.001)[0].prints
+        self.sid=self.t.start(215999500000)
+        self.put(216001000000,100,2)
+        self.t.progress(self.sid,216301000000)
+        self.assertEqual(self.t.attach((self.b,),contract_units=.001)[0].prints,expected)
+    def test_conflicting_certified_sessions_remain_unknown(self):
+        self.complete()
+        self.sid=self.t.start(215999500000)
+        for i,(p,q) in enumerate(((100,3),(102,2),(99,1),(101,4))):self.put(216001000000+i*1000000,p,q)
+        self.t.progress(self.sid,216301000000)
+        self.assertIsNone(self.t.attach((self.b,),contract_units=.001)[0].prints)
+    def test_partial_sessions_never_joined(self):
+        self.put(216001000000,100,2)
+        self.put(216002000000,102,3)
+        self.t.end(self.sid)
+        self.sid=self.t.start(216002500000)
+        self.put(216003000000,99,1)
+        self.put(216004000000,101,4)
+        self.t.progress(self.sid,216301000000)
+        self.assertIsNone(self.t.attach((self.b,),contract_units=.001)[0].prints)
     def test_zero_trades_requires_full_session_and_flat_zero_volume_candle(self):
         self.t.progress(self.sid,216301000000)
         b=Bar(216000,100,100,100,100,0)

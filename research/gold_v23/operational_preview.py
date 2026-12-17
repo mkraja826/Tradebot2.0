@@ -137,18 +137,28 @@ def native_inputs(bars,config,snapshot,*,now,weights,warnings,adapter=None,evalu
     if not f.valid():raise ValueError("native_features_invalid")
     candidates=[]
     for family in FAMILIES:
-        if not adapter.available(family,bars):
-            warnings.append(warning("feature_evidence_missing:"+family))
-            if evaluations is not None:evaluations.append(dict(family=family,status="feature_evidence_unavailable",candidates=None))
+        # A broken strategy must not suppress independent healthy strategies.
+        # Stage each family's candidates locally so a partially invalid batch
+        # cannot leak into arbitration.
+        family_candidates=[]
+        try:
+            if not adapter.available(family,bars):
+                warnings.append(warning("feature_evidence_missing:"+family))
+                if evaluations is not None:evaluations.append(dict(family=family,status="feature_evidence_unavailable",candidates=None))
+                continue
+            signals=tuple(adapter.signals(family,bars,config))
+            for sig in signals:
+                if sig.family!=family:raise ValueError("foreign_signal")
+                x=sig.setup;kw={"entry":f.entry(x.side)}
+                if hasattr(x,"spread"):kw["spread"]=f.spread
+                if hasattr(x,"as_of"):kw["as_of"]=f.as_of
+                family_candidates.append(Candidate(family,boundary,replace(x,**kw)))
+        except Exception:
+            warnings.append(warning("strategy_evaluation_unavailable:"+family))
+            if evaluations is not None:evaluations.append(dict(family=family,status="evaluation_failed",candidates=None))
             continue
-        signals=tuple(adapter.signals(family,bars,config))
-        if evaluations is not None:evaluations.append(dict(family=family,status="evaluated",candidates=len(signals)))
-        for sig in signals:
-            if sig.family!=family:raise ValueError("foreign_signal")
-            x=sig.setup;kw={"entry":f.entry(x.side)}
-            if hasattr(x,"spread"):kw["spread"]=f.spread
-            if hasattr(x,"as_of"):kw["as_of"]=f.as_of
-            candidates.append(Candidate(family,boundary,replace(x,**kw)))
+        candidates.extend(family_candidates)
+        if evaluations is not None:evaluations.append(dict(family=family,status="evaluated",candidates=len(family_candidates)))
     e=Economics(snapshot.tick,snapshot.contract_units,snapshot.equity*config.risk_fraction,config.max_contracts,
         snapshot.mark*2*config.commission_bps/10000,
         snapshot.mark*2*config.slippage_bps/10000,snapshot.mark*config.funding_bps_per_8h/10000)
