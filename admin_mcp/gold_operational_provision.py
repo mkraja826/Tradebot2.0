@@ -254,10 +254,20 @@ def v23_upgrade_boundary(policy,previous,gold):
         raise PermissionError('stopped V2.3 predecessor required for provisioning')
     gate=EntryGate(previous['commit'],previous['manifest_sha256'],root=ROOT).observe()
     if gate['paused'] is not True:raise PermissionError('paused V2.3 predecessor required')
+    # The candidate may not be materialized yet. Check the signed staged
+    # package against the verified predecessor using the same storage proof.
+    from gold_amendment_transition import verify_v23_storage
+    from gold_release_registry import blob
+    source=BASE_ROOT/release_name(previous['commit'])
+    target=STAGING_ROOT/policy['commit']/'package'
     for name in ('demo_execution.py','execution_contract.py','strategy_control.py','live_tape.py','strategy_memory.py','operational_learning.py'):
         rel='research/gold_v23/'+name
-        if previous['patch_blobs'].get(rel)!=policy['patch_blobs'].get(rel) or rel not in previous['patch_blobs']:
+        for root,binding in ((source,previous),(target,policy)):
+            if blob(bounded(root/rel,2097152,trusted))!=binding['patch_blobs'].get(rel):
+                raise PermissionError('V2.3 storage source binding differs: '+name)
+        if name in ('strategy_memory.py','operational_learning.py') and previous['patch_blobs'][rel]!=policy['patch_blobs'][rel]:
             raise PermissionError('V2.3 persistent storage code differs: '+name)
+    verify_v23_storage(source,target,policy,trust=trusted)
     return gate
 
 
