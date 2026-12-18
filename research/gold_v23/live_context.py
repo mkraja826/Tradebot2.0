@@ -39,8 +39,9 @@ class Context:
                     page=b._request("GET","/v2/wallet/transactions",params=params,auth=True,envelope=True)
                     if not isinstance(page["result"],list) or not isinstance(page["meta"],dict):raise ValueError("invalid_funding_page")
                     for row in page["result"]:
-                        rid=integer(row["id"])
-                        if rid<=0 or rid in ids:raise ValueError("duplicate_funding_row")
+                        from .accounting_worker import funding_identity
+                        rid=funding_identity(row)
+                        if rid in ids:raise ValueError("duplicate_funding_row")
                         ids.add(rid)
                         at=stamp(row["created_at"])
                         if (row["transaction_type"]!="funding" or integer(row["asset_id"])!=asset
@@ -69,7 +70,8 @@ class Context:
                 out["macro_context"]["published"]=self.macro_source.view(now)
                 out["macro_context"]["daily_bias"]=getattr(out["macro"],"daily_bias",None)
                 if self.macro_source.failed:out["warnings"].append(warn("published_source_retry"))
-                if not any(out["macro_context"]["published"].get(k) for k in ("DTWEXBGS","DGS2","DGS10","DFII10")):
+                providers=out["macro_context"]["published"].get("providers",{})
+                if not any(providers.get(k,{}).get("fresh") for k in ("nominal","real","fx_day")) and not any(out["macro_context"]["published"].get(k) for k in ("DTWEXBGS","DGS2","DGS10","DFII10")):
                     out["warnings"].append(warn("published_daily_stale_or_missing"))
             except Exception:
                 out["warnings"].append(warn("published_context_unavailable"))
@@ -137,11 +139,14 @@ class PublishedContext:
             if os.path.exists(tmp.name):os.unlink(tmp.name)
 
     def run(self,stop):
+        import os
+        from .public_feeds import Feeds
+        feeds=Feeds(self,td_key=os.environ.get("TWELVE_DATA_API_KEY"))
         while not stop.is_set():
             try:
-                self.refresh(collect_published)
+                feeds.refresh()
             except Exception:self.failed=("refresh",)
-            if stop.wait(900):break
+            if stop.wait(60):break
 
     def __call__(self,now):
         # Releases observed after publication cannot establish an ex ante calendar.
@@ -150,6 +155,9 @@ class PublishedContext:
         view=self.view(now)
         votes=[v["gold_bias"] for v in view.values() if isinstance(v,dict) and v.get("gold_bias") is not None]
         bias=votes[0] if len(votes)>=2 and len(set(votes))==1 else None
+        if "v105" in self.refs:
+            from .public_feeds import snapshot
+            return snapshot(self.refs["v105"],now,bias)[0]
         return MacroSnapshot(now,daily_bias=bias)
 
     def view(self,now):
@@ -185,4 +193,7 @@ class PublishedContext:
                     result[name]=dict(feed_timestamp=when.timestamp(),available_at=at,
                         release_time_verified=key=="fomc_release",source=item["source"])
             except (IndexError,TypeError,ValueError,KeyError,AttributeError,OverflowError):continue
+        if "v105" in refs:
+            from .public_feeds import snapshot
+            result["providers"]=snapshot(refs["v105"],now)[1]
         return result
