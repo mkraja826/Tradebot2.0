@@ -1,0 +1,21 @@
+[Unit]
+Description=Read-only XAUTUSD V1.0.5 reporting snapshot
+
+[Service]
+Type=oneshot
+User=recovertrading
+Group=recovertrading
+WorkingDirectory=/opt/recover-reporting/current
+ExecStart=/usr/bin/python3 -IB /opt/recover-reporting/current/entry.py snapshot
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/recover-gold-reporting
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+CapabilityBoundingSet=
+UMask=0027
+Nice=15
+TimeoutStartSec=10

@@ -957,6 +957,162 @@ TOOLS=(gold_release_register,gold_release_verify,gold_entry_pause,gold_checkpoin
        run_tests,deploy_version,install_dependency,database_inspect,database_backup,
        create_snapshot,rollback_version,audit_history)
 
+
+
+def _bind_gold_report(tool, manager):
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from hashlib import sha256
+    from math import isfinite
+    import stat
+
+    COMMIT = "725b57d53b8bbfd1e170baf202bf27464f01e855"
+    MANIFEST = "45a808f104425e2437b79537a3b8c231a7b644510ba2ce16fcc5ed32292877d3"
+
+    SCHEMA = "recover.gold.reporting.1"
+    START = 1796063400
+    FAMILIES = ("mark_trend_pullback", "mark_swing_continuation", "mark_structure_breakout",
+                "mark_volatility_expansion", "mark_vwap_mean_reversion", "mark_opening_range_breakout")
+    SCOPE = dict(symbol="XAUTUSD", environment="delta_india_demo", execution_effect="none")
+    PAGES = ("overview","terminal","strategies","intelligence","analytics","wallet","control")
+
+
+    def check(condition):
+        if not condition:
+            raise ValueError("unverified reporting input")
+
+
+    def number(x):
+        return type(x) in (float, int) and isfinite(x)
+
+
+    def iso(t):
+        return datetime.fromtimestamp(t,timezone.utc).isoformat().replace("+00:00","Z") if number(t) else None
+
+
+    def fresh(t, now, ttl=60):
+        return number(t) and 0 <= now-t <= ttl
+
+
+    def encode(value):
+        return json.dumps(value,allow_nan=False,sort_keys=True,separators=(",",":")).encode()
+
+
+    def total(rows, key):
+        if not rows or any(not number(t.get(key)) for t in rows):
+            return None
+        return float(sum(Decimal(str(t[key])) for t in rows))
+
+
+    def summarize(rows):
+        return dict(closed=len(rows), net_usd=total(rows,"net_usd"), gross_usd=total(rows,"gross_usd"),
+                    fees_usd=total(rows,"fees_usd"), funding_usd=total(rows,"funding_usd"),
+                    wins=sum(t["net_usd"]>0 for t in rows),
+                    latest_exit=iso(max((t["closed_at"] for t in rows),default=None)))
+
+    def validate(doc,now=None):
+        now = time.time() if now is None else now
+        check(doc["schema"]==SCHEMA and all(doc.get(k)==v for k,v in SCOPE.items()))
+        check(doc["release"]["commit"]==COMMIT and doc["release"]["manifest"]==MANIFEST)
+        check(fresh(doc["as_of"],now) and (not doc["runtime_fresh"] or fresh(doc["observed_at"],now)))
+        check(doc["snapshot_id"]==sha256(encode({k:v for k,v in doc.items() if k!="snapshot_id"})).hexdigest())
+        check(doc["performance"]==summarize(doc["trades"]) and set(doc["modes"])==set(FAMILIES))
+        return doc
+
+    TARGET = Path("/var/lib/recover-gold-reporting/current.json")
+    LIMIT = 4_000_000
+
+    def read(path=TARGET,now=None):
+        if path.resolve()!=path:
+            raise ValueError("invalid path")
+        with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
+            st=os.fstat(stream.fileno())
+            parent=path.parent.stat()
+            if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>LIMIT
+                    or st.st_uid!=parent.st_uid or st.st_mode&0o037 or parent.st_mode&0o022):
+                raise ValueError("invalid snapshot")
+            return validate(json.loads(stream.read(LIMIT+1)),now)
+
+
+    def safe(reader=read):
+        try:
+            return reader()
+        except (OSError,ValueError,KeyError,TypeError,OverflowError,AttributeError,RecursionError):
+            return None
+
+    def metrics(s):
+        return dict(snapshot_id=s["snapshot_id"], as_of_utc=s["as_of_utc"],account_scope=s["account_scope"],
+                    release=s["release"],controller=s["controller"],position_state=s["position_state"],
+                    scanner_fresh=s["scanner_fresh"], policy_revision=s["policy_revision"],
+                    modes=s["modes"],performance=s["performance"])
+
+    CHECKS = {"current_exposure_verified","demo_account","entry_control","exclusive_controller",
+              "no_inflight_submission","protective_management","runtime_release_verified","state_fresh"}
+
+
+    def health(legacy, manager, reader=read, clock=time.time):
+        # No generic report, cached or live, can serve as approval or a control.
+        out = dict(legacy, execution_effect="none",operation_authorized=False,
+                   execution_readiness="unconfirmed",reporting=None,
+                   limitation="Current Gold observation only. Historical attribution and control authority are separate.")
+        snap = safe(reader)
+        if snap is not None:
+            out["reporting"] = metrics(snap)
+        try:
+            evidence = manager.inspect("gold_control_observe",dict(action="gold_postdeploy_verify",
+                                       commit_sha=COMMIT,manifest_sha256=MANIFEST))
+        except (OSError,RuntimeError,PermissionError,ValueError,KeyError,TimeoutError):
+            evidence = None
+        now = clock()
+        bound = (isinstance(evidence,dict) and evidence.get("action")=="gold_postdeploy_verify"
+                 and evidence.get("symbol")=="XAUTUSD" and evidence.get("environment")=="demo"
+                 and evidence.get("commit_sha")==COMMIT and evidence.get("manifest_sha256")==MANIFEST
+                 and evidence.get("execution_effect")=="none" and evidence.get("operation_authorized") is False
+                 and fresh(evidence.get("observed_at"),now,30) and type(evidence.get("checks"))==dict
+                 and set(evidence["checks"])==CHECKS and all(type(x)==bool for x in evidence["checks"].values()))
+        out["exact_checks"] = evidence["checks"] if bound else None
+        out["exact_observed_at"] = evidence["observed_at"] if bound else None
+        current = bool(snap and snap["runtime_fresh"] and fresh(snap["observed_at"],now))
+        out.update(runtime_fresh=current, runtime_age_seconds=now-snap["observed_at"] if current else None,
+                   controller_status=snap["controller"] if current else "unknown")
+        if "reported_controller_status" in out:
+            out["reported_controller_status"]=out["controller_status"] if current else None
+        if current and bound and evidence.get("status")=="observed" and all(evidence["checks"].values()):
+            out["execution_readiness"]="postconditions_verified"
+            out["broker_position_state"]=snap["position_state"]
+            out["protective_management_state"]="verified_at_observation"
+        return out
+
+
+    def reconciliation(original, reader=read):
+        # Retain the original exact check status and digest unmodified. No inference
+        # about account-wide history from a smaller execution-journal cohort.
+        s=safe(reader)
+        if s and original.get("commit_sha")==COMMIT and original.get("manifest_sha256")==MANIFEST:
+            return dict(original,execution_journal=metrics(s),accounting_pending=s["pending"],
+                        undated=s["undated"],history_scope="Gold operational journal since 2026-12-01 IST",
+                        reconciliation_warning=original.get("status")!="observed")
+        return original
+
+
+    def wrap(tool,manager,reader=read,clock=time.time):
+        from functools import wraps
+        if manager is None:
+            return tool
+        if tool.__name__ in ("gold_execution_health","gold_control_status"):
+            @wraps(tool)
+            def report():
+                return health(tool(),manager,reader,clock)
+            return report
+        if tool.__name__=="gold_reconcile":
+            @wraps(tool)
+            def historical(*args,**kwargs):
+                return reconciliation(tool(*args,**kwargs),reader)
+            return historical
+        return tool
+
+    return wrap(tool,manager)
+
 def register(server, release_manager=None, operation_manager=None):
     from functools import wraps
     import inspect
@@ -1055,6 +1211,8 @@ def register(server, release_manager=None, operation_manager=None):
             blocker_report.__name__ = 'project_blocker_report'
             blocker_report.__doc__ = project_blocker_report.__doc__
             registered = blocker_report
+        if tool.__name__ in ('gold_execution_health','gold_control_status','gold_reconcile'):
+            registered = _bind_gold_report(registered, operation_manager)
         server.tool()(registered)
     if operation_manager is not None:
         from shell_tools import register as register_shell
