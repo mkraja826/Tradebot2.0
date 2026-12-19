@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /home/support/Tradebot2.0/.venv/bin/python -IB /opt/recover-reporting/current/entry.py analytics

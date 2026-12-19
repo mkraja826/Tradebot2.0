@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh read-only Gold reporting
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

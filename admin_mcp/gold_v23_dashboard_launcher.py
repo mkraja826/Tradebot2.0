@@ -23,7 +23,9 @@ def wrap(create_handler,package):
         scope=Scope(config["account_id"],config["product_id"])
         journal=ReadOnlyJournal('/var/lib/recover-trading/gold-v23-execution/v23-execution-operational.sqlite',scope)
         registry=remote_v23_registry(scope.account_id)
-        return mount_dashboard(base,journal,registry,existing,kwargs.get('allowed_hosts') or ())
+        current=mount_dashboard(base,journal,registry,existing,kwargs.get('allowed_hosts') or ())
+        from reporting_v105.dashboard import mount as reporting_mount
+        return reporting_mount(current,existing,kwargs.get('allowed_hosts') or ())
     return handler
 
 
