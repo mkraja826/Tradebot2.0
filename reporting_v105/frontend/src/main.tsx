@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';
+import {Evidence} from './Evidence';
 import {createRoot} from 'react-dom/client';
 import {LayoutDashboard,CandlestickChart,Brain,Cpu,ChartNoAxesCombined,Wallet,Settings,RefreshCw} from 'lucide-react';
 import {readEndpoint} from './api';
@@ -54,6 +55,7 @@ export function Page({active,data,feeds,refresh}:{active:typeof pages[number];da
  {s.release.version??'Engine unverified'} · {s.controller??'No current observation'} · {s.position_state} · {s.performance.closed} closed · Net {s.performance.net_usd?.toFixed(2)??'—'} USD · Fees {s.performance.fees_usd?.toFixed(2)??'—'} USD · {s.pending} pending · {s.as_of_utc}
  </>:feeds.report?.state==='unavailable'?'Report unavailable or expired. Refresh or sign in again.':'Checking authenticated report…'}</p>
  {s&&active.id==='strategies'&&<Policy s={s}/>}
+ {s&&active.id==='intelligence'&&<Evidence e={s.evidence}/>}
  {s&&active.id==='strategies'&&<section><h2>Historical shadow books · separate from executed trades</h2>
  <p>{s.shadow?'Last bar '+new Date(s.shadow.bar*1000).toISOString()+' · '+(s.shadow.active?'Active at observation':'Inactive'):'Unavailable'}</p>
  {Object.entries(s.shadow?.books??{}).map(([k,v])=><p key={k}>{k} · {(v as Report).closed} simulated closures · cash {(v as Report).cash}</p>)}</section>}{active.id==='terminal'?<Terminal data={data.overview}/>:active.id==='overview'?<AccountPanel data={data.overview}/>:active.id==='strategies'||active.id==='intelligence'?<><Intelligence data={data.overview} intelligence={data.intelligence} strategies={active.id==='strategies'}/><Scanner data={data.intelligence}/></>:active.id==='analytics'||active.id==='wallet'?<Finance data={data.overview} intelligence={data.intelligence} wallet={active.id==='wallet'}/>:active.id==='control'?<Control data={data.health} overview={data.overview} intelligence={data.intelligence}/>:null}{s&&['strategies','analytics'].includes(active.id)&&<Archive data={s.archive}/>}<section className="sources">{s&&<p>Snapshot {s.snapshot_id.slice(0,12)} · Execution journal since 1 Dec 2026 IST · Policy {s.policy_revision}</p>}<h2>Data connections</h2>{(active.id==='control'?['report','health']:['report']).map(f=><div className="feed" key={f}><span>{f}</span><span>{feeds[f]?.state||'loading'} {feeds[f]?.at||''}</span></div>)}</section></main></div>

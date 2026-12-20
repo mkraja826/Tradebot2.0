@@ -7,8 +7,8 @@ import sys
 import time
 from pathlib import Path
 
-COMMIT = "725b57d53b8bbfd1e170baf202bf27464f01e855"
-MANIFEST = "45a808f104425e2437b79537a3b8c231a7b644510ba2ce16fcc5ed32292877d3"
+COMMIT = "942cf713d4eee8f834127dde661b970022a0006a"
+MANIFEST = "f6ddd5eb582c4bfe96a18d3ec6f313c52ca6ab19f5e07bebb2c40342cbfa87b0"
 ROOT = Path("/opt/recover-gold/releases/gold-v21-consolidated-" + COMMIT)
 EXPORT = Path("/var/lib/recover-dashboard-current")
 
@@ -112,7 +112,10 @@ def capture():
             balances["transactions"]=[pick(t,"at type amount asset") for t in (w.get("transactions") or [])[-2000:] if type(t)==dict] if isinstance(w.get("transactions"),list) else None
             balances["net_posted_trading_cashflow_usd"]=w.get("net_posted_trading_cashflow_usd")
     learning,shadow=ancillary(scope,DATA_ROOT)
+    from .evidence_view import read_evidence
+    fingerprint=hashlib.sha256(("report-v1/"+scope.account_id).encode()).hexdigest()
     return dict(as_of=now, policy=modes, wallet=balances, projection=view,learning=learning,shadow=shadow,archive=legacy(scope),
+                evidence=read_evidence(fingerprint,now,r.get("evidence_health")),
                 symbol=scope.symbol, environment=scope.environment,
                 account_scope=hashlib.sha256(("report-v1/"+scope.account_id).encode()).hexdigest())
 

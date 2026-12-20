@@ -1,5 +1,5 @@
 [Unit]
-Description=Read-only XAUTUSD V1.0.5 reporting snapshot
+Description=Read-only XAUTUSD V1.0.6 reporting snapshot
 
 [Service]
 Type=oneshot

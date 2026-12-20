@@ -8,7 +8,7 @@ import re
 import time
 from .capture import COMMIT, MANIFEST
 
-SCHEMA = "recover.gold.reporting.1"
+SCHEMA = "recover.gold.reporting.2"
 START = 1796063400
 FAMILIES = ("mark_trend_pullback", "mark_swing_continuation", "mark_structure_breakout",
             "mark_volatility_expansion", "mark_vwap_mean_reversion", "mark_opening_range_breakout")
@@ -100,7 +100,7 @@ def build(src):
     r = d.get("runtime") or {}
     ident = r.get("release_identity") or {}
     bound = (ident.get("source_commit")==COMMIT and ident.get("manifest_sha256")==MANIFEST
-             and ident.get("loaded_source_verified") is True and r.get("engine_version")=="Gold V1.0.5")
+             and ident.get("loaded_source_verified") is True and r.get("engine_version")=="Gold V1.0.6")
     current = bound and fresh(r.get("observed_at"),now) and d["runtime_connected"] is True
     if not current:
         warnings.append("runtime_stale_or_unverified")
@@ -154,6 +154,7 @@ def build(src):
         strategies={k:summarize([t for t in trades if t["family"]==k]) for k in FAMILIES},
         pending=d["accounting_pending"], undated=d["undated_unattributed"],
         archive=archive,shadow=src.get("shadow"), learning=src.get("learning"), warnings=warnings+r.get("warnings",[]))
+    snapshot["evidence"]=(src.get("evidence") or {"status":"unavailable"}) if current else {"status":"unverified_runtime"}
     snapshot["snapshot_id"]=sha256(encode(snapshot)).hexdigest()
     return snapshot
 

@@ -15,7 +15,7 @@ def sample():
     now=int(time.time())
     mode={k:{"mode":"enabled","risk_percent":70} for k in FAMILIES}
     acct=dict(observed_at=now,signed_contracts=0,orders_complete=True,position_complete=True)
-    runtime=dict(engine_version="Gold V1.0.5",observed_at=now,status="no_enabled_opportunity",
+    runtime=dict(engine_version="Gold V1.0.6",observed_at=now,status="no_enabled_opportunity",
         lifecycle="flat_observed",policy_revision=0,account=acct,market=dict(observed_at=now),
         decisions=[dict(family=k,status="evaluated") for k in mode],
         release_identity=dict(source_commit=COMMIT,manifest_sha256=MANIFEST,loaded_source_verified=True))
