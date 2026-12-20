@@ -3,6 +3,7 @@ from contextlib import closing
 from dataclasses import asdict,replace
 import json
 from .contracts import Position
+from .execution_contract import equal
 from .cost_evidence import key
 from .demo_execution import MANAGERS
 from . import profit_retention as retention
@@ -55,7 +56,7 @@ def capture(context,event):
         return m
     p=owner["plan"]
     q=abs(snap.signed_size)
-    if not q or q!=owner.get("owned_qty") or owner.get("fill")!=snap.fill:
+    if not q or q!=owner.get("owned_qty") or not equal(owner.get("fill"),snap.fill):
         m["reconstruction"]="ownership_changed"
         return m
     plan=replace(p,contracts=q,risk_usd=p.risk_usd*q/p.contracts,net_reward_usd=p.net_reward_usd*q/p.contracts)
@@ -64,7 +65,7 @@ def capture(context,event):
     m.update(family=p.family,side=p.side,reconstruction="native_observer",
              retention_status="not_evaluated")
     ep=sample.get("retention")
-    if m["native"]["action"]=="maintain" and ep and ep.trade_id==owner["entry_id"] and ep.plan==plan and ep.fill==snap.fill and 0<=now-ep.last_at<=30:
+    if m["native"]["action"]=="maintain" and ep and ep.trade_id==owner["entry_id"] and ep.plan==plan and equal(ep.fill,snap.fill) and 0<=now-ep.last_at<=30:
         d=MANAGERS[p.family](pos,sample["update"],tick=snap.tick)
         result=retention.protection(ep,pos,timestamp=ep.last_at,mark=snap.mark,tick=snap.tick,
                                     minimum_gap=max(snap.tick,snap.ask-snap.bid),strategy_decision=d)

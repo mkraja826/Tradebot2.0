@@ -74,7 +74,8 @@ class Runtime:
             event["accounting_worker_status"]=self.recovery_status
             if self.recovery_status=="accounting_retry_warning":
                 event["warnings"].append(warning("accounting_recovery_retry"))
-        event.update(observed_at=int(self.clock()),account_lease_held=self._leased,release_identity=self.release_identity)
+        event.update(observed_at=int(self.clock()),account_lease_held=self._leased,release_identity=self.release_identity,
+                     engine_version="Gold V1.0.6")
         # Closure is already durable. Defer nonessential learning projection
         # until the fresh follow-up cycle, without changing trading decisions.
         if event.get("rescan_immediately") is True:
@@ -166,7 +167,12 @@ class Runtime:
             out["lifecycle"]=observed["status"];warnings.extend(observed.get("warnings",[]))
             # A reserved request was durably saved but never attempted. Expire
             # stale reservations locally; ambiguous attempts are never retried.
-            with closing(self.journal.connect(True)) as db:pending_row=self.journal.pending(db)
+            with closing(self.journal.connect(True)) as db:
+                pending_row=self.journal.pending(db)
+                if observed["status"]=="owned_open" and getattr(self,"evidence",None) is not None:
+                    # Use the reconciled fill, quantity and legs, including the first held cycle.
+                    try:self._evidence_context["owner"]=self.journal.state(db)["owner"]
+                    except Exception:self._evidence_context["owner"]=None
             if pending_row:
                 cid,kind,status,raw=pending_row
                 if status!="reserved":return out|dict(status="awaiting_exchange_observation")
@@ -192,7 +198,6 @@ class Runtime:
             self._evidence_context["bars"]=frame.bars
             if not frame.bars:return out|dict(status="market_read_retry")
             out["market"]["closes"]=[[b.end,b.close] for b in frame.bars[-96:]]
-            out["engine_version"]="Gold V1.0.6"
             try:
                 from .tape_continuity import estimate
                 out["market"]["estimated_candle_vwap"]=estimate(frame.bars)

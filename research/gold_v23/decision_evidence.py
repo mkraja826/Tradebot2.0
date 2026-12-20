@@ -16,7 +16,9 @@ import zlib
 
 SCHEMA = "gold-evidence.1"
 APP = 0x47453136
-PATH = Path("/var/lib/recover-trading/gold-v23-execution/evidence-v106/scans.sqlite")
+# Admin reuses an exact four-file execution namespace. Keep telemetry in
+# the existing writable status namespace, outside all checkpoint journals.
+PATH = Path("/var/lib/recover-trading/gold-v2-mark-execution/evidence-v106/scans.sqlite")
 MIB = 1024 * 1024
 
 
@@ -135,6 +137,14 @@ def record(event, context):
                warnings=[w.get("code") for w in event.get("warnings",[]) if isinstance(w,dict)])
     if "native" in context:
         features, economics, candidates, policy = context["native"]
+        account=event.get("account",{})
+        row["capital"]={k:account[k] for k in ("equity_usd","available_margin_usd","leverage") if k in account}
+        if context.get("macro") is not None:
+            try:
+                macro=asdict(context["macro"])
+                encode(macro)
+                row["macro"]=macro
+            except Exception:row["macro_warning"]="unavailable"
         row.update(features=asdict(features), economics=asdict(economics),
                    policy=asdict(policy), candidates=[asdict(c) for c in candidates])
         from .planner_diagnostics import annotate
