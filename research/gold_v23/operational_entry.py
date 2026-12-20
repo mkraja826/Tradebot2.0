@@ -172,8 +172,18 @@ def main(argv=None):
         try:
             threading.Thread(target=published.run,args=(stop,),daemon=True,name="gold-public-macro").start()
         except RuntimeError:published.failed=("worker_start",)
+        try:
+            from .decision_evidence import Observer
+            from .evidence_retention import configured
+            observer=Observer(configured(os.environ),scope=scope,journal=journal,unit=model.contract_units)
+            observer.start()
+            runtime.evidence=observer
+        except Exception:
+            runtime.evidence_failed=True
         try:runtime.run(stop,interval=args.interval,observe=publish_status)
-        finally:stop.set()
+        finally:
+            stop.set()
+            if getattr(runtime,"evidence",None) is not None:runtime.evidence.stop.set()
         return 0
     except Exception as exc:
         print(json.dumps(dict(version=VERSION,status="runtime_not_started_or_stopped",error_type=type(exc).__name__,execution_effect="unverified" if args.execute_demo else "none")),flush=True)
