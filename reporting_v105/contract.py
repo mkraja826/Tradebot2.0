@@ -154,7 +154,9 @@ def build(src):
         strategies={k:summarize([t for t in trades if t["family"]==k]) for k in FAMILIES},
         pending=d["accounting_pending"], undated=d["undated_unattributed"],
         archive=archive,shadow=src.get("shadow"), learning=src.get("learning"), warnings=warnings+r.get("warnings",[]))
-    snapshot["evidence"]=(src.get("evidence") or {"status":"unavailable"}) if current else {"status":"unverified_runtime"}
+    snapshot["evidence"]=(src.get("evidence") if current else None) or dict(
+        status="unavailable",observed_at=None,published_at=now,age_seconds=None,
+        reason="no_evidence" if current else "unverified_runtime")
     snapshot["snapshot_id"]=sha256(encode(snapshot)).hexdigest()
     return snapshot
 

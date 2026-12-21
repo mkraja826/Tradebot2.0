@@ -42,12 +42,36 @@ class Tests(unittest.TestCase):
         s["evidence"]=view.summarize([r],s["account_scope"],s["as_of"]+61)
         self.assertEqual(build(s)["evidence"]["status"],"stale")
         s["projection"]["runtime_connected"]=False
-        self.assertEqual(build(s)["evidence"]["status"],"unverified_runtime")
+        self.assertEqual(build(s)["evidence"]["reason"],"unverified_runtime")
 
     def test_wrong_scope(self):
         s,r=fixture()
         for bad in [dict(account_scope="other"),dict(at=r["at"]+1),dict(release=dict(r["release"],source_commit="old"))]:
             with self.assertRaises(ValueError):view.summarize([dict(r,**bad)],s["account_scope"],s["as_of"])
+
+    def test_retry_streak(self):
+        s,r=fixture()
+        now=r["at"]
+        retries=[dict(r,at=now-i*15,families=[],continuity={},anomaly={},cost=None,management={},
+                      cost_warning="private",management_warning="private") for i in range(100)]
+        old=dict(r,at=now-7200,continuity=dict(r["continuity"],opening_range="outside_window"))
+        v=view.summarize(retries+[old],s["account_scope"],now)
+        self.assertEqual(v["status"],"current")
+        self.assertEqual(v["sections"]["continuity"],view.stamp(now-7200,now))
+        self.assertEqual(v["anomaly_status"],"stale")
+        self.assertEqual(v["sections"]["management"],view.stamp(None,now,100))
+        self.assertEqual(v["sections"]["quote"]["failures"],100)
+        self.assertNotIn("private",str(v))
+        self.assertEqual(v["families"][FAMILIES[-1]]["outside_window"],1)
+        self.assertEqual(v["families"][FAMILIES[-1]]["missing"],0)
+        s["evidence"]=v
+        d=validate(build(s),now)
+        for projection in (page(d)[1],health({},Mock(),reader=lambda:d)["reporting"],metrics(d)):
+            self.assertEqual(projection["evidence"],v)
+
+    def test_ages(self):
+        for age,want in ((-1,"unavailable"),(30,"current"),(31,"delayed"),(60,"delayed"),(61,"stale")):
+            self.assertEqual(view.stamp(100,100+age)["status"],want)
 
     def test_storage(self):
         from research.gold_v23.decision_evidence import Store
@@ -58,7 +82,12 @@ class Tests(unittest.TestCase):
             self.assertEqual(read()["status"],"unavailable")
             self.assertFalse(store.path.exists())
             store.append(r)
-            self.assertEqual(read()["status"],"observed")
+            self.assertEqual(read()["status"],"current")
+            import os
+            if os.name=="posix":
+                store.path.chmod(0o644)
+                self.assertEqual(read()["reason"],"untrusted_storage")
+                store.path.chmod(0o600)
             store.append(dict(r,schema="foreign"))
             s["evidence"]=read()
             self.assertEqual(s["evidence"]["status"],"unavailable")

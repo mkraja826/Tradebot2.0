@@ -1,1 +1,27 @@
-{"name":"recover-gold-terminal","private":true,"version":"0.1.0","type":"module","scripts":{"build":"tsc --noEmit && vite build","dev":"vite"},"dependencies":{"react":"^18.3.1","react-dom":"^18.3.1","lucide-react":"^0.468.0","lightweight-charts":"^4.2.3","recharts":"^2.15.0"},"devDependencies":{"typescript":"^5.7.3","vite":"^6.1.0","@types/react":"^18.3.18","@types/react-dom":"^18.3.5"}}
+{
+  "name": "recover-gold-terminal",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "lucide-react": "0.468.0",
+    "lightweight-charts": "4.2.3",
+    "recharts": "2.15.4"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "@types/react": "18.3.32",
+    "@types/react-dom": "18.3.7"
+  },
+  "engines": {
+    "node": "24.16.0",
+    "npm": "11.17.0"
+  }
+}

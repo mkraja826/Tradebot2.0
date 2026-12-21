@@ -966,8 +966,8 @@ def _bind_gold_report(tool, manager):
     from math import isfinite
     import stat
 
-    COMMIT = "942cf713d4eee8f834127dde661b970022a0006a"
-    MANIFEST = "f6ddd5eb582c4bfe96a18d3ec6f313c52ca6ab19f5e07bebb2c40342cbfa87b0"
+    COMMIT = "6ea6a867a0a7862a5a4ce92007cd5859e5f61b77"
+    MANIFEST = "ade758ea48f7da3b80dd136b7f3ba21c99936ed7643efd260b04fa4fb1cab4f3"
 
     SCHEMA = "recover.gold.reporting.2"
     START = 1796063400

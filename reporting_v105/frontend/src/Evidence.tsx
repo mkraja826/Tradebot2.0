@@ -12,14 +12,17 @@ function Values({row}:{row?:Report}){
 export function Evidence({e}:{e?:Report}){
  const c=e?.continuity
  return <section style={{overflowWrap:'anywhere'}}>
-  <h2>Decision evidence · {e?.status??'unavailable'}</h2>
+  <h2>Decision evidence · Latest scan at publication · {e?.status??'unavailable'}</h2>
   <p>{e?.scans??'—'} scans · {utc(e?.oldest)} to {utc(e?.newest)}</p>
+  <p>Published {utc(e?.published_at)} · {e?.incomplete_scans??'—'} incomplete scans · {e?.reason??''}</p>
+  {Object.entries(e?.sections??{}).map(([k,v])=><p key={k}>{pretty(k)} · <Values row={v as Report}/></p>)}
+  <p>Historical samples below retain their own timestamps. Ages are measured at publication.</p>
   <p>Writer · <Values row={e?.writer}/></p><p>Storage · <Values row={e?.storage}/></p>
   <h3>Planner declines</h3>
   <p>Unique counts each strategy, side and completed candle once. Expand for the latest decline per side.</p>
   {Object.entries(e?.families??{}).map(([k,v])=>{
     const t=v as Report
-    return <details key={k}><summary>{pretty(k)} · {t.declines} declines · {t.unique} unique · {t.no_setup} scans without setup · {t.missing} missing features</summary>
+    return <details key={k}><summary>{pretty(k)} · {t.declines} declines · {t.unique} unique · {t.no_setup} scans without setup · {t.missing} missing features · {t.outside_window} outside window · {t.in_session_missing} in-session gaps</summary>
     {Object.entries(t.latest).map(([side,d])=><p key={side}>{side==='1'?'Long':'Short'} · <Values row={d as Report}/></p>)}</details>
   })}
   <h3>Tape continuity</h3><p><Values row={c && Object.fromEntries(Object.entries(c).filter(([k])=>!['sources','last_gaps'].includes(k)))}/></p>

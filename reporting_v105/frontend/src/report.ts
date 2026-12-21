@@ -4,8 +4,8 @@ const families = ['mark_trend_pullback','mark_swing_continuation','mark_structur
 export type Report = Record<string,any>
 export function decode(s:Report,now=Date.now()/1000){
  if(s?.schema!=='recover.gold.reporting.2'||s.symbol!=='XAUTUSD'||s.environment!=='delta_india_demo'
-  ||s.execution_effect!=='none'||s.release?.commit!=='942cf713d4eee8f834127dde661b970022a0006a'
-  ||s.release?.manifest!=='f6ddd5eb582c4bfe96a18d3ec6f313c52ca6ab19f5e07bebb2c40342cbfa87b0'||!Number.isSafeInteger(s.as_of)
+  ||s.execution_effect!=='none'||s.release?.commit!=='6ea6a867a0a7862a5a4ce92007cd5859e5f61b77'
+  ||s.release?.manifest!=='ade758ea48f7da3b80dd136b7f3ba21c99936ed7643efd260b04fa4fb1cab4f3'||!Number.isSafeInteger(s.as_of)
   ||now-s.as_of>60||s.as_of>now+5||!Array.isArray(s.trades)||!Array.isArray(s.decisions)
   ||!Number.isSafeInteger(s.policy_revision)||!s.modes||Object.keys(s.modes).length!==6
   ||!families.every(k=>['enabled','disabled','shadow'].includes(s.modes[k]))

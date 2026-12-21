@@ -7,8 +7,8 @@ import sys
 import time
 from pathlib import Path
 
-COMMIT = "942cf713d4eee8f834127dde661b970022a0006a"
-MANIFEST = "f6ddd5eb582c4bfe96a18d3ec6f313c52ca6ab19f5e07bebb2c40342cbfa87b0"
+COMMIT = "6ea6a867a0a7862a5a4ce92007cd5859e5f61b77"
+MANIFEST = "ade758ea48f7da3b80dd136b7f3ba21c99936ed7643efd260b04fa4fb1cab4f3"
 ROOT = Path("/opt/recover-gold/releases/gold-v21-consolidated-" + COMMIT)
 EXPORT = Path("/var/lib/recover-dashboard-current")
 
@@ -78,7 +78,7 @@ def capture():
     raw = CONFIG_PATH.read_bytes()
     if hashlib.sha256(raw).hexdigest() != "8af0b7766e188128553668b85ee1605fda238b4a7a8440e4b901ba96855dc309":
         raise ValueError("configuration changed")
-    scope, _ = config_value(json.loads(raw))
+    scope, model = config_value(json.loads(raw))
     journal = ReadOnlyJournal(DATA_ROOT/"v23-execution-operational.sqlite", scope)
     policy = Registry(DATA_ROOT/"settings.sqlite", account=scope.account_id,
                       environment=scope.environment, symbol=scope.symbol)
@@ -115,7 +115,7 @@ def capture():
     from .evidence_view import read_evidence
     fingerprint=hashlib.sha256(("report-v1/"+scope.account_id).encode()).hexdigest()
     return dict(as_of=now, policy=modes, wallet=balances, projection=view,learning=learning,shadow=shadow,archive=legacy(scope),
-                evidence=read_evidence(fingerprint,now,r.get("evidence_health")),
+                evidence=read_evidence(fingerprint,now,r.get("evidence_health"),journal=journal,unit=model.contract_units),
                 symbol=scope.symbol, environment=scope.environment,
                 account_scope=hashlib.sha256(("report-v1/"+scope.account_id).encode()).hexdigest())
 

@@ -1,6 +1,6 @@
 """Bounded, read-only projection shared by all three clients."""
 from .capture import COMMIT, MANIFEST
-from .contract import FAMILIES, fresh, encode
+from .contract import FAMILIES, encode
 
 
 def fields(d, keys):
@@ -12,12 +12,21 @@ def fields(d, keys):
     return out
 
 
+def stamp(at,now,failures=0):
+    age=now-at if type(at) in (int,float) and 0<at<=now else None
+    status=("unavailable" if age is None else "current" if age<=30 else "delayed" if age<=60 else "stale")
+    return dict(status=status,observed_at=at if age is not None else None,published_at=now,
+                age_seconds=age,failures=failures)
+
+
 def summarize(rows, scope, now):
-    if not rows:return dict(status="empty")
-    totals={k:dict(evaluated=0,missing=0,no_setup=0,declines=0,unique=0,latest={}) for k in FAMILIES}
+    if not rows:return stamp(None,now)
+    totals={k:dict(evaluated=0,missing=0,outside_window=0,in_session_missing=0,no_setup=0,declines=0,unique=0,latest={}) for k in FAMILIES}
     seen=set()
-    sample=dict(status="observed",newest=rows[0]["at"],oldest=rows[-1]["at"],scans=len(rows),
+    sample=dict(**stamp(rows[0]["at"],now),basis="at_publication",newest=rows[0]["at"],oldest=rows[-1]["at"],scans=len(rows),
                 families=totals,anomalies=[],management=[],commands=[])
+    parts=sample["sections"]={}
+    failures={k:0 for k in ("planner","continuity","anomaly","management","quote","reference","closures","commands")}
     flagged=set()
     for r in rows:
         ident=r["release"]
@@ -25,10 +34,26 @@ def summarize(rows, scope, now):
             or ident["source_commit"]!=COMMIT or ident["manifest_sha256"]!=MANIFEST
             or ident["loaded_source_verified"] is not True):
             raise ValueError("scope")
+        cost=r.get("cost") or {}
+        for k,at,bad in (
+            ("planner",r["at"] if r.get("families") else None,"rank_warning" in r),
+            ("continuity",r["at"] if r.get("continuity") else None,r.get("continuity",{}).get("status")=="unknown"),
+            ("anomaly",r["at"] if r.get("anomaly") else None,r.get("anomaly",{}).get("status")=="unknown"),
+            ("quote",cost.get("observed_at"),"cost_warning" in r),
+            ("reference",cost.get("observed_at") if cost.get("reference") else None,"cost_warning" in r),
+            ("closures",max((z.get("exchange_exit_at") or 0 for z in r.get("closed_costs",[])),default=None),"closure_warning" in r),
+            ("management",r["at"] if any((r.get("management") or {}).get(k) for k in ("family","kind")) else None,"management_warning" in r),
+            ("commands",r["at"] if r.get("command_states") else None,"management_warning" in r)):
+            failures[k]+=int(bad)
+            if bad or at is not None:parts.setdefault(k,stamp(None if bad else at,now))
         for f in r["families"]:
             t=totals[f["family"]]
             t["evaluated"]+=int(f["status"]=="evaluated")
-            t["missing"]+=int(f["status"]=="feature_evidence_unavailable")
+            if f["status"]=="feature_evidence_unavailable":
+                orb=r.get("continuity",{}).get("opening_range") if f["family"]==FAMILIES[-1] else None
+                t["outside_window"]+=int(orb=="outside_window")
+                t["in_session_missing"]+=int(orb=="in_session_missing")
+                t["missing"]+=int(orb!="outside_window")
             t["no_setup"]+=int(f.get("reason")=="setup_conditions_not_met")
             for d in f.get("directions",[]):
                 if d.get("reason")!="strategy_declined":continue
@@ -38,7 +63,7 @@ def summarize(rows, scope, now):
                 seen.add(key)
                 t["latest"].setdefault(str(d["side"]),dict(at=r["at"],boundary=r["boundary"],
                     **fields(d.get("decisive"),"condition category operator required actual distance status line")))
-        if "continuity" in r and "continuity" not in sample:
+        if r.get("continuity") and "continuity" not in sample:
             c=r["continuity"]
             view=fields(c,"status rolling_complete daily_vwap prior_vwap_ready vwap_eligible opening_range certified observed_lag_seconds boundary")
             if c.get("status")=="observed":
@@ -65,20 +90,35 @@ def summarize(rows, scope, now):
                 native=fields(m.get("native"),"action reason stop target"),decision=fields(m.get("decision"),"action reason status")))
         if r.get("command_states") and not sample["commands"]:
             sample["commands"]=[fields(z,"kind state reason at proposed_stop proposed_target") for z in r["command_states"][:6]]
-    if not fresh(sample["newest"],now):sample["status"]="stale"
+    for k,n in failures.items():
+        parts.setdefault(k,stamp(None,now))["failures"]=n
+    sample["anomaly_status"]=parts["anomaly"]["status"]
+    sample["incomplete_scans"]=sum(bool(r.get("incomplete")) for r in rows)
+    for k in ("continuity","quote","reference"):
+        if k in sample:sample[k].update(freshness=parts[k]["status"])
+    if "continuity" in sample:
+        sample["continuity"]["source_status"]=sample["continuity"].get("status")
+        sample["continuity"]["status"]=parts["continuity"]["status"]
     return sample
 
 
-def read_evidence(scope, now, health, store=None):
-    writer=fields(health if isinstance(health,dict) else {},"last_persisted failed dropped queued error limit_mib retention_days")
+def read_evidence(scope, now, health, store=None, *, journal=None, unit=None):
+    writer=fields(health if isinstance(health,dict) else {},"last_persisted failed dropped queued error limit_mib retention_days worker_alive delayed incomplete drop_reason pending_seconds")
     try:
         from research.gold_v23.decision_evidence import Store
         from research.gold_v23.evidence_retention import inspect
         store=store or Store()
-        if store.path.resolve()!=store.path.absolute():raise ValueError("path")
-        summary=summarize(store.recent(120),scope,now)
-        summary["storage"]=fields(inspect(store),"oldest latest used_bytes allocated_bytes")
+        rows=store.recent(120)
+        if rows and journal is not None:
+            try:
+                from research.gold_v23.cost_evidence import closures
+                rows[0]["closed_costs"]=closures(journal,store,unit,binding=(scope,rows[0]['release']))
+            except Exception:rows[0]["closure_warning"]="unavailable"
+        summary=summarize(rows,scope,now)
+        summary["storage"]=fields(inspect(store),"oldest latest used_bytes allocated_bytes retained saved expired evicted starts drops errors incomplete coverage_basis")
         if len(encode(summary))>24000:raise ValueError("oversized")
+    except PermissionError:
+        summary=dict(**stamp(None,now),reason="untrusted_storage")
     except Exception:
-        summary=dict(status="unavailable")
+        summary=dict(**stamp(None,now),reason="read_unavailable")
     return dict(writer=writer,**summary)

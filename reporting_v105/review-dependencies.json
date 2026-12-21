@@ -1,0 +1,54 @@
+{
+  "analytics_host": "gold-only-01",
+  "analytics_imports": {
+    "recover_trading/__init__.py": "4586beea192a4624c9b068331b023dd067e82f3e87fd8324f1c887df877a90a7",
+    "recover_trading/capital_intelligence.py": "99f48e38faeaea7bc05b1e76b1fbe8c1acdb1032b9932b243968e61bb254e9e8",
+    "recover_trading/cost_intelligence.py": "bbb598e9614a0ab53e92e51ee39d83550e96ac472c9068018bb6014fc0a81641",
+    "recover_trading/decision_review.py": "5f6c8bbf661fa8e6d7fee373ac8b3ffb99b438f388604a6779118f1f3ad76f8b",
+    "recover_trading/entry_quotes.py": "7c8779cb88971fb337c3ef3afad1030035dd65d6f6a38407fd46bf57b1c3c8cd",
+    "recover_trading/gold_entry_intelligence.py": "0527611fe80ef63399da1e8ee1419f56fc1406eb3cf661f78eea149bf02bf6ec",
+    "recover_trading/learning_intelligence.py": "7c38d3de6ccd58f66a75dd17f18eb2ef75ab3371291098adfbdfb2b3f12a024e",
+    "recover_trading/outcome_learning.py": "159bed0fcb50669a3de5c9247476b42290cf2a010ea0b0000d3ba76a9a046c69",
+    "recover_trading/performance.py": "a3ab92bcbc5ec91aebf7b28fd4c41924cfa037ca2801883023ba22736616d3f6",
+    "recover_trading/position_intelligence.py": "aa7af1275720559546d7435f05ac2500ed8ef13a7d783b2a5bce4fc5d892d08a",
+    "recover_trading/regime.py": "3888ab275ca47409eff30c34a308cebea26c5fe23ee38a2b3e39af88370fafc5",
+    "recover_trading/regime_intelligence.py": "97dfbcea6521059423ae1b32dcefcd15db9e97b0325b82a0c1b1939cfe168d6c",
+    "recover_trading/regime_performance.py": "da09dcc9f576b7b79ccb4dd242f555396b554f849ddc86d9510d22ada71efb14",
+    "recover_trading/research.py": "dbc688e3b2dc44024850c0e4d8fa9eb268495b46078136dce48923fbadda7c96",
+    "recover_trading/research_validation.py": "1754de0729df353e953541791357eb919f007057a3d8348073722eb28400d0cb",
+    "recover_trading/tb2_backtest_tools.py": "f02554921d8756ee35aa622c0a95a4cd4870eea25344468067ebaa76872c17cd",
+    "recover_trading/tb2_intelligence_tools.py": "fa2385e4e9850d18af5688907ce8f94f8b2220aae2d816ec15782b7ac8816bb1",
+    "recover_trading/trade_excursion.py": "7981b4731eec1bb962e45f990b38611d117c2233a64792ad545e49bb47afa331",
+    "recover_trading/trade_intelligence.py": "456846fc9b93cc33742520a8caea0a0f70cb0934350017218c87817a8de70479"
+  },
+  "frontend_lock_sha256": "5943cc55f9aa7f5006c5de790028db5281d227318843a99d80c6240d2011c8b6",
+  "locked_packages": 115,
+  "node": "24.16.0",
+  "npm": "11.17.0",
+  "prerequisites": [
+    "Linux x86_64 glibc",
+    "system timezone data",
+    "existing FastMCP transport and authorised service environment",
+    "existing Admin approval and auditor lockfiles"
+  ],
+  "python": {
+    "file": "cpython-3.13.14+20260623-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+    "sha256": "459ed79967acc207bef2ff5124dac35d74d5108528e37b15395d14e2922f2c92"
+  },
+  "research_jobs": {
+    "memory_comparison": [
+      "fb6c4f5",
+      "c55616e2548d1607cdd541a04f825ee7aa593992158c08acfc834ac5cb2df545"
+    ],
+    "outcome_learning": [
+      "10cf9b9",
+      "159bed0fcb50669a3de5c9247476b42290cf2a010ea0b0000d3ba76a9a046c69"
+    ]
+  },
+  "source": "725b57d53b8bbfd1e170baf202bf27464f01e855",
+  "sqlite": "3.53.1",
+  "websockets": {
+    "file": "websockets-15.0.1-cp313-cp313-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "sha256": "0f3c1e2ab208db911594ae5b4f79addeb3501604a165019dd221c0bdcabe4db8"
+  }
+}
