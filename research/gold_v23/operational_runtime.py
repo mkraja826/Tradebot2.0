@@ -62,6 +62,7 @@ class Runtime:
             with closing(self.journal.connect(True)) as db:return self.journal.state(db).get("last_policy")
     def cycle(self,**kwargs):
         started=time.monotonic()
+        self._evidence_context={}
         event=self._cycle(**kwargs)
         finished=time.monotonic()
         evaluation_end=event.pop("_evaluation_end",None)
@@ -73,7 +74,8 @@ class Runtime:
             event["accounting_worker_status"]=self.recovery_status
             if self.recovery_status=="accounting_retry_warning":
                 event["warnings"].append(warning("accounting_recovery_retry"))
-        event.update(observed_at=int(self.clock()),account_lease_held=self._leased,release_identity=self.release_identity)
+        event.update(observed_at=int(self.clock()),account_lease_held=self._leased,release_identity=self.release_identity,
+                     engine_version="Gold V1.0.6")
         # Closure is already durable. Defer nonessential learning projection
         # until the fresh follow-up cycle, without changing trading decisions.
         if event.get("rescan_immediately") is True:
@@ -81,6 +83,15 @@ class Runtime:
         else:
             self._sync_learning(event)
         # Read-only dashboard projection in this journal, not a second control path.
+        observer=getattr(self,"evidence",None)
+        if observer is not None:
+            try:
+                event["evidence_health"]=observer.offer(event,self._evidence_context)
+            except Exception:
+                event["warnings"].append(warning("evidence_queue_unavailable"))
+        elif getattr(self,"evidence_failed",False):
+            event["warnings"].append(warning("evidence_start_unavailable"))
+        self._evidence_context={}
         self._publish_projection(event)
         return event
 
@@ -112,6 +123,7 @@ class Runtime:
             # independent flatness. Ambiguous submissions remain fenced.
             with closing(self.journal.connect(True)) as db:
                 owner=self.journal.state(db)["owner"]
+            self._evidence_context["owner"]=owner
             if seed is not None and owner is not None and owner["entry_terminal"] and owner["filled"]>0:
                 current=verify_current_flatness(self.collector.broker,self.journal.scope,clock=self.clock)
                 if current.flat():
@@ -178,9 +190,9 @@ class Runtime:
             out["market"]=dict(boundary=frame.boundary,observed_at=frame.observed_at,bars=len(frame.bars),
                 tape_bars=sum(b.prints is not None for b in frame.bars),source=frame.source)
             if macro is not None:macro=replace(macro,as_of=now)
+            self._evidence_context["bars"]=frame.bars
             if not frame.bars:return out|dict(status="market_read_retry")
             out["market"]["closes"]=[[b.end,b.close] for b in frame.bars[-96:]]
-            out["engine_version"]="Gold V1.0.5"
             try:
                 from .tape_continuity import estimate
                 out["market"]["estimated_candle_vwap"]=estimate(frame.bars)
@@ -193,6 +205,7 @@ class Runtime:
                 warnings.extend(m["warnings"])
                 if m["update"] is None:return out|dict(status="management_observation_retry")
                 prepared=self.journal.manage(s,m["update"],now=now,boundary=frame.boundary,retention_episode=m["retention"])
+                self._evidence_context["management"]=(s,m,prepared,now)
                 out["management"]=dict(status=prepared["status"],reason=prepared.get("reason"),action=prepared.get("kind"))
                 # Current owner management never reads or depends on entry mode.
                 settings=None
@@ -204,6 +217,8 @@ class Runtime:
                 evaluations=[]
                 f,e,candidates,policy=op.native_inputs(frame.bars,self.config,s,now=now,
                     weights=settings["weights"],warnings=warnings,adapter=self.adapter,evaluations=evaluations)
+                self._evidence_context["native"]=(f,e,candidates,policy)
+                self._evidence_context["macro"]=macro
                 from .market_features import classify
                 out.update(policy_revision=settings["revision"],evaluated_families=list(settings["modes"]),
                     family_evaluations=[e|dict(mode=settings["modes"][e["family"]]) for e in evaluations],regime=classify(f).__dict__)
@@ -237,6 +252,7 @@ class Runtime:
             warnings.append(warning("operational_cycle_retry_required"))
             return out|dict(status="observation_retry")
     def _dispatch(self,out,cid,kind,s,now,settings,*,gate_held=False):
+        self._evidence_context["dispatch"]=(cid,kind)
         if not self.enabled:
             # Preview management must not strand a local reserved command.
             self.journal.cancel_reserved(cid)
@@ -245,6 +261,7 @@ class Runtime:
             started=time.monotonic()
             receipt=self.transport.dispatch(self.journal,cid,snapshot=s,now=now,
                 modes=settings["modes"] if settings else None,enabled=True)
+            self._evidence_context["receipt"]=receipt
             try:
                 from .lifecycle_analytics import elapsed
                 out["submission_timing"]=dict(dispatch_seconds=elapsed(started,time.monotonic()),kind=kind,
