@@ -15,7 +15,8 @@ class Bounds(unittest.TestCase):
         target=self.root/"archive.gz"
         self.assertEqual(archive(self.store,target,0,10)["rows"],1)
         with gzip.open(target) as stream:self.assertEqual(json.load(stream),self.store.recent()[0])
-        with self.assertRaises(FileExistsError):archive(self.store,target,0,10)
+        self.assertEqual(archive(self.store,target,0,10)["rows"],1)
+        with self.assertRaises(FileExistsError):archive(self.store,target,0,11)
         with self.assertRaises(ValueError):archive(self.store,self.store.path,0,10)
     def test_cap(self):
         for i in range(58):

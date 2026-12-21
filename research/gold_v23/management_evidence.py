@@ -42,7 +42,7 @@ def capture(context,event):
     receipt=context.get("receipt") or {}
     m=dict(lifecycle=event.get("lifecycle"),decision=event.get("management"),
            command=key(cid),kind=kind,submitted=receipt.get("transport_attempted"),
-           acknowledged=receipt.get("status")=="acknowledged" if receipt.get("transport_attempted") else None,
+           acknowledged=True if receipt.get("status")=="acknowledged" and receipt.get("transport_attempted") else None,
            outcome=receipt.get("status"),entry_key=key(owner.get("entry_id")))
     if "management" not in context:return m
     snap,sample,prepared,now=context["management"]
@@ -58,6 +58,10 @@ def capture(context,event):
     q=abs(snap.signed_size)
     if not q or q!=owner.get("owned_qty") or not equal(owner.get("fill"),snap.fill):
         m["reconstruction"]="ownership_changed"
+        return m
+    if not owner.get("entry_terminal") or not (equal(owner.get("stop"),snap.stop)
+            and equal(owner.get("target"),snap.target)):
+        m["reconstruction"]="reconciled_owner_unavailable"
         return m
     plan=replace(p,contracts=q,risk_usd=p.risk_usd*q/p.contracts,net_reward_usd=p.net_reward_usd*q/p.contracts)
     pos=Position(plan,snap.fill,owner["stop"],owner["target"],owner["extensions"])

@@ -175,7 +175,7 @@ def main(argv=None):
         try:
             from .decision_evidence import Observer
             from .evidence_retention import configured
-            observer=Observer(configured(os.environ),scope=scope,journal=journal,unit=model.contract_units)
+            observer=Observer(configured(os.environ),scope=scope)
             observer.start()
             runtime.evidence=observer
         except Exception:
@@ -183,7 +183,9 @@ def main(argv=None):
         try:runtime.run(stop,interval=args.interval,observe=publish_status)
         finally:
             stop.set()
-            if getattr(runtime,"evidence",None) is not None:runtime.evidence.stop.set()
+            if getattr(runtime,"evidence",None) is not None:
+                try:print(json.dumps(runtime.evidence.shutdown()),flush=True)
+                except Exception:runtime.evidence.stop.set()
         return 0
     except Exception as exc:
         print(json.dumps(dict(version=VERSION,status="runtime_not_started_or_stopped",error_type=type(exc).__name__,execution_effect="unverified" if args.execute_demo else "none")),flush=True)

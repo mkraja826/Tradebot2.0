@@ -167,12 +167,7 @@ class Runtime:
             out["lifecycle"]=observed["status"];warnings.extend(observed.get("warnings",[]))
             # A reserved request was durably saved but never attempted. Expire
             # stale reservations locally; ambiguous attempts are never retried.
-            with closing(self.journal.connect(True)) as db:
-                pending_row=self.journal.pending(db)
-                if observed["status"]=="owned_open" and getattr(self,"evidence",None) is not None:
-                    # Use the reconciled fill, quantity and legs, including the first held cycle.
-                    try:self._evidence_context["owner"]=self.journal.state(db)["owner"]
-                    except Exception:self._evidence_context["owner"]=None
+            with closing(self.journal.connect(True)) as db:pending_row=self.journal.pending(db)
             if pending_row:
                 cid,kind,status,raw=pending_row
                 if status!="reserved":return out|dict(status="awaiting_exchange_observation")

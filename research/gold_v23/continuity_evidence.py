@@ -22,10 +22,9 @@ def inspect_prints(bar, rows):
 
 def sample_sources(bars,scope):
     from .tape_continuity import Reader,PATH,REST_PATH
-    from .operational_entry import DATA_ROOT
+    # Only independent public collectors. Never lock the execution tape.
     report={}
-    for name,path in (("operational",DATA_ROOT/"v23-tape-operational.sqlite"),
-                      ("continuous",PATH),("recent",REST_PATH)):
+    for name,path in (("continuous",PATH),("recent",REST_PATH)):
         try:
             reader=Reader(scope,path)
             with closing(reader.connect()) as db:

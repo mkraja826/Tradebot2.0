@@ -19,7 +19,7 @@ class Management(unittest.TestCase):
         event=capture(dict(dispatch=("internal","update_stop"),
                       receipt=dict(status="unknown",transport_attempted=True)),{})
         self.assertTrue(event["submitted"])
-        self.assertFalse(event["acknowledged"])
+        self.assertIsNone(event["acknowledged"])
         self.assertNotIn("internal",str(event))
 
     def test_ack_and_hold(self):
