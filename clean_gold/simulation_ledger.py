@@ -1,5 +1,7 @@
 """Persistent offline simulation ledger. No exchange access."""
 import sqlite3
+import json
+from datetime import datetime
 from decimal import Decimal
 from contextlib import contextmanager
 
@@ -13,6 +15,43 @@ class SimulationLedger:
                 stop TEXT NOT NULL,target TEXT NOT NULL,status TEXT NOT NULL,
                 exit_price TEXT,reason TEXT)""")
             c.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_sim_position ON simulated_orders(status) WHERE status='open'")
+
+            c.execute("CREATE TABLE IF NOT EXISTS pending_sim (slot INTEGER PRIMARY KEY CHECK(slot=1), due TEXT NOT NULL, intent TEXT NOT NULL)")
+    
+    def traded_day(self,day):
+        with self.db() as c:
+            return c.execute("SELECT 1 FROM simulated_orders WHERE ny_date=?",(day.isoformat(),)).fetchone() is not None
+
+    def pending(self):
+        with self.db() as c:
+            row=c.execute("SELECT due,intent FROM pending_sim WHERE slot=1").fetchone()
+            return (datetime.fromisoformat(row["due"]),json.loads(row["intent"])) if row else None
+
+    def reserve(self,due,intent):
+        if due.tzinfo is None or intent.get("status")!="planned" or intent.get("scope")!="demo":
+            raise ValueError("Invalid pending intent")
+        with self.db() as c:
+            if c.execute("SELECT 1 FROM simulated_orders WHERE ny_date=? OR status='open'",(intent["ny_date"],)).fetchone():
+                return False
+            return c.execute("INSERT OR IGNORE INTO pending_sim VALUES(1,?,?)",(due.isoformat(),json.dumps(intent,default=str))).rowcount==1
+
+    def consume(self,bar_open,fill_price):
+        from .simulator import Simulator
+        with self.db() as c:
+            row=c.execute("SELECT due,intent FROM pending_sim WHERE slot=1").fetchone()
+            if row is None:return None
+            due=datetime.fromisoformat(row["due"])
+            if bar_open<due:return None
+            if bar_open>due:
+                c.execute("DELETE FROM pending_sim WHERE slot=1")
+                return {"status":"expired"}
+            intent=json.loads(row["intent"])
+            r=Simulator().submit(intent,fill_price)
+            c.execute("INSERT INTO simulated_orders VALUES(?,?,?,?,?,?,?,'open',NULL,NULL)",
+                      (r["client_order_id"],intent["ny_date"],r["side"],r["size"],
+                       str(r["fill_price"]),str(r["stop"]),str(r["target"])))
+            c.execute("DELETE FROM pending_sim WHERE slot=1")
+            return dict(c.execute("SELECT * FROM simulated_orders WHERE client_id=?",(r["client_order_id"],)).fetchone())
 
     @contextmanager
     def db(self):
