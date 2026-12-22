@@ -1,0 +1,26 @@
+"""Executable read-only Gold scanner. No exchange order transmission."""
+import os,signal,logging
+from .runtime_config import RuntimeConfig
+from .runtime import Runtime
+from .scanner import Scanner
+from .scheduler import Scheduler
+from .execution_ledger import ExecutionLedger
+from .demo_reader import DemoReader
+from .exchange import GoldMarket
+
+def main():
+    from recover_trading.broker import DeltaDemo
+    from tradebot.delta import DeltaDemo as MarketClient
+    config=RuntimeConfig(account_id=os.environ["GOLD_DEMO_ACCOUNT_ID"],
+        product_id=int(os.environ["GOLD_DEMO_PRODUCT_ID"]))
+    broker=DeltaDemo(os.environ["GOLD_DEMO_API_KEY"],os.environ["GOLD_DEMO_API_SECRET"])
+    reader=DemoReader(broker,account_id=config.account_id,product_id=config.product_id)
+    market=GoldMarket(MarketClient(allow_orders=False))
+    ledger=ExecutionLedger(os.environ["GOLD_LEDGER_PATH"])
+    runtime=Runtime(Scheduler(Scanner(config,market,reader,ledger),config.execution_frame))
+    for sig in (signal.SIGTERM,signal.SIGINT):
+        signal.signal(sig,lambda *_:runtime.stop())
+    logging.basicConfig(level=logging.INFO)
+    runtime.run()
+
+if __name__=="__main__":main()
