@@ -1,0 +1,21 @@
+name: Clean Gold offline regression
+on:
+  push:
+    branches: [clean-gold-ema]
+    paths:
+      - 'clean_gold/**'
+      - '.github/workflows/clean-gold-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run offline regression
+        run: python -m unittest discover -s clean_gold/tests -v
