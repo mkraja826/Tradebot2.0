@@ -1,0 +1,38 @@
+"""Single-cycle offline autonomous simulation controller."""
+from .engine import preview
+from .intent import build_intent
+from .strategy import NY
+
+class Controller:
+    def __init__(self,ledger):
+        self.ledger=ledger
+        self.pending=None
+
+    def on_bar(self,*,bar,frames,equity,available_margin,product_id,
+               contract_size,lot_step,min_lots,tick_size,risk_fraction=.01,
+               leverage=20,atr_multiplier=1.5,fee_rate=.0005):
+        if bar.open_time.tzinfo is None or bar.close_time.tzinfo is None or bar.open_time>=bar.close_time:
+            raise ValueError("Invalid bar timestamps")
+        if self.pending is not None:
+            if bar.open_time<self.pending[0]:
+                raise ValueError("Next bar required")
+            self.ledger.open(self.pending[1],bar.open)
+            self.pending=None
+        active=self.ledger.active()
+        if active:
+            return {"status":"position_open","position":active}
+        d=preview(frames=frames,bar_open=bar.open_time,bar_close=bar.close_time,
+                  last_trade_date=None,flat=True,equity=equity,available_margin=available_margin,
+                  reference_price=bar.close,contract_size=contract_size,lot_step=lot_step,min_lots=min_lots,
+                  risk_fraction=risk_fraction,leverage=leverage,atr_multiplier=atr_multiplier,fee_rate=fee_rate)
+        if d["status"]!="preview":return d
+        intent=build_intent(ny_date=bar.close_time.astimezone(NY).date(),product_id=product_id,
+                            side=d["side"],reference_price=bar.close,atr=d["atr"],tick_size=tick_size,
+                            equity=equity,available_margin=available_margin,contract_size=contract_size,
+                            lot_step=lot_step,min_lots=min_lots,risk_fraction=risk_fraction,
+                            leverage=leverage,atr_multiplier=atr_multiplier,fee_rate=fee_rate)
+        if intent["status"]=="planned":self.pending=(bar.close_time,intent)
+        return intent
+
+    def on_price(self,price):
+        return self.ledger.observe(price)
