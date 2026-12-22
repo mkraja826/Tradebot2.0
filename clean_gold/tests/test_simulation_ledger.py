@@ -1,5 +1,6 @@
 """Persistent simulated execution regression."""
 import unittest,sqlite3
+from decimal import Decimal
 from datetime import date
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -26,12 +27,12 @@ class LedgerTests(unittest.TestCase):
     def test_fixed_bracket(self):
         a=self.ledger.open(self.intent(),2001)
         self.assertEqual(self.ledger.observe(2005),a)
-        self.assertEqual(a["stop"],"1995")
-        self.assertEqual(a["target"],"2019")
+        self.assertEqual(Decimal(a["stop"]),Decimal("1995"))
+        self.assertEqual(Decimal(a["target"]),Decimal("2019"))
     def test_target(self):
         self.ledger.open(self.intent(),2001)
         r=self.ledger.observe(2020)
-        self.assertEqual((r["status"],r["reason"],r["exit_price"]),("closed","target","2019"))
+        self.assertEqual((r["status"],r["reason"],Decimal(r["exit_price"])),("closed","target",Decimal("2019")))
         self.assertIsNone(self.ledger.active())
     def test_gap_stop(self):
         self.ledger.open(self.intent(),2001)
@@ -49,5 +50,5 @@ class LedgerTests(unittest.TestCase):
         self.ledger.open(self.intent(),2001)
         self.ledger.observe(2020)
         r=self.ledger.open(self.intent(22,"short"),2001)
-        self.assertEqual((r["stop"],r["target"]),("2007","1983"))
+        self.assertEqual((Decimal(r["stop"]),Decimal(r["target"])),(Decimal("2007"),Decimal("1983")))
         self.assertEqual(self.ledger.observe(1980)["reason"],"target")
