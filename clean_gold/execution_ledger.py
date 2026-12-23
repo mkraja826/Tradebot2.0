@@ -72,3 +72,52 @@ class ExecutionLedger:
                    ORDER BY ny_date"""
             ).fetchall()
             return [dict(row) for row in rows]
+
+    def protection_observations(self):
+        """Read stored protection observations."""
+        with self.db() as c:
+            c.execute("""
+                CREATE TABLE IF NOT EXISTS
+                protection_observations (
+                    client_id TEXT PRIMARY KEY,
+                    evidence TEXT NOT NULL,
+                    observed_at TEXT NOT NULL
+                )
+            """)
+            return [
+                dict(row) for row in c.execute(
+                    "SELECT * FROM protection_observations"
+                ).fetchall()
+            ]
+
+    def record_protection_observation(
+        self, cid, evidence
+    ):
+        from datetime import datetime, timezone
+
+        if not isinstance(evidence, dict):
+            raise ValueError("Invalid evidence")
+
+        self.protection_observations()
+
+        with self.db() as c:
+            row = c.execute(
+                "SELECT client_id FROM demo_orders "
+                "WHERE client_id=?", (cid,)
+            ).fetchone()
+
+            if row is None:
+                raise ValueError("Unknown order")
+
+            c.execute("""
+                INSERT INTO protection_observations
+                (client_id, evidence, observed_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(client_id) DO UPDATE SET
+                evidence=excluded.evidence,
+                observed_at=excluded.observed_at
+            """, (
+                cid,
+                json.dumps(evidence, allow_nan=False),
+                datetime.now(timezone.utc).isoformat()
+            ))
