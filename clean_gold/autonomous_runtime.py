@@ -3,7 +3,8 @@
 from .runtime_recovery import RuntimeRecovery
 
 class AutonomousRuntime:
-    def __init__(self, scheduler, execution):
+    def __init__(self, scheduler, execution, config=None):
+        self.config = config
         self.scheduler = scheduler
         self.execution = execution
         self.ledger = execution.ledger
@@ -31,6 +32,21 @@ class AutonomousRuntime:
             }
 
         decision = self.scheduler.tick(now)
+
+        if self.config is None:
+            return {
+                "status": "configuration_missing",
+                "decision": decision,
+                "execution_effect": "none"
+            }
+
+        if decision.get("status") != "planned":
+            return {
+                "status": "no_entry",
+                "decision": decision,
+                "execution_effect": "none"
+            }
+
 
         return {
             "status": "decision_ready",
