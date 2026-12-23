@@ -11,6 +11,15 @@ class AutonomousRuntime:
             self.ledger, execution
         )
 
+    def prepare_startup(self):
+        """Caller must hold exclusive runtime ownership."""
+        retired = self.recovery.retire_unclaimed()
+
+        return {
+            "retired": retired,
+            "execution_effect": "none"
+        }
+
     def tick(self, now):
         recovery = self.recovery.reconcile()
 
