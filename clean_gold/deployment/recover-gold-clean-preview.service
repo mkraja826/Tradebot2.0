@@ -1,0 +1,26 @@
+# Preview-only unit; not installed by this repository.
+[Unit]
+Description=Clean Gold demo read-only scanner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=recover-gold
+Group=recover-gold
+WorkingDirectory=/opt/recover-gold/clean-current
+EnvironmentFile=/etc/recover-gold/clean-demo.env
+Environment=PYTHONUNBUFFERED=1
+Environment=GOLD_LEDGER_PATH=/var/lib/recover-gold-clean/orders.sqlite
+StateDirectory=recover-gold-clean
+ExecStart=/opt/recover-gold/clean-current/.venv/bin/python -m clean_gold
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
