@@ -1,3 +1,4 @@
+from .runtime_lock import exclusive_runtime
 """Executable read-only Gold scanner. No exchange order transmission."""
 import os,signal,logging
 from .runtime_config import RuntimeConfig
@@ -9,6 +10,10 @@ from .demo_reader import DemoReader
 from .exchange import GoldMarket
 
 def main():
+    with exclusive_runtime(os.environ["GOLD_LEDGER_PATH"] + ".lock"):
+        run_locked()
+
+def run_locked():
     from recover_trading.broker import DeltaDemo
     from tradebot.delta import DeltaDemo as MarketClient
     config=RuntimeConfig(account_id=os.environ["GOLD_DEMO_ACCOUNT_ID"],
