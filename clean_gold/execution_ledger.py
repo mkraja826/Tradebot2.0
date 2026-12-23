@@ -54,6 +54,15 @@ class ExecutionLedger:
                 (ack.state,json.dumps(asdict(ack),default=str,sort_keys=True),ack.order_id,cid))
             return ack
 
+    def abandon_reserved(self, cid):
+        """Retire an unclaimed reservation without resubmission."""
+        with self.db() as c:
+            return c.execute(
+                "UPDATE demo_orders SET state='abandoned' "
+                "WHERE client_id=? AND state='reserved'",
+                (cid,)
+            ).rowcount == 1
+
     def unresolved(self):
         """Return unresolved order records for recovery inspection."""
         with self.db() as c:
