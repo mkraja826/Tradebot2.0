@@ -1,0 +1,25 @@
+[Unit]
+Description=Clean Gold EMA Demo Preview
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=recovertrading
+Group=recovertrading
+WorkingDirectory=/opt/recover-gold/clean-current
+EnvironmentFile=/etc/recover-trading/gold-v2-demo.env
+EnvironmentFile=/etc/recover-gold/clean-product.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/bin/bash /opt/recover-gold/clean-current/clean_gold/deployment/ema-preview.sh
+StateDirectory=recover-gold-clean
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
