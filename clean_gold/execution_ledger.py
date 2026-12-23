@@ -121,3 +121,19 @@ class ExecutionLedger:
                 json.dumps(evidence, allow_nan=False),
                 datetime.now(timezone.utc).isoformat()
             ))
+
+    def filled_entries(self):
+        """Return recorded entries with positive fills."""
+        with self.db() as c:
+            rows = c.execute(
+                "SELECT * FROM demo_orders "
+                "WHERE acknowledgement IS NOT NULL "
+                "ORDER BY ny_date"
+            ).fetchall()
+
+            return [
+                dict(row) for row in rows
+                if json.loads(
+                    row['acknowledgement']
+                )['filled'] > 0
+            ]
