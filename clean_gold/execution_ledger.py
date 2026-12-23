@@ -53,3 +53,13 @@ class ExecutionLedger:
             c.execute("UPDATE demo_orders SET state=?,acknowledgement=?,order_id=? WHERE client_id=?",
                 (ack.state,json.dumps(asdict(ack),default=str,sort_keys=True),ack.order_id,cid))
             return ack
+
+    def unresolved(self):
+        """Return unresolved order records for recovery inspection."""
+        with self.db() as c:
+            rows = c.execute(
+                """SELECT * FROM demo_orders
+                   WHERE state IN ('reserved', 'uncertain', 'open', 'pending')
+                   ORDER BY ny_date"""
+            ).fetchall()
+            return [dict(row) for row in rows]
