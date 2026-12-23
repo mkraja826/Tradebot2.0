@@ -48,3 +48,22 @@ class DemoReader:
             after=after,
             start_time_us=start_time_us
         )
+
+    def complete_order_observation(self):
+        """Collect all active order pages for reporting."""
+        from .pagination import collect_pages
+
+        return collect_pages(
+            self.active_order_observation
+        )
+
+    def complete_fill_observation(self, start_time_us=None):
+        """Collect paginated fill history for reporting."""
+        from .pagination import collect_pages
+
+        return collect_pages(
+            lambda after: self.fill_observation(
+                after=after,
+                start_time_us=start_time_us
+            )
+        )
