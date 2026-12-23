@@ -23,3 +23,46 @@ class DemoExecution:
         record=self.ledger.get(cid)
         if record is None or record["state"]=="reserved":return None
         return self.ledger.record(cid,self.reader.lookup(cid))
+
+    def observe_protection(self, payload, ack, tick):
+        """Inspect observed brackets without exchange mutations."""
+        from .bracket_verification import verify_brackets
+        from .protection import verify_protection
+
+        if ack.filled <= 0 or ack.average_fill is None:
+            return {"status": "awaiting_fill"}
+
+        orders = self.reader.complete_order_observation()
+
+        stop = payload["bracket_stop_loss_price"]
+        target = payload["bracket_take_profit_price"]
+
+        brackets = verify_brackets(
+            orders,
+            payload["product_id"],
+            payload["side"],
+            ack.filled,
+            stop,
+            target
+        )
+
+        ratio = verify_protection(
+            payload["side"],
+            ack.average_fill,
+            stop,
+            target,
+            tick
+        )
+
+        evidence = {
+            "status": "unverified",
+            "brackets_match": brackets,
+            "risk_reward": ratio,
+            "filled": ack.filled
+        }
+
+        self.ledger.record_protection_observation(
+            ack.client_id, evidence
+        )
+
+        return evidence
