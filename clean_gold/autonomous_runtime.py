@@ -3,7 +3,8 @@
 from .runtime_recovery import RuntimeRecovery
 
 class AutonomousRuntime:
-    def __init__(self, scheduler, execution, config=None):
+    def __init__(self, scheduler, execution, config=None, *, submission_enabled=False):
+        self.submission_enabled = submission_enabled is True
         self.config = config
         self.scheduler = scheduler
         self.execution = execution
@@ -47,6 +48,22 @@ class AutonomousRuntime:
                 "execution_effect": "none"
             }
 
+
+        if self.submission_enabled:
+            from datetime import date
+            ack = self.execution.submit(
+                date.fromisoformat(decision['ny_date']),
+                decision,
+                leverage=self.config.leverage,
+                lot_step=self.config.lot_step,
+                min_lots=self.config.min_lots,
+            )
+            return {
+                'status': 'submission_processed',
+                'execution_effect': 'demo_submission_attempt',
+                'decision': decision,
+                'acknowledgement': ack,
+            }
 
         return {
             "status": "decision_ready",

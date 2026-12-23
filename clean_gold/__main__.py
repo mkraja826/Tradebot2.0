@@ -33,6 +33,7 @@ def run_locked():
         DemoExecution(reader,ledger),
         config
     )
+    coordinator.prepare_startup()
     runtime=Runtime(coordinator)
     for sig in (signal.SIGTERM,signal.SIGINT):
         signal.signal(sig,lambda *_:runtime.stop())
