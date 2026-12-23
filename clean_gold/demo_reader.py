@@ -22,3 +22,29 @@ class DemoReader:
         if row.get("client_order_id")!=cid or row.get("product_id")!=self.product_id:
             raise ValueError("Order identity mismatch")
         return row
+
+    def position_observation(self):
+        """Read current product-scoped position evidence."""
+        return {
+            "position": self._broker.positions(
+                self.product_id
+            ),
+            "margined_positions":
+                self._broker.margined_positions(
+                    self.product_id
+                ),
+        }
+
+    def active_order_observation(self, after=None):
+        """Read one page of product-scoped active orders."""
+        return self._broker.active_orders_page(
+            self.product_id, after=after
+        )
+
+    def fill_observation(self, after=None, start_time_us=None):
+        """Read one page of product-scoped fill history."""
+        return self._broker.fills_page(
+            self.product_id,
+            after=after,
+            start_time_us=start_time_us
+        )
