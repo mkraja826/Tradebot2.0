@@ -1,3 +1,4 @@
+from .heartbeat import Heartbeat
 from .autonomous_runtime import AutonomousRuntime
 from .demo_execution import DemoExecution
 from .runtime_lock import exclusive_runtime
@@ -34,7 +35,9 @@ def run_locked():
         config
     )
     coordinator.prepare_startup()
-    runtime=Runtime(coordinator)
+    runtime=Runtime(coordinator, heartbeat=Heartbeat(
+        os.environ.get('GOLD_HEARTBEAT_PATH',
+        '/var/lib/recover-gold-clean/ema_status.json')))
     for sig in (signal.SIGTERM,signal.SIGINT):
         signal.signal(sig,lambda *_:runtime.stop())
     logging.basicConfig(level=logging.INFO)
