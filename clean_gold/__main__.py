@@ -1,3 +1,5 @@
+from .autonomous_runtime import AutonomousRuntime
+from .demo_execution import DemoExecution
 from .runtime_lock import exclusive_runtime
 """Executable read-only Gold scanner. No exchange order transmission."""
 import os,signal,logging
@@ -22,7 +24,16 @@ def run_locked():
     reader=DemoReader(broker,account_id=config.account_id,product_id=config.product_id)
     market=GoldMarket(MarketClient(allow_orders=False))
     ledger=ExecutionLedger(os.environ["GOLD_LEDGER_PATH"])
-    runtime=Runtime(Scheduler(Scanner(config,market,reader,ledger),config.execution_frame))
+    scheduler=Scheduler(
+        Scanner(config,market,reader,ledger),
+        config.execution_frame
+    )
+    coordinator=AutonomousRuntime(
+        scheduler,
+        DemoExecution(reader,ledger),
+        config
+    )
+    runtime=Runtime(coordinator)
     for sig in (signal.SIGTERM,signal.SIGINT):
         signal.signal(sig,lambda *_:runtime.stop())
     logging.basicConfig(level=logging.INFO)
