@@ -5,6 +5,18 @@ class RuntimeRecovery:
         self.ledger = ledger
         self.execution = execution
 
+    def retire_unclaimed(self):
+        """Requires exclusive runtime ownership."""
+        retired = []
+
+        for row in self.ledger.unresolved():
+            if row["state"] == "reserved":
+                cid = row["client_id"]
+                if self.ledger.abandon_reserved(cid):
+                    retired.append(cid)
+
+        return retired
+
     def reconcile(self):
         results = []
 
