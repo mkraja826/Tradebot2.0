@@ -51,5 +51,6 @@ class AutonomousRuntime:
         return {
             "status": "decision_ready",
             "decision": decision,
-            "execution_effect": "none"
+            "execution_effect": "none",
+            "submission_ready": False
         }
