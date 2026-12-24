@@ -22,7 +22,7 @@ def build(output,*,repo=None,revision=None):
         listing=git_read(repo,'ls-tree','-r','-z',revision,'--','admin_mcp').split(b'\0')
         selected=[]
         fixed={'approval-requirements.lock','recover-release-isolated.service','ISOLATED_APPLICATION_CONTRACT.md',
-               'approval.html','approval_page.js','operations.example.json','host-operations.example.json',GOLD_BINDING}
+               'approval.html','approval_page.js','operations.example.json','host-operations.example.json',GOLD_BINDING,"EMA-REVIEW-BINDING.json"}
         for entry in listing:
             if not entry:continue
             header,raw_name=entry.split(b'\t',1);mode,kind,_=header.decode().split();name=raw_name.decode()
@@ -44,6 +44,7 @@ def build(output,*,repo=None,revision=None):
     files += sorted((root/"systemd").glob("*.socket"))
     files += [p for p in (root/'operations.example.json',root/'host-operations.example.json') if p.is_file()]
     if (root/GOLD_BINDING).is_file():files.append(root/GOLD_BINDING)
+    if (root/"EMA-REVIEW-BINDING.json").is_file():files.append(root/"EMA-REVIEW-BINDING.json")
     source={}
     for p in files:
         if p.is_symlink() or not p.is_file():raise ValueError('unsafe package input')
