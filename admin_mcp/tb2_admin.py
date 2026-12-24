@@ -454,7 +454,8 @@ def active_release_inventory():
     import hashlib
     import stat
     rows = []
-    for unit in _GOLD_RELEASE_UNITS:
+    for unit in (*_GOLD_RELEASE_UNITS,
+                 "recover-gold-clean-ema.service"):
         row = {"unit": unit, "status": "unavailable", "runtime_commit_verified": False}
         try:
             result = command(["/usr/bin/systemctl", "show", unit,
@@ -473,6 +474,19 @@ def active_release_inventory():
             row["status"] = "observed"
             row["release_directory"] = None
             row["manifest_sha256"] = None
+            if unit == "recover-gold-clean-ema.service":
+                row["engine"] = "Clean Gold EMA"
+                row["strategy"] = "ema_multiframe"
+                row["environment"] = "delta_india_demo"
+                if raw == "/opt/recover-gold/clean-current":
+                    resolved = Path(raw).resolve()
+                    if re.fullmatch(
+                        r"/opt/recover-gold/clean-releases/[0-9a-f]{40}-standalone",
+                        str(resolved)
+                    ):
+                        row["release_directory"] = str(resolved)
+                        row["release_label"] = resolved.name
+                        row["configured_commit"] = resolved.name.split("-")[0]
             # Only known release trees; do not follow user-supplied paths or expose arbitrary properties.
             if re.fullmatch(r"/opt/recover-gold/(?:components/(?:hybrid|shadow)/)?releases/[A-Za-z0-9_.-]{1,128}", raw):
                 root = Path(raw)
@@ -1211,7 +1225,24 @@ def register(server, release_manager=None, operation_manager=None):
             blocker_report.__name__ = 'project_blocker_report'
             blocker_report.__doc__ = project_blocker_report.__doc__
             registered = blocker_report
-        if tool.__name__ in ('gold_execution_health','gold_control_status','gold_reconcile'):
+        if tool.__name__ == 'gold_execution_health':
+            def ema_health():
+                """Observe Clean Gold EMA runtime without granting control authority."""
+                result = gold_execution_health()
+                result.update(
+                    engine="Clean Gold EMA",
+                    strategy="ema_multiframe",
+                    environment="delta_india_demo",
+                    operation_authorized=False,
+                    execution_effect="none",
+                    execution_readiness="unconfirmed",
+                    exact_checks=None,
+                    exact_observed_at=None
+                )
+                return result
+            ema_health.__name__ = "gold_execution_health"
+            registered = ema_health
+        elif tool.__name__ in ('gold_control_status','gold_reconcile'):
             registered = _bind_gold_report(registered, operation_manager)
         server.tool()(registered)
     if operation_manager is not None:
