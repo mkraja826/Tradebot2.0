@@ -1,5 +1,6 @@
 from .heartbeat import Heartbeat
 from .autonomous_runtime import AutonomousRuntime
+from .gold_runtime_gate import EntryGate
 from .demo_execution import DemoExecution
 from .runtime_lock import exclusive_runtime
 """Executable read-only Gold scanner. No exchange order transmission."""
@@ -29,10 +30,20 @@ def run_locked():
         Scanner(config,market,reader,ledger),
         config.execution_frame
     )
+    commit = os.environ.get("GOLD_RELEASE_COMMIT")
+    manifest = os.environ.get("GOLD_RELEASE_MANIFEST")
+
+    if bool(commit) != bool(manifest):
+        raise ValueError("Incomplete release identity")
+
+    gate = EntryGate(commit, manifest) if commit else None
+
     coordinator=AutonomousRuntime(
         scheduler,
         DemoExecution(reader,ledger),
-        config
+        config,
+        submission_enabled=False,
+        entry_gate=gate
     )
     coordinator.prepare_startup()
     runtime=Runtime(coordinator, heartbeat=Heartbeat(
