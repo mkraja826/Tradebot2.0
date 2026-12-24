@@ -444,6 +444,7 @@ def gold_reconciliation_evidence():
 
 # Admin V3: fixed-target, read-only operational discovery. No broker or control mutations.
 _GOLD_RELEASE_UNITS = (
+    'recover-gold-clean-ema.service',
     "recover-gold-v2-mark-demo.service",
     "recover-gold-v2-mark-hybrid.service",
     "recover-gold-six-shadow.service",
@@ -891,7 +892,7 @@ def gold_macro_status(candidate_commit: str = _GOLD_MACRO_REVIEW_COMMIT):
               "limitation": "On-disk Git blob comparison only; provider/runtime export and loaded-policy verification remain separate."}
     try:
         inventory = active_release_inventory()
-        row = next((r for r in inventory["services"] if r["unit"] == _GOLD_RELEASE_UNITS[0]), {})
+        row = next((r for r in inventory["services"] if r["unit"] == 'recover-gold-v2-mark-demo.service'), {})
         raw = row.get("release_directory")
         if not isinstance(raw, str) or not re.fullmatch(r"/opt/recover-gold/releases/[A-Za-z0-9_.-]{1,128}", raw):
             return report
@@ -1229,9 +1230,9 @@ def register(server, release_manager=None, operation_manager=None):
         if tool.__name__ == 'gold_execution_health':
             def ema_health():
                 """Observe Clean Gold EMA runtime without granting control authority."""
-                from ema_runtime import observe
+
                 try:
-                    result = observe()
+                    result = _gold_diagnostic_export('gold_execution_health')
                 except (OSError, ValueError, RuntimeError,
                         KeyError, TypeError) as exc:
                     result = {
@@ -1254,7 +1255,7 @@ def register(server, release_manager=None, operation_manager=None):
                 return result
             ema_health.__name__ = "gold_execution_health"
             registered = ema_health
-        elif tool.__name__ in ('gold_control_status','gold_reconcile'):
+        elif tool.__name__ == 'gold_reconcile':
             registered = _bind_gold_report(registered, operation_manager)
         server.tool()(registered)
     if operation_manager is not None:
