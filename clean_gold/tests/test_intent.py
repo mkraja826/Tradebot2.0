@@ -19,8 +19,20 @@ class IntentTests(unittest.TestCase):
         p=plan("short","2000","4.01","0.1")
         self.assertEqual(p["stop"],Decimal("2006.1"))
         self.assertEqual(p["target"],Decimal("1981.7"))
+    def test_reference_tick_alignment(self):
+        for side in ('long', 'short'):
+            p = plan(side, '2000.03', '4', '0.1')
+            self.assertEqual(p['reference_price'], Decimal('2000.0'))
+            self.assertEqual(p['stop'] % Decimal('0.1'), 0)
+            self.assertEqual(p['target'] % Decimal('0.1'), 0)
+            risk = abs(p['reference_price'] - p['stop'])
+            reward = abs(p['target'] - p['reference_price'])
+            self.assertEqual(reward, 3 * risk)
+
     def test_invalid_tick(self):
-        with self.assertRaises(ValueError):plan("long","2000.03","4","0.1")
+        for tick in ('0', '-0.1'):
+            with self.assertRaises(ValueError):
+                plan('long', '2000', '4', tick)
     def test_intent_risk(self):
         p=build_intent(**self.args())
         self.assertEqual(p["status"],"planned")
