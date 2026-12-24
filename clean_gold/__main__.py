@@ -3,7 +3,7 @@ from .autonomous_runtime import AutonomousRuntime
 from .gold_runtime_gate import EntryGate
 from .demo_execution import DemoExecution
 from .runtime_lock import exclusive_runtime
-"""Executable read-only Gold scanner. No exchange order transmission."""
+"""Standalone Gold EMA demo runtime."""
 import os,signal,logging
 from .runtime_config import RuntimeConfig
 from .runtime import Runtime
@@ -36,13 +36,21 @@ def run_locked():
     if bool(commit) != bool(manifest):
         raise ValueError("Incomplete release identity")
 
-    gate = EntryGate(commit, manifest) if commit else None
+    enabled = os.environ.get("GOLD_EXECUTION_ENABLED", "0") == "1"
+
+    if enabled and not commit:
+        raise ValueError("Standalone execution identity required")
+
+    gate = EntryGate(
+        commit, manifest,
+        root="/var/lib/recover-gold-clean-control"
+    ) if commit else None
 
     coordinator=AutonomousRuntime(
         scheduler,
         DemoExecution(reader,ledger),
         config,
-        submission_enabled=False,
+        submission_enabled=enabled,
         entry_gate=gate
     )
     coordinator.prepare_startup()
