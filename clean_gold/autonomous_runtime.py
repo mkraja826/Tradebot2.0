@@ -3,8 +3,9 @@
 from .runtime_recovery import RuntimeRecovery
 
 class AutonomousRuntime:
-    def __init__(self, scheduler, execution, config=None, *, submission_enabled=False):
+    def __init__(self, scheduler, execution, config=None, *, submission_enabled=False, entry_gate=None):
         self.submission_enabled = submission_enabled is True
+        self.entry_gate = entry_gate
         self.config = config
         self.scheduler = scheduler
         self.execution = execution
@@ -50,20 +51,31 @@ class AutonomousRuntime:
 
 
         if self.submission_enabled:
-            from datetime import date
-            ack = self.execution.submit(
-                date.fromisoformat(decision['ny_date']),
-                decision,
-                leverage=self.config.leverage,
-                lot_step=self.config.lot_step,
-                min_lots=self.config.min_lots,
-            )
-            return {
-                'status': 'submission_processed',
-                'execution_effect': 'demo_submission_attempt',
-                'decision': decision,
-                'acknowledgement': ack,
-            }
+            if self.entry_gate is None:
+                return {
+                    'status': 'entry_gate_missing',
+                    'execution_effect': 'none'
+                }
+            with self.entry_gate.entry_window() as allowed:
+                if allowed is not True:
+                    return {
+                        'status': 'entries_paused',
+                        'execution_effect': 'none'
+                    }
+                from datetime import date
+                ack = self.execution.submit(
+                    date.fromisoformat(decision['ny_date']),
+                    decision,
+                    leverage=self.config.leverage,
+                    lot_step=self.config.lot_step,
+                    min_lots=self.config.min_lots,
+                )
+                return {
+                    'status': 'submission_processed',
+                    'execution_effect': 'demo_submission_attempt',
+                    'decision': decision,
+                    'acknowledgement': ack,
+                }
 
         return {
             "status": "decision_ready",
