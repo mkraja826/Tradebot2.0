@@ -3,9 +3,9 @@ const families = ['mark_trend_pullback','mark_swing_continuation','mark_structur
  'mark_volatility_expansion','mark_vwap_mean_reversion','mark_opening_range_breakout']
 export type Report = Record<string,any>
 export function decode(s:Report,now=Date.now()/1000){
- if(s?.schema!=='recover.gold.reporting.1'||s.symbol!=='XAUTUSD'||s.environment!=='delta_india_demo'
-  ||s.execution_effect!=='none'||s.release?.commit!=='725b57d53b8bbfd1e170baf202bf27464f01e855'
-  ||s.release?.manifest!=='45a808f104425e2437b79537a3b8c231a7b644510ba2ce16fcc5ed32292877d3'||!Number.isSafeInteger(s.as_of)
+ if(s?.schema!=='recover.gold.reporting.2'||s.symbol!=='XAUTUSD'||s.environment!=='delta_india_demo'
+  ||s.execution_effect!=='none'||s.release?.commit!=='6ea6a867a0a7862a5a4ce92007cd5859e5f61b77'
+  ||s.release?.manifest!=='ade758ea48f7da3b80dd136b7f3ba21c99936ed7643efd260b04fa4fb1cab4f3'||!Number.isSafeInteger(s.as_of)
   ||now-s.as_of>60||s.as_of>now+5||!Array.isArray(s.trades)||!Array.isArray(s.decisions)
   ||!Number.isSafeInteger(s.policy_revision)||!s.modes||Object.keys(s.modes).length!==6
   ||!families.every(k=>['enabled','disabled','shadow'].includes(s.modes[k]))

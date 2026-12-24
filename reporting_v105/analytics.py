@@ -12,7 +12,7 @@ def metrics(s):
     return dict(snapshot_id=s["snapshot_id"], as_of_utc=s["as_of_utc"],account_scope=s["account_scope"],
                 release=s["release"],controller=s["controller"],position_state=s["position_state"],
                 scanner_fresh=s["scanner_fresh"], policy_revision=s["policy_revision"],
-                modes=s["modes"],performance=s["performance"])
+                modes=s["modes"],performance=s["performance"],strategies=s["strategies"],evidence=s["evidence"])
 
 
 def register(server, reader=read, research=None):

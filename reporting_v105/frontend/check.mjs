@@ -38,6 +38,7 @@ for(const active of pages){
  }
  if(active.id==='wallet')assert.ok(html.includes('Transaction history')&&html.includes('commission'))
  if(active.id==='intelligence'&&doc.scanner_fresh)assert.ok(html.includes(doc.scan_utc))
+ if(active.id==='intelligence')assert.ok(html.includes('Decision evidence')&&html.includes('Tape continuity'))
  console.log('PASS',active.id)
 }
 const family=Object.keys(doc.modes)[0]

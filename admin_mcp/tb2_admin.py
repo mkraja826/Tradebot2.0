@@ -966,10 +966,10 @@ def _bind_gold_report(tool, manager):
     from math import isfinite
     import stat
 
-    COMMIT = "725b57d53b8bbfd1e170baf202bf27464f01e855"
-    MANIFEST = "45a808f104425e2437b79537a3b8c231a7b644510ba2ce16fcc5ed32292877d3"
+    COMMIT = "6ea6a867a0a7862a5a4ce92007cd5859e5f61b77"
+    MANIFEST = "ade758ea48f7da3b80dd136b7f3ba21c99936ed7643efd260b04fa4fb1cab4f3"
 
-    SCHEMA = "recover.gold.reporting.1"
+    SCHEMA = "recover.gold.reporting.2"
     START = 1796063400
     FAMILIES = ("mark_trend_pullback", "mark_swing_continuation", "mark_structure_breakout",
                 "mark_volatility_expansion", "mark_vwap_mean_reversion", "mark_opening_range_breakout")
@@ -1044,7 +1044,7 @@ def _bind_gold_report(tool, manager):
         return dict(snapshot_id=s["snapshot_id"], as_of_utc=s["as_of_utc"],account_scope=s["account_scope"],
                     release=s["release"],controller=s["controller"],position_state=s["position_state"],
                     scanner_fresh=s["scanner_fresh"], policy_revision=s["policy_revision"],
-                    modes=s["modes"],performance=s["performance"])
+                    modes=s["modes"],performance=s["performance"],strategies=s["strategies"],evidence=s["evidence"])
 
     CHECKS = {"current_exposure_verified","demo_account","entry_control","exclusive_controller",
               "no_inflight_submission","protective_management","runtime_release_verified","state_fresh"}
