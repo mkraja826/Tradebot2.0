@@ -24,6 +24,7 @@ def build(repo, revision, sequence, dest):
         raise ValueError("exact Git commit and positive release sequence required")
     sources = {}
     for member, filename in (("__main__.py", "vm_connector.py"), ("tb2_admin.py", "tb2_admin.py"),
+        ('ema_runtime.py', 'ema_runtime.py'),
                              ("legacy_stdio.py", "legacy_stdio.py"),
                              ("admin_operation_spec.py", "admin_operation_spec.py"),
                              ("shell_spec.py", "shell_spec.py"),

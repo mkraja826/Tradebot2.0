@@ -588,6 +588,7 @@ def project_blocker_report():
 # The preflight and unsigned preview use only committed source in the standalone
 # checkout. They cannot sign, activate a release or change a trading service.
 _CONNECTOR_PACKAGE_FILES = (
+    'ema_runtime.py',
     "vm_connector.py", "tb2_admin.py", "legacy_stdio.py", "admin_operation_spec.py",
     "shell_spec.py", "shell_tools.py", "service_inventory.py", "btc_v3_monitor.py",
     "host_operation_spec.py", "build_vm_connector.py", "build_release_package.py", "consolidated_package.py",
@@ -1228,7 +1229,18 @@ def register(server, release_manager=None, operation_manager=None):
         if tool.__name__ == 'gold_execution_health':
             def ema_health():
                 """Observe Clean Gold EMA runtime without granting control authority."""
-                result = gold_execution_health()
+                from ema_runtime import observe
+                try:
+                    result = observe()
+                except (OSError, ValueError, RuntimeError,
+                        KeyError, TypeError) as exc:
+                    result = {
+                        'status': 'unavailable',
+                        'error_type': type(exc).__name__,
+                        'runtime_path_matched': False,
+                        'deployment_authorized': False,
+                        'execution_effect': 'none',
+                    }
                 result.update(
                     engine="Clean Gold EMA",
                     strategy="ema_multiframe",

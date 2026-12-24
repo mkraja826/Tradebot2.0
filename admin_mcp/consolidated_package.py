@@ -27,6 +27,8 @@ CONNECTOR_MEMBERS = frozenset({
     "build_vm_connector.py", "host_operation_spec.py",
     "build_release_package.py", "consolidated_package.py",
 })
+EMA_CONNECTOR_MEMBERS = CONNECTOR_MEMBERS | frozenset({'ema_runtime.py'})
+
 REQUIRED_BOOTSTRAP = frozenset({
     "gold_amendment_transition.py",
     "gold_control_daemon.py", "gold_reporting_session.py", "gold_trade_epoch.py", "gold_operational_provision.py",
@@ -193,7 +195,7 @@ def verify_contents(directory, expected_commit, expected_sequence):
         members = archive.infolist()
         member_names = [m.filename for m in members]
         if (len(members) > 100 or len(set(member_names)) != len(member_names)
-                or set(member_names) != CONNECTOR_MEMBERS
+                or frozenset(member_names) not in (CONNECTOR_MEMBERS, EMA_CONNECTOR_MEMBERS)
                 or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.py", m.filename)
                        or m.file_size > 2 * 1024 * 1024 for m in members)):
             raise ValueError("unexpected connector members")
@@ -201,6 +203,11 @@ def verify_contents(directory, expected_commit, expected_sequence):
             raise ValueError("connector CRC failure")
         connector_sources = {m.filename: archive.read(m) for m in members}
     files = verified_bootstrap_payload(blobs["bootstrap.tar.gz"], expected_commit)
+    if ('ema_runtime.py' in connector_sources) != (
+        'ema_runtime.py' in files
+    ):
+        raise ValueError('EMA runtime inventory mismatch')
+
     for name, data in connector_sources.items():
         source_name = "vm_connector.py" if name == "__main__.py" else name
         if files.get(source_name) != data:
