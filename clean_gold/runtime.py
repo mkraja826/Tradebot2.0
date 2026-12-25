@@ -15,7 +15,12 @@ class Runtime:
         self.stop_event.set()
     def step(self):
         result=self.scheduler.tick(self.clock())
-        self.logger.info("scan_status=%s",result.get("status","unknown"))
+        decision = result.get('decision') or {}
+        self.logger.info(
+            'scan_status=%s decision_status=%s',
+            result.get('status', 'unknown'),
+            decision.get('status', 'unknown')
+        )
         if self.heartbeat is not None:
             self.heartbeat.publish(result)
         return result
