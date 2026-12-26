@@ -589,7 +589,7 @@ def project_blocker_report():
 # The preflight and unsigned preview use only committed source in the standalone
 # checkout. They cannot sign, activate a release or change a trading service.
 _CONNECTOR_PACKAGE_FILES = (
-    'ema_runtime.py',
+    'ema_runtime.py', 'ema_package.py',
     "vm_connector.py", "tb2_admin.py", "legacy_stdio.py", "admin_operation_spec.py",
     "shell_spec.py", "shell_tools.py", "service_inventory.py", "btc_v3_monitor.py",
     "host_operation_spec.py", "build_vm_connector.py", "build_release_package.py", "consolidated_package.py",
