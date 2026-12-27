@@ -14,6 +14,10 @@ UNIT = "recover-gold-clean-ema.service"
 CURRENT = Path("/opt/recover-gold/clean-current")
 RELEASE = CURRENT.parent / "clean-releases" / (COMMIT + "-standalone")
 REPORTS = Path("/var/lib/recover-ema-reporting")
+# The 24x7 deployment retained an earlier entry-policy identity. Display it
+# as a discrepancy only. Never use its pause flag as a current authorization.
+PREVIOUS_ENTRY = ("9b0119d3bdcac87f9e8e0addabfae4b2ac472440",
+                  "75ce0445b0f61d1742156e67d0db85902a7bffa15b65fd12befaba2ee50b7b70")
 ENTRY = Path("/var/lib/recover-gold-clean-control/entry.json")
 SCOPE = dict(symbol="XAUTUSD", environment="delta_india_demo", execution_effect="none")
 
@@ -27,7 +31,11 @@ def trusted(path, uid, limit):
     require(path.resolve(strict=True) == path)
     for parent in path.parents:
         st = parent.stat()
-        require(st.st_uid in (0, uid) and not st.st_mode & 0o022)
+        require(st.st_uid in (0, uid) and not st.st_mode & 0o002)
+        if st.st_mode & 0o020:
+            # git archive creates 0775 subdirectories. Only allow root:root
+            # inside this exact release, subject to the complete tree digest.
+            require(uid == st.st_uid == st.st_gid == 0 and RELEASE in parent.parents)
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
         st = os.fstat(f.fileno())
         require(stat.S_ISREG(st.st_mode) and st.st_uid == uid and st.st_nlink == 1
@@ -43,6 +51,9 @@ def trusted(path, uid, limit):
 def inventory_matches():
     try:
         require(CURRENT.resolve(strict=True) == RELEASE)
+        import grp, pwd
+        require(not set(grp.getgrgid(0).gr_mem).difference({"root"}))
+        require(not any(u.pw_gid == 0 and u.pw_uid != 0 for u in pwd.getpwall()))
         files = {}
         for p in RELEASE.rglob("*"):
             require(not p.is_symlink())
@@ -101,8 +112,9 @@ def validate(data, gate, now):
     require(fresh(generated, now) and type(age) in (int, float) and 0 <= age <= 60
             and fresh(generated - age, now))
     require(gate["symbol"] == "XAUTUSD" and gate["environment"] == "demo"
-            and gate["commit_sha"] == COMMIT and gate["manifest_sha256"] == ARCHIVE_SHA
+            and (gate["commit_sha"], gate["manifest_sha256"]) in ((COMMIT, ARCHIVE_SHA), PREVIOUS_ENTRY)
             and type(gate["paused"]) is bool and gate["version"] == 1)
+    bound = (gate["commit_sha"], gate["manifest_sha256"]) == (COMMIT, ARCHIVE_SHA)
     status = label(data["controller"]["status"])
     require(type(data["orders"]) is list and type(data["errors"]) is list)
     journal = []
@@ -111,13 +123,19 @@ def validate(data, gate, now):
         journal.append(dict(ny_date=o["ny_date"], state=label(o["state"])))
     result = dict(runtime_fresh=True, snapshot_time=generated, runtime_age_seconds=now-generated+age,
                   controller_status=status, reported_controller_status=status,
-                  entry_pause_state="paused" if gate["paused"] else "unpaused",
+                  entry_pause_state=("paused" if gate["paused"] else "unpaused") if bound else "unverified",
+                  entry_record=dict(commit=gate["commit_sha"], manifest_sha256=gate["manifest_sha256"],
+                                    paused=gate["paused"], matches_review_binding=bound),
+                  reported_blocker=None if bound else "entry_release_mismatch",
+                  journal_scope="entry order states only, not position closure",
                   errors=[label(e) for e in data["errors"][:8]], execution_journal=journal,
                   broker_available=False, broker_position_state="unverified",
                   recorded_order_count=len(data["orders"]), reconciliation_summary_fresh=False)
     try:
         b = broker(data, now)
-        result.update(broker=b, broker_available=True, broker_position_state=b["position_state"])
+        result.update(broker=b, broker_available=True, broker_position_state=b["position_state"],
+                      protection_verified=False,
+                      position_without_visible_orders=bool(b["signed_contracts"] and not b["open_order_count"]))
     except (KeyError, TypeError, ValueError):
         pass
     return result
@@ -145,7 +163,7 @@ def detail(data, pid, basic, now):
                                      for k in ("15m","1h","4h")}
         require(data["alignment"] in ("long","short","neutral"))
         result["alignment"] = data["alignment"]
-    for k in ("market_error","orders_error","fills_error"):
+    for k in ("market_error","orders_error","fills_error","journal_error"):
         if k in data:
             result[k] = label(data[k])
     for k in ("since","fill_count","active_count"):
@@ -154,6 +172,14 @@ def detail(data, pid, basic, now):
             result[k] = data[k]
     if "active_count" in data:
         require(data["active_count"] == basic["broker"]["open_order_count"])
+    if "last_entry" in data:
+        entry = data["last_entry"]
+        require(entry["side"] in ("buy", "sell"))
+        result["last_entry"] = dict(side=entry["side"], order_state=label(entry["order_state"]),
+                                    filled=amount(entry["filled"]), average_fill=amount(entry["average_fill"]),
+                                    requested_stop=amount(entry["requested_stop"]),
+                                    requested_target=amount(entry["requested_target"]),
+                                    active_protection_verified=False)
     if "position" in data:
         result["position"] = {k: amount(data["position"][k]) for k in
                               ("size","entry_price","realized_pnl","unrealized_pnl","liquidation_price")
@@ -187,7 +213,9 @@ def report(tool):
         running = before["ActiveState"] == "active" and before["SubState"] == "running"
         base.update(service_running=running, service_restarts=int(before["NRestarts"]))
         require(running and int(before["MainPID"]) > 0 and before["WorkingDirectory"] == str(CURRENT))
+        base["reported_blocker"] = "runtime_inventory_unverified"
         require(inventory_matches())
+        base["reported_blocker"] = "snapshot_or_entry_unverified"
         import pwd
         uid = pwd.getpwnam("recovertrading").pw_uid
         data = json.loads(trusted(REPORTS / "current.json", uid, 262144))
@@ -202,6 +230,7 @@ def report(tool):
         require(service() == before and CURRENT.resolve(strict=True) == RELEASE)
         base.update(fields, status="observed", pid=int(before["MainPID"]),
                     release=dict(commit=COMMIT, manifest_sha256=ARCHIVE_SHA,
+                                 manifest_kind="admin_review_archive",
                                  inventory_sha256=TREE_SHA, inventory_verified=True,
                                  runtime_commit_verified=False))
         if tool == "gold_broker_evidence" and not base["broker_available"]:

@@ -32,6 +32,36 @@ class Reader(unittest.TestCase):
         self.assertEqual(row["entry_pause_state"], "unpaused")
         self.assertEqual(row["controller_status"], "no_entry")
 
+    def test_previous_policy_is_not_current_authority(self):
+        gate = dict(self.gate, commit_sha=rt.PREVIOUS_ENTRY[0], manifest_sha256=rt.PREVIOUS_ENTRY[1])
+        row = rt.validate(self.snapshot, gate, 100)
+        self.assertTrue(row["broker_available"])
+        self.assertFalse(row["entry_record"]["matches_review_binding"])
+        self.assertEqual(row["reported_blocker"], "entry_release_mismatch")
+        self.assertEqual(row["entry_pause_state"], "unverified")
+        with self.assertRaises(ValueError):
+            rt.validate(self.snapshot, dict(gate, manifest_sha256=rt.ARCHIVE_SHA), 100)
+
+    def test_filled_entry_is_not_protection(self):
+        self.snapshot["broker"].update(position_state="long", signed_contracts=3)
+        self.snapshot["orders"] = [dict(ny_date="2026-12-27", state="closed")]
+        row = rt.validate(self.snapshot, self.gate, 100)
+        self.assertTrue(row["position_without_visible_orders"])
+        self.assertFalse(row["protection_verified"])
+        d = dict(rt.SCOPE, pid=32, commit=rt.COMMIT, manifest=rt.ARCHIVE_SHA, generated=99,
+                 heartbeat=97, product_id=181689, session_open=True, bar_open=0, account_suffix="1234",
+                 contracts=3, decision="no_entry", active_count=0, active=[],
+                 last_entry=dict(side="buy", order_state="closed", filled="3", average_fill="42",
+                                 requested_stop="41", requested_target="45", client_id="private"))
+        entry = rt.detail(d, 32, row, 100)["last_entry"]
+        self.assertFalse(entry["active_protection_verified"])
+        self.assertNotIn("client_id", entry)
+        self.assertEqual(entry["requested_stop"], "41")
+        self.snapshot["broker"].update(open_order_count=2)
+        row = rt.validate(self.snapshot, self.gate, 100)
+        self.assertFalse(row["position_without_visible_orders"])
+        self.assertFalse(row["protection_verified"])
+
     def test_stale_future_or_wrong_scope(self):
         for change in [dict(generated=101), dict(heartbeat_age_seconds=60),
                        dict(environment="live"), dict(symbol="BTCUSD"),
@@ -71,6 +101,14 @@ class Reader(unittest.TestCase):
         self.assertEqual(list(inspect.signature(registered["gold_reconcile"]).parameters),
                          ["commit_sha", "manifest_sha256"])
         self.assertEqual(registered["gold_reconcile"]("0"*40, "0"*64)["status"], "ema_binding_mismatch")
+        with patch.object(admin, "read_service"), patch.object(admin, "command",
+                return_value={"exit_code": 1, "stdout": "", "stderr": "permission denied"}), \
+                patch.object(rt, "service", side_effect=OSError):
+            diagnostic = registered["service_diagnostics"](rt.UNIT)
+            self.assertIsNone(diagnostic["counts"])
+            self.assertFalse(diagnostic["heartbeat_fresh"])
+            self.assertEqual(diagnostic["journal_status"], "permission_limited")
+            self.assertIsNone(registered["service_logs"](rt.UNIT)["counts"])
         with patch.object(rt, "service", side_effect=OSError):
             for name in ("gold_control_status","gold_execution_health","gold_broker_evidence",
                          "gold_resume_preflight","gold_restart_preflight"):

@@ -51,6 +51,27 @@ def capture():
                 tick_size=str(s.tick_size), contract_size=str(s.contract_size),
                 balance_usd=str(usd["balance"]), contracts=s.signed_size,
                 account_suffix=c.account_id[-4:], bar_open=int(start.timestamp()))
+    # Query the existing journal read-only. A closed entry can leave a live
+    # position. Requested bracket levels are not active exchange orders.
+    try:
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect("file:/var/lib/recover-gold-clean/orders.sqlite?mode=ro",
+                                     uri=True, timeout=0.1)) as db:
+            db.execute("PRAGMA query_only=ON")
+            row = db.execute("SELECT payload,acknowledgement FROM demo_orders "
+                             "WHERE acknowledgement IS NOT NULL ORDER BY rowid DESC LIMIT 1").fetchone()
+        if row:
+            order, ack = map(json.loads, row)
+            rt.require(order["product_id"] == c.product_id and order["reduce_only"] is False
+                       and order["client_order_id"] == ack["client_id"])
+            if ack["filled"] > 0:
+                data["last_entry"] = dict(side=order["side"], order_state=ack["state"],
+                    filled=str(ack["filled"]), average_fill=str(ack["average_fill"]),
+                    requested_stop=str(order["bracket_stop_loss_price"]),
+                    requested_target=str(order["bracket_take_profit_price"]))
+    except Exception as exc:
+        data["journal_error"] = type(exc).__name__
     # Do not infer the engine's nested rejection from a reconstructed scan.
     try:
         market = GoldMarket(Market(allow_orders=False))

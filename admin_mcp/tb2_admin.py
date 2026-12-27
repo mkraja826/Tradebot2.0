@@ -172,6 +172,11 @@ def service_logs(name: str, minutes: int=60):
     if not 1<=minutes<=1440:raise ValueError("minutes must be 1..1440")
     r=command(["/usr/bin/journalctl","--no-pager","-u",name,"--since",f"{minutes} minutes ago","-n","3000","-o","cat"])
     lines=r["stdout"].splitlines()
+    if name == ema_runtime.UNIT and r["exit_code"]:
+        evidence = ema_runtime.report("service_logs")
+        return dict(service=name, journal_status="unavailable", exit_code=r["exit_code"],
+                    counts=None, heartbeat_errors=evidence.get("errors"),
+                    runtime_fresh=evidence["runtime_fresh"], execution_effect="none")
     return {"service":name,"observed_lines":len(lines),"exit_code":r["exit_code"],
             "counts":{k:sum(k in s.lower() for s in lines) for k in ("error","exception","timeout","http_402","failed","disk full")},
             "note":"bounded aggregate only; verify journal permission locally"}
@@ -452,6 +457,8 @@ def active_release_inventory():
                         row["inventory_verified"] = ema_runtime.inventory_matches()
                         if row["inventory_verified"]:
                             row["manifest_sha256"] = ema_runtime.ARCHIVE_SHA
+                            row["manifest_kind"] = "admin_review_archive"
+                            row["inventory_sha256"] = ema_runtime.TREE_SHA
             # Only known release trees; do not follow user-supplied paths or expose arbitrary properties.
             if re.fullmatch(r"/opt/recover-gold/(?:components/(?:hybrid|shadow)/)?releases/[A-Za-z0-9_.-]{1,128}", raw):
                 root = Path(raw)
@@ -535,6 +542,10 @@ def _project_blocker_report(operation_manager=None, release_manager=None):
         evidence = gold_reconciliation_evidence()
         if health.get("runtime_fresh") is not True:
             add("gold_runtime_evidence", "unknown", "Gold runtime observations stale or unavailable.")
+        if health.get("reported_blocker") == "entry_release_mismatch":
+            add("entry_release_mismatch", "unverified", "Entry record differs from the EMA review binding.")
+        if health.get("position_without_visible_orders") is True:
+            add("position_protection", "unverified", "Nonzero demo position with no visible active orders.")
         if evidence.get("historical_ownership_verified") is not True or evidence.get("recovery_verified") is not True:
             add("gold_reconciliation", "unverified", "Diagnostic summary cannot establish historical ownership or recovery.")
     except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
@@ -1002,9 +1013,17 @@ def register(server, release_manager=None, operation_manager=None):
             history.__name__='audit_history';registered=history
         if operation_manager is not None and tool.__name__=='service_diagnostics':
             def diagnostics(name:str,minutes:int=60):
-                """Read bounded journal aggregates through the root-provisioned diagnostic handler."""
+                """Read bounded journal aggregates and distinguish standalone EMA heartbeat errors."""
                 read_service(name)
                 if type(minutes) is not int or not 1<=minutes<=1440:raise ValueError('invalid diagnostic window')
+                if name == ema_runtime.UNIT:
+                    # This standalone service has no privileged diagnostic handler.
+                    result = service_diagnostics(name, minutes)
+                    observation = ema_runtime.report("service_diagnostics")
+                    return dict(result, heartbeat_errors=observation.get("errors"),
+                                heartbeat_fresh=observation["runtime_fresh"],
+                                controller_status=observation.get("controller_status"),
+                                reported_blocker=observation.get("reported_blocker"))
                 return operation_manager.inspect('diagnostics',dict(service=name,minutes=minutes))
             diagnostics.__name__='service_diagnostics';registered=diagnostics
         if operation_manager is not None and tool.__name__=='gold_release_verify':

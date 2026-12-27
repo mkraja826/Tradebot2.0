@@ -105,11 +105,11 @@ def verify_signature(
         signature_verified=True,
     )
 
-# Distinct identities for the archive used by the entry policy and the
-# normalized, sorted SHA256SUMS of its unpacked files.
-COMMIT = "9b0119d3bdcac87f9e8e0addabfae4b2ac472440"
-ARCHIVE_SHA = "75ce0445b0f61d1742156e67d0db85902a7bffa15b65fd12befaba2ee50b7b70"
-TREE_SHA = "1b7ee9e71c6493573632ae81f0993c95ea6c22e673199cf14244e2fbff7e0f94"
+# Review archive built from Git, independently compared with the deployed
+# tree. This is NOT a claim about the archive used to start the process.
+COMMIT = "da3e63155f4e4ce25890837a6704462c5fae4a33"
+ARCHIVE_SHA = "00946378b81fdecf5984ad698bb79f3ecdcdfab93558b3e813646aed56c99d02"
+TREE_SHA = "3f1a1dd7378756299ac6a4bae1e4a62dea7b677a8ae1ea544d7809d525f199b0"
 
 
 def tree_digest(files):

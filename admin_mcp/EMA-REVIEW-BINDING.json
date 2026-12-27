@@ -1,8 +1,8 @@
 {
-  "commit": "9b0119d3bdcac87f9e8e0addabfae4b2ac472440",
+  "commit": "da3e63155f4e4ce25890837a6704462c5fae4a33",
   "deployment_authorized": false,
   "environment": "demo",
-  "manifest_sha256": "75ce0445b0f61d1742156e67d0db85902a7bffa15b65fd12befaba2ee50b7b70",
+  "manifest_sha256": "00946378b81fdecf5984ad698bb79f3ecdcdfab93558b3e813646aed56c99d02",
   "scope": "gold_demo_ema_review_binding",
   "strategy": "ema_multitimeframe",
   "symbol": "XAUTUSD",
