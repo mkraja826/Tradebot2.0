@@ -10,7 +10,7 @@ class SimulationLedger:
         self.path=path
         with self.db() as c:
             c.execute("""CREATE TABLE IF NOT EXISTS simulated_orders(
-                client_id TEXT PRIMARY KEY, ny_date TEXT UNIQUE NOT NULL,
+                client_id TEXT PRIMARY KEY, ny_date TEXT NOT NULL,
                 side TEXT NOT NULL, size INTEGER NOT NULL, fill TEXT NOT NULL,
                 stop TEXT NOT NULL,target TEXT NOT NULL,status TEXT NOT NULL,
                 exit_price TEXT,reason TEXT)""")
@@ -31,7 +31,7 @@ class SimulationLedger:
         if due.tzinfo is None or intent.get("status")!="planned" or intent.get("scope")!="demo":
             raise ValueError("Invalid pending intent")
         with self.db() as c:
-            if c.execute("SELECT 1 FROM simulated_orders WHERE ny_date=? OR status='open'",(intent["ny_date"],)).fetchone():
+            if c.execute("SELECT 1 FROM simulated_orders WHERE client_id=? OR status='open'",(intent['client_order_id'],)).fetchone():
                 return False
             return c.execute("INSERT OR IGNORE INTO pending_sim VALUES(1,?,?)",(due.isoformat(),json.dumps(intent,default=str))).rowcount==1
 

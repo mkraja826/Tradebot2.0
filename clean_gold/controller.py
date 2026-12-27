@@ -21,13 +21,12 @@ class Controller:
         if active:
             return {"status":"position_open","position":active}
         day=bar.close_time.astimezone(NY).date()
-        if self.ledger.traded_day(day):return {"status":"daily_limit"}
         d=preview(frames=frames,bar_open=bar.open_time,bar_close=bar.close_time,
                   last_trade_date=None,flat=True,equity=equity,available_margin=available_margin,
                   reference_price=bar.close,contract_size=contract_size,lot_step=lot_step,min_lots=min_lots,
                   risk_fraction=risk_fraction,leverage=leverage,atr_multiplier=atr_multiplier,fee_rate=fee_rate)
         if d["status"]!="preview":return d
-        intent=build_intent(ny_date=bar.close_time.astimezone(NY).date(),product_id=product_id,
+        intent=build_intent(ny_date=bar.close_time.astimezone(NY).date(),bar_close=bar.close_time,product_id=product_id,
                             side=d["side"],reference_price=bar.close,atr=d["atr"],tick_size=tick_size,
                             equity=equity,available_margin=available_margin,contract_size=contract_size,
                             lot_step=lot_step,min_lots=min_lots,risk_fraction=risk_fraction,

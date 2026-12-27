@@ -16,9 +16,7 @@ def direction(confirmed_pairs):
 def eligible(bar_close, last_trade_date, flat):
     if bar_close.tzinfo is None:
         raise ValueError("Timezone-aware bar close required")
-    ny = bar_close.astimezone(NY)
-    minute = ny.hour * 60 + ny.minute
-    return flat and ny.weekday() < 5 and 570 <= minute < 750 and ny.date() != last_trade_date
+    return flat
 
 def bracket(side, fill, atr, multiplier=1.5):
     """Immutable price levels computed from initial confirmed ATR."""

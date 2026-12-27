@@ -31,10 +31,10 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(preview(**a)["status"],"ineligible")
     def test_daily_limit(self):
         a=self.args();a["last_trade_date"]=self.open.date()
-        self.assertEqual(preview(**a)["status"],"ineligible")
+        self.assertEqual(preview(**a)["status"],"preview")
     def test_outside_window(self):
         a=self.args();a["bar_open"]+=timedelta(hours=4);a["bar_close"]+=timedelta(hours=4)
-        self.assertEqual(preview(**a)["status"],"ineligible")
+        self.assertEqual(preview(**a)["status"],"preview")
     def test_missing_history(self):
         a=self.args();a["frames"]["4h"]=[]
         self.assertEqual(preview(**a)["status"],"insufficient_history")

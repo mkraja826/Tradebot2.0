@@ -38,10 +38,10 @@ class ControllerTests(unittest.TestCase):
         self.cycle()
         self.assertEqual(self.cycle()["status"],"pending")
         self.assertIsNone(self.ledger.active())
-    def test_target_and_daily_limit(self):
+    def test_target_and_planned(self):
         self.cycle();r=self.cycle(1)["position"]
         self.assertEqual(self.controller.on_price(Decimal(r["target"]))["reason"],"target")
-        self.assertEqual(self.cycle(2)["status"],"daily_limit")
+        self.assertEqual(self.cycle(2)["status"],'planned')
     def test_short_stop(self):
         self.cycle(trend=-1);r=self.cycle(1,trend=-1)["position"]
         self.assertEqual(r["side"],"sell")
@@ -52,8 +52,8 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.ledger.active())
         self.assertEqual(self.ledger.pending()[0],self.start+timedelta(minutes=3))
     def test_outside_window(self):
-        self.assertEqual(self.cycle(240)["status"],"ineligible")
-        self.assertIsNone(self.ledger.pending())
+        self.assertEqual(self.cycle(240)["status"],"planned")
+        self.assertIsNotNone(self.ledger.pending())
     def test_open_position_blocks_signal(self):
         self.cycle();self.cycle(1)
         self.assertEqual(self.cycle(2,trend=-1)["status"],"position_open")

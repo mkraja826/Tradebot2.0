@@ -33,8 +33,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(s.calls),1)
     def test_outside(self):
         s=ScannerStub();q=Scheduler(s,"1m")
-        self.assertEqual(q.tick(datetime(2026,12,21,17,30,tzinfo=timezone.utc))["status"],"outside_session")
-        self.assertFalse(s.calls)
+        self.assertEqual(q.tick(datetime(2026,12,21,17,30,tzinfo=timezone.utc))["status"],"preview")
+        self.assertEqual(len(s.calls),1)
     def test_runtime_step(self):
         s=ScannerStub();q=Scheduler(s,"1m")
         r=Runtime(q,clock=lambda:datetime(2026,12,21,14,31,tzinfo=timezone.utc))

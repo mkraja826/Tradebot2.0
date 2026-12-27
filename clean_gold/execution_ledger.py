@@ -1,5 +1,7 @@
 """Durable demo order records. No network or exchange mutations."""
 import sqlite3,json
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from contextlib import contextmanager
 from dataclasses import asdict
 from .acknowledgement import acknowledge
@@ -9,9 +11,52 @@ class ExecutionLedger:
         self.path=str(path)
         with self.db() as c:
             c.execute("""CREATE TABLE IF NOT EXISTS demo_orders(
-                client_id TEXT PRIMARY KEY, ny_date TEXT UNIQUE NOT NULL,
+                client_id TEXT PRIMARY KEY, ny_date TEXT NOT NULL,
                 payload TEXT NOT NULL, state TEXT NOT NULL,
                 acknowledgement TEXT, order_id INTEGER UNIQUE)""")
+
+        self.migrate_daily_constraint()
+
+    def migrate_daily_constraint(self):
+        with self.db() as c:
+            for idx in c.execute(
+                "PRAGMA index_list(demo_orders)"
+            ).fetchall():
+                if not idx["unique"]:
+                    continue
+                cols = c.execute(
+                    "SELECT name FROM pragma_index_info(?)",
+                    (idx["name"],)
+                ).fetchall()
+                if [r["name"] for r in cols] == ["ny_date"]:
+                    break
+            else:
+                return
+
+            c.execute("""
+                CREATE TABLE demo_orders_v2(
+                    client_id TEXT PRIMARY KEY,
+                    ny_date TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    acknowledgement TEXT,
+                    order_id INTEGER UNIQUE
+                )
+            """)
+            c.execute("""
+                INSERT INTO demo_orders_v2
+                SELECT * FROM demo_orders
+            """)
+            c.execute("DROP TABLE demo_orders")
+            c.execute("""
+                ALTER TABLE demo_orders_v2
+                RENAME TO demo_orders
+            """)
+            c.execute("""
+                CREATE INDEX demo_orders_ny_date
+                ON demo_orders(ny_date)
+            """)
+
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -25,8 +70,26 @@ class ExecutionLedger:
         finally:c.close()
     def reserve(self,ny_date,payload):
         cid=payload["client_order_id"]
-        if cid!="cg-"+ny_date.strftime("%Y%m%d"):
-            raise ValueError("Date and client ID mismatch")
+        legacy_id = "cg-" + ny_date.strftime("%Y%m%d")
+
+        if cid != legacy_id:
+            try:
+                candle = datetime.strptime(
+                    cid, "cg-%Y%m%d%H%M%S"
+                ).replace(tzinfo=timezone.utc)
+
+                if cid != candle.strftime("cg-%Y%m%d%H%M%S"):
+                    raise ValueError("Invalid candle ID")
+
+                if candle.astimezone(
+                    ZoneInfo("America/New_York")
+                ).date() != ny_date:
+                    raise ValueError("Date mismatch")
+
+            except (ValueError, TypeError):
+                raise ValueError(
+                    "Date and client ID mismatch"
+                ) from None
         data=json.dumps(payload,sort_keys=True,allow_nan=False)
         with self.db() as c:
             return c.execute("INSERT OR IGNORE INTO demo_orders VALUES(?,?,?,'reserved',NULL,NULL)",

@@ -12,11 +12,11 @@ class BoundaryTests(unittest.TestCase):
     def test_summer_open(self):
         self.assertTrue(eligible(datetime(2026,7,6,13,30,tzinfo=timezone.utc),None,True))
     def test_before_open(self):
-        self.assertFalse(eligible(datetime(2026,12,21,14,29,tzinfo=timezone.utc),None,True))
+        self.assertTrue(eligible(datetime(2026,12,21,14,29,tzinfo=timezone.utc),None,True))
     def test_end_exclusive(self):
-        self.assertFalse(eligible(datetime(2026,12,21,17,30,tzinfo=timezone.utc),None,True))
+        self.assertTrue(eligible(datetime(2026,12,21,17,30,tzinfo=timezone.utc),None,True))
     def test_weekend(self):
-        self.assertFalse(eligible(datetime(2026,12,20,15,0,tzinfo=timezone.utc),None,True))
+        self.assertTrue(eligible(datetime(2026,12,20,15,0,tzinfo=timezone.utc),None,True))
     def test_two_votes(self):
         self.assertEqual(direction(((2,1),(3,2),(1,2))),"long")
         self.assertEqual(direction(((1,2),(2,3),(2,1))),"short")
