@@ -13,6 +13,14 @@ def verify_ema_package(directory, commit, digest):
     if not re.fullmatch(r'[0-9a-f]{64}', digest):
         raise ValueError("Invalid manifest digest")
 
+    # The standalone installer binds the SHA-256 of runtime.tar.gz itself.
+    # Only this exact release uses the standalone format here.
+    from ema_package import COMMIT, ARCHIVE_SHA, verify_standalone
+    if commit == COMMIT:
+        if digest != ARCHIVE_SHA:
+            raise ValueError("Standalone digest mismatch")
+        return verify_standalone(root)
+
     raw = (root / 'ema-release-manifest.json').read_bytes()
 
     if hashlib.sha256(raw).hexdigest() != digest:
