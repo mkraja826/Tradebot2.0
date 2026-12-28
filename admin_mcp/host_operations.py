@@ -306,7 +306,8 @@ class Host:
                 raise PermissionError('host approval scope mismatch')
             from connector_authorization import configured_policy,connector_authorized
             policy=configured_policy(dict(operators=[self.operator],allowed_actions=['admin_operation']),self.operator)
-            if connector_authorized(policy,self.operator,intent):return
+            from host_operation_spec import standalone_passkey
+            if not standalone_passkey(operation,args) and connector_authorized(policy,self.operator,intent):return
             row=db.execute('SELECT a.approved_at FROM recorded_approvals a JOIN credentials c ON c.id=a.credential_id AND c.operator=a.operator WHERE a.request_id=? AND a.operator=? AND a.fingerprint=?',
                 (rid,self.operator,fp)).fetchone()
             if not row or not intent['created']<=row[0]<=int(self.clock())<intent['expires']:
