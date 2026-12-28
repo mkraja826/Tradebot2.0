@@ -22,7 +22,11 @@ def bracket_payload(intent,snapshot):
         raise ValueError("Fixed 3R bracket required")
     if not (sign*(snapshot.mark-sl)>0 and sign*(tp-snapshot.mark)>0):
         raise ValueError("Bracket does not surround current mark")
-    return dict(product_id=snapshot.product_id,side=side,size=size,
+    payload = dict(product_id=snapshot.product_id,side=side,size=size,
         order_type="market_order",reduce_only=False,client_order_id=cid,
         bracket_stop_loss_price=format(sl,"f"),bracket_take_profit_price=format(tp,"f"),
         bracket_stop_trigger_method="mark_price")
+
+    if intent.get("strategy") == "ema_multiframe_volumatic_v42":
+        payload["strategy"] = intent["strategy"]
+    return payload

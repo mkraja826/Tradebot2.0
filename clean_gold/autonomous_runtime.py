@@ -3,9 +3,10 @@
 from .runtime_recovery import RuntimeRecovery
 
 class AutonomousRuntime:
-    def __init__(self, scheduler, execution, config=None, *, submission_enabled=False, entry_gate=None):
+    def __init__(self, scheduler, execution, config=None, *, submission_enabled=False, entry_gate=None, emergency_exit=None):
         self.submission_enabled = submission_enabled is True
         self.entry_gate = entry_gate
+        self.emergency_exit = emergency_exit
         self.config = config
         self.scheduler = scheduler
         self.execution = execution
@@ -24,6 +25,8 @@ class AutonomousRuntime:
         }
 
     def tick(self, now):
+        if self.emergency_exit is not None and not self.emergency_exit.reconcile():
+            return {"status":"emergency_recovery_pending","execution_effect":"none"}
         recovery = self.recovery.reconcile()
 
         if self.ledger.unresolved():
@@ -41,6 +44,16 @@ class AutonomousRuntime:
                 "decision": decision,
                 "execution_effect": "none"
             }
+
+        if decision.get("status") == "emergency_exit_ready":
+            if not self.submission_enabled or self.emergency_exit is None or self.entry_gate is None:
+                return {"status":"emergency_decision_ready","decision":decision,"execution_effect":"none"}
+            try:
+                # Observe verifies release identity; entry pause does not block owned-position management.
+                self.entry_gate.observe()
+            except (OSError, ValueError, TypeError, KeyError):
+                return {"status":"emergency_release_unverified","decision":decision,"execution_effect":"none"}
+            return self.emergency_exit.submit(decision)
 
         if decision.get("status") != "planned":
             return {
