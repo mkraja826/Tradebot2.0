@@ -3,7 +3,7 @@ import json
 import hashlib
 from pathlib import Path
 import consolidated_package as package
-from ema_package_verifier import verify_ema_package
+from ema_package_verifier import verify_ema_package, EMA_STRATEGIES
 
 def verify_bound_ema(directory, commit, sequence,
                      public_key, ema_directory):
@@ -27,12 +27,15 @@ def verify_bound_ema(directory, commit, sequence,
     files = package.verified_bootstrap_payload(raw, commit)
     binding = json.loads(files['EMA-REVIEW-BINDING.json'])
 
+    if binding.get('strategy') not in EMA_STRATEGIES:
+        raise ValueError('Unknown EMA-family strategy')
+
     expected = {
         'version': 1,
         'scope': 'gold_demo_ema_review_binding',
         'symbol': 'XAUTUSD',
         'environment': 'demo',
-        'strategy': 'ema_multitimeframe',
+        'strategy': binding['strategy'],
         'deployment_authorized': False
     }
 
@@ -46,7 +49,8 @@ def verify_bound_ema(directory, commit, sequence,
     result = verify_ema_package(
         ema_directory,
         binding['commit'],
-        binding['manifest_sha256']
+        binding['manifest_sha256'],
+        expected_strategy=binding['strategy']
     )
 
     return dict(

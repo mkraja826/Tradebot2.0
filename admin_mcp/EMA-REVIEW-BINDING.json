@@ -1,10 +1,10 @@
 {
-  "commit": "da3e63155f4e4ce25890837a6704462c5fae4a33",
+  "commit": "4c98e9b6fbd1cca8db07e85f04a914c5408c1668",
   "deployment_authorized": false,
   "environment": "demo",
-  "manifest_sha256": "00946378b81fdecf5984ad698bb79f3ecdcdfab93558b3e813646aed56c99d02",
+  "manifest_sha256": "3b4981b3124dfdfa0155b22c94e4ef23dc5e893050195b9431ee221c9ef1e20c",
   "scope": "gold_demo_ema_review_binding",
-  "strategy": "ema_multitimeframe",
+  "strategy": "ema_multiframe_volumatic_v42",
   "symbol": "XAUTUSD",
   "version": 1
 }
