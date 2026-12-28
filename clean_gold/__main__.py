@@ -7,7 +7,8 @@ from .runtime_lock import exclusive_runtime
 import os,signal,logging
 from .runtime_config import RuntimeConfig
 from .runtime import Runtime
-from .scanner import Scanner
+from .v42 import V42Scanner
+from .v42_exit import EmergencyExit
 from .scheduler import Scheduler
 from .execution_ledger import ExecutionLedger
 from .demo_reader import DemoReader
@@ -27,7 +28,7 @@ def run_locked():
     market=GoldMarket(MarketClient(allow_orders=False))
     ledger=ExecutionLedger(os.environ["GOLD_LEDGER_PATH"])
     scheduler=Scheduler(
-        Scanner(config,market,reader,ledger),
+        V42Scanner(config,market,reader,ledger),
         config.execution_frame
     )
     commit = os.environ.get("GOLD_RELEASE_COMMIT")
@@ -51,7 +52,8 @@ def run_locked():
         DemoExecution(reader,ledger),
         config,
         submission_enabled=enabled,
-        entry_gate=gate
+        entry_gate=gate,
+        emergency_exit=EmergencyExit(reader,ledger,config)
     )
     coordinator.prepare_startup()
     runtime=Runtime(coordinator, heartbeat=Heartbeat(

@@ -136,6 +136,18 @@ class DeltaDemo:
         return self._request("POST", f"/v2/products/{product_id}/orders/leverage",
                              payload={"leverage": 20}, auth=True)
 
+    def submit_emergency_close(self, payload):
+        # Only the explicit demo, reduce-only market close contract.
+        if (set(payload) != {"product_id","side","size","order_type","reduce_only","client_order_id"}
+                or payload["reduce_only"] is not True or payload["order_type"] != "market_order"
+                or payload["side"] not in ("buy","sell") or type(payload["size"]) is not int
+                or payload["size"] <= 0 or type(payload["product_id"]) is not int
+                or not isinstance(payload["client_order_id"],str)
+                or len(payload["client_order_id"]) != 17 or not payload["client_order_id"].startswith("cx-")
+                or not payload["client_order_id"][3:].isdigit()):
+            raise ValueError("Invalid emergency close")
+        return self._request("POST", "/v2/orders", payload=dict(payload), auth=True)
+
     def submit_bracket(self, intent, client_order_id):
         payload = {"product_id": intent.product_id, "side": intent.side,
                    "size": intent.size, "order_type": "market_order",
