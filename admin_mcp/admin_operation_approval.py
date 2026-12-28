@@ -27,7 +27,11 @@ def claim(db, policy, operator, rid, fingerprint):
         if (operator not in policy["operators"] or ACTION not in policy["allowed_actions"]
                 or not isinstance(fingerprint, str) or not secrets.compare_digest(actual, fingerprint)):
             raise PermissionError("operation approval binding denied")
-        from connector_authorization import require_authorization
+        from connector_authorization import require_authorization, FIELD
+        from host_operation_spec import standalone_passkey
+        parameters = intent['parameters']
+        if standalone_passkey(parameters['operation'], parameters['arguments']):
+            policy = {k:v for k,v in policy.items() if k != FIELD}
         require_authorization(db,policy,operator,intent,fingerprint)
         now = int(time.time())
         if db.execute("SELECT 1 FROM operation_claims WHERE request_id=?", (rid,)).fetchone():
@@ -68,7 +72,9 @@ class OperationManager:
             initialize(db)
             rid, fp = approval_intent.create(db, self.policy, self.operator, ACTION, parameters)
         from connector_authorization import connector_authorized
-        if connector_authorized(self.policy,self.operator,intent=dict(operator=self.operator,action=ACTION,created=int(time.time()))):
+        from host_operation_spec import standalone_passkey
+        if (not standalone_passkey(operation,arguments)
+                and connector_authorized(self.policy,self.operator,intent=dict(operator=self.operator,action=ACTION,created=int(time.time())))):
             return dict(request_id=rid,fingerprint=fp,operation=operation,status='ready_to_execute',
                         authorization='authenticated_connector',execution_effect='none')
         return {"request_id":rid, "fingerprint":fp, "operation":operation,

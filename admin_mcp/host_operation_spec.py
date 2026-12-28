@@ -13,6 +13,14 @@ FIELDS={
 GOLD_MUTATIONS=('gold_entry_pause','gold_checkpoint','gold_release_deploy','gold_release_rollback','gold_resume')
 FIELDS.update({name:{'commit_sha','manifest_sha256','state_digest'} for name in GOLD_MUTATIONS})
 FIELDS.update(SHELL_FIELDS)
+
+
+def standalone_passkey(operation, arguments):
+    """Require operator presence for this demo switch, rollback and resume."""
+    return (operation in ('gold_release_deploy', 'gold_release_rollback', 'gold_resume')
+            and arguments.get('commit_sha') == '4c98e9b6fbd1cca8db07e85f04a914c5408c1668')
+
+
 IDENT=re.compile(r'[a-z][a-z0-9_-]{0,63}\Z')
 FORBIDDEN=re.compile(r'secret|password|credential|token|api.?key|private|account.?id|parent.?id',re.I)
 

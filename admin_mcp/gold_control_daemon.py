@@ -44,6 +44,9 @@ def evidence_process(package_dir,source,env,owner,group,*,current_flat_only=Fals
         raise RuntimeError('Gold service-identity evidence unavailable') from None
 
 def providers():
+    if 'RECOVER_GOLD_STANDALONE' in os.environ:
+        from gold_v42_control import provider
+        return provider()
     from gold_release_registry import (Registry,OperationalReview,POLICY,BASE_ROOT,
         STAGING_ROOT,ADMIN_BINDING_POLICY,bounded,decode,current_exposure_policy,transition_prior)
     from gold_runtime_gate import EntryGate,ROOT
@@ -160,7 +163,9 @@ def serve_loop(listener,backend,*,clock=time.monotonic):
     due=0
     while True:
         if clock()>=due:
-            try:publish(backend.reporting)
+            try:
+                if backend.reporting is not None:
+                    publish(backend.reporting)
             except FileNotFoundError:pass # No epoch before an approved deployment.
             except Exception:print('Gold reporting refresh unavailable',file=sys.stderr)
             due=clock()+60
