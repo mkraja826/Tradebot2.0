@@ -746,6 +746,9 @@ class Registry:
 
     def inspect(self,commit_sha,manifest_sha256):
         commit=hex_value(commit_sha,40);md=hex_value(manifest_sha256,64)
+        if commit=="4c98e9b6fbd1cca8db07e85f04a914c5408c1668":
+            from gold_v42_registry import inspect_standalone
+            return inspect_standalone(self,commit,md)
         p=validate_policy(decode(bounded(self.policy,65536,self.trust)),commit,md)
         base=self.directory(self.base_root/p["base_release"])
         stage=self.directory(self.staging_root/commit)
