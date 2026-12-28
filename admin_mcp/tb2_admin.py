@@ -443,7 +443,7 @@ def active_release_inventory():
             row["manifest_sha256"] = None
             if unit == "recover-gold-clean-ema.service":
                 row["engine"] = "Clean Gold EMA"
-                row["strategy"] = "ema_multiframe"
+                row["strategy"] = "unverified"
                 row["environment"] = "delta_india_demo"
                 if raw == "/opt/recover-gold/clean-current":
                     resolved = Path(raw).resolve()
@@ -454,11 +454,13 @@ def active_release_inventory():
                         row["release_directory"] = str(resolved)
                         row["release_label"] = resolved.name
                         row["configured_commit"] = resolved.name.split("-")[0]
-                        row["inventory_verified"] = ema_runtime.inventory_matches()
+                        profile = ema_runtime.profile_for_path(resolved)
+                        row["inventory_verified"] = bool(profile and ema_runtime.inventory_matches(profile))
                         if row["inventory_verified"]:
-                            row["manifest_sha256"] = ema_runtime.ARCHIVE_SHA
-                            row["manifest_kind"] = "admin_review_archive"
-                            row["inventory_sha256"] = ema_runtime.TREE_SHA
+                            row["strategy"] = profile.strategy
+                            row["manifest_sha256"] = profile.manifest
+                            row["manifest_kind"] = profile.manifest_kind
+                            row["inventory_sha256"] = profile.tree
             # Only known release trees; do not follow user-supplied paths or expose arbitrary properties.
             if re.fullmatch(r"/opt/recover-gold/(?:components/(?:hybrid|shadow)/)?releases/[A-Za-z0-9_.-]{1,128}", raw):
                 root = Path(raw)
@@ -939,7 +941,7 @@ def _ema_tool(tool):
     if name in {"gold_reconcile", "gold_postdeploy_verify"}:
         @wraps(tool)
         def exact(commit_sha, manifest_sha256, *args, **kwargs):
-            if (commit_sha, manifest_sha256) != (ema_runtime.COMMIT, ema_runtime.ARCHIVE_SHA):
+            if (commit_sha, manifest_sha256) != (ema_runtime.REVIEW_PROFILE.commit, ema_runtime.REVIEW_PROFILE.manifest):
                 return dict(status="ema_binding_mismatch", operation_authorized=False,
                             execution_effect="none")
             evidence = tool(commit_sha, manifest_sha256, *args, **kwargs)

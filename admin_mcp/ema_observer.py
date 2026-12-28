@@ -18,8 +18,10 @@ import time
 def capture():
     import ema_runtime as rt
     rt.require(os.getuid() == pwd.getpwnam("recovertrading").pw_uid)
-    rt.require(rt.inventory_matches())
-    sys.path.insert(0, str(rt.RELEASE))
+    profile = rt.active_profile()
+    rt.require(profile is not None and rt.inventory_matches(profile))
+    release = rt.release_path(profile)
+    sys.path.insert(0, str(release))
     from clean_gold.demo_reader import DemoReader
     from clean_gold.runtime_config import RuntimeConfig
     from clean_gold.exchange import GoldMarket
@@ -33,7 +35,7 @@ def capture():
     st = rt.service()
     pid = int(st["MainPID"])
     rt.require(pid > 0 and st["ActiveState"] == "active" and
-               Path(f"/proc/{pid}/cwd").resolve(strict=True) == rt.RELEASE)
+               Path(f"/proc/{pid}/cwd").resolve(strict=True) == release)
     hb = json.loads(rt.trusted(Path("/var/lib/recover-gold-clean/ema_status.json"), os.getuid(), 65536))
     rt.require(hb["pid"] == pid and hb["mode"] == "demo_ema_multiframe"
                and hb["symbol"] == "XAUTUSD" and rt.fresh(hb["timestamp"], time.time()))
@@ -45,7 +47,7 @@ def capture():
     usd, = [r for r in client.wallet()["result"] if r["asset_symbol"] == "USD"]
     rt.require(str(usd["user_id"]) == c.account_id)
     start, end = latest_bar(datetime.fromtimestamp(hb["timestamp"], timezone.utc), c.execution_frame)
-    data = dict(rt.SCOPE, pid=pid, commit=rt.COMMIT, manifest=rt.ARCHIVE_SHA,
+    data = dict(rt.SCOPE, pid=pid, commit=profile.commit, manifest=profile.manifest, strategy=profile.strategy,
                 heartbeat=hb["timestamp"], decision=rt.label(hb["controller"]["status"]),
                 session_open=eligible(end, None, True), product_id=c.product_id,
                 tick_size=str(s.tick_size), contract_size=str(s.contract_size),
@@ -121,7 +123,7 @@ def capture():
                         after_commission_usd=str(gross-Decimal(data["commission_usd"])))
     except Exception as exc:
         data["fills_error"] = type(exc).__name__
-    rt.require(rt.service() == st and rt.fresh(hb["timestamp"], time.time()))
+    rt.require(rt.service() == st and rt.active_profile() == profile and rt.fresh(hb["timestamp"], time.time()))
     return dict(data, generated=time.time())
 
 

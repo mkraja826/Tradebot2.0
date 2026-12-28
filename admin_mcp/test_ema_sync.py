@@ -22,7 +22,8 @@ class Reader(unittest.TestCase):
 
     def test_binding(self):
         binding = json.loads(Path(__file__).with_name("EMA-REVIEW-BINDING.json").read_text())
-        self.assertEqual((binding["commit"], binding["manifest_sha256"]), (rt.COMMIT, rt.ARCHIVE_SHA))
+        self.assertEqual((binding["commit"], binding["manifest_sha256"]), (rt.REVIEW_PROFILE.commit, rt.REVIEW_PROFILE.manifest))
+        self.assertEqual(binding["strategy"], rt.REVIEW_PROFILE.strategy)
         self.assertIs(binding["deployment_authorized"], False)
         self.assertEqual(admin._GOLD_RELEASE_UNITS.count(rt.UNIT), 1)
 
@@ -41,6 +42,31 @@ class Reader(unittest.TestCase):
         self.assertEqual(row["entry_pause_state"], "unverified")
         with self.assertRaises(ValueError):
             rt.validate(self.snapshot, dict(gate, manifest_sha256=rt.ARCHIVE_SHA), 100)
+
+    def test_v42_and_legacy_reports_distinct(self):
+        profile = rt.V42_PROFILE
+        snap = dict(self.snapshot, strategy=profile.strategy, runtime_commit=profile.commit,
+                    runtime_manifest=profile.manifest, runtime_pid=42)
+        gate = dict(self.gate,commit_sha=profile.commit,manifest_sha256=profile.manifest)
+        row = rt.validate(snap,gate,100,profile,rt.REVIEW_PROFILE,pid=42)
+        self.assertTrue(row["entry_record"]["matches_review_binding"])
+        self.assertTrue(row["broker_available"])
+        for change in (dict(strategy="ema_multiframe"),dict(runtime_commit=rt.COMMIT),
+                       dict(runtime_manifest=rt.ARCHIVE_SHA),dict(runtime_pid=43)):
+            with self.assertRaises(ValueError):
+                rt.validate(dict(snap,**change),gate,100,profile,rt.REVIEW_PROFILE,pid=42)
+        old = rt.validate(self.snapshot,self.gate,100,rt.LEGACY_PROFILE,rt.REVIEW_PROFILE)
+        self.assertTrue(old["entry_record"]["matches_runtime_release"])
+        self.assertFalse(old["entry_record"]["matches_review_binding"])
+        self.assertEqual(old["entry_pause_state"],"unverified")
+        mismatch=rt.validate(snap,self.gate,100,profile,rt.REVIEW_PROFILE,pid=42)
+        self.assertEqual(mismatch["reported_blocker"],"entry_release_mismatch")
+
+    def test_v42_inventory_profile_is_exact(self):
+        self.assertEqual(rt.profile_for_path(rt.release_path(rt.V42_PROFILE)),rt.V42_PROFILE)
+        self.assertEqual(rt.profile_for_path(rt.RELEASE),rt.LEGACY_PROFILE)
+        self.assertIsNone(rt.profile_for_path(rt.CURRENT.parent/"unverified"))
+        self.assertEqual(rt.V42_PROFILE.file_limit,79)
 
     def test_filled_entry_is_not_protection(self):
         self.snapshot["broker"].update(position_state="long", signed_contracts=3)
