@@ -4,6 +4,7 @@ Write operations use explicitly injected approval handlers, or the legacy local 
 No arbitrary shell, secret-file reader, root endpoint or live checkout writes.
 """
 import json
+import ema_runtime
 import os
 import re
 import shutil
@@ -171,6 +172,11 @@ def service_logs(name: str, minutes: int=60):
     if not 1<=minutes<=1440:raise ValueError("minutes must be 1..1440")
     r=command(["/usr/bin/journalctl","--no-pager","-u",name,"--since",f"{minutes} minutes ago","-n","3000","-o","cat"])
     lines=r["stdout"].splitlines()
+    if name == ema_runtime.UNIT and r["exit_code"]:
+        evidence = ema_runtime.report("service_logs")
+        return dict(service=name, journal_status="unavailable", exit_code=r["exit_code"],
+                    counts=None, heartbeat_errors=evidence.get("errors"),
+                    runtime_fresh=evidence["runtime_fresh"], execution_effect="none")
     return {"service":name,"observed_lines":len(lines),"exit_code":r["exit_code"],
             "counts":{k:sum(k in s.lower() for s in lines) for k in ("error","exception","timeout","http_402","failed","disk full")},
             "note":"bounded aggregate only; verify journal permission locally"}
@@ -393,57 +399,19 @@ def gold_v2_entry_journal(limit: int=10):
     except (sqlite3.Error,ValueError,TypeError,AttributeError):
         return {"status":"snapshot_invalid_or_unreadable"}
 
-def _gold_diagnostic_export(tool):
-    """Invoke a fixed read-only utility as the existing unprivileged connector user."""
-    if tool not in ("gold_execution_health", "gold_reconciliation_evidence"):
-        raise ValueError("unsupported diagnostic")
-    unavailable = {"tool": tool, "symbol": "XAUTUSD", "status": "diagnostics_unavailable",
-                   "execution_effect": "none"}
-    try:
-        result = subprocess.run(
-            ["/usr/bin/python3", "-I", "-B",
-             "/opt/tb2-gold-diagnostics-v1/gold_diagnostics.py", tool],
-            cwd="/", env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-            capture_output=True, timeout=8, check=True)
-        if len(result.stdout) > 8192:
-            return unavailable
-        data = json.loads(result.stdout)
-        if (not isinstance(data, dict) or data.get("tool") != tool
-                or data.get("symbol") != "XAUTUSD" or data.get("execution_effect") != "none"):
-            return unavailable
-        if tool == "gold_execution_health":
-            keys = ("tool", "symbol", "observed_at", "service_running", "service_restarts",
-                    "runtime_fresh", "runtime_age_seconds", "controller_status", "execution_readiness",
-                    "qa_fresh", "qa_age_seconds", "qa_scan_count", "execution_effect", "limitation")
-            if data.get("execution_readiness") not in ("blocked", "disabled", "unconfirmed"):
-                return unavailable
-        else:
-            keys = ("tool", "symbol", "observed_at", "runtime_fresh", "reported_controller_status",
-                    "reported_blocker", "authoritative_closure_evidence", "historical_ownership_verified",
-                    "recovery_verified", "execution_effect", "limitation")
-            if (data.get("historical_ownership_verified") is not False
-                    or data.get("recovery_verified") is not False):
-                return unavailable
-        if not all(k in data and type(data[k]) in (str, int, float, bool, type(None)) for k in keys):
-            return unavailable
-        return {k: data[k] for k in keys}
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
-        return unavailable
-
-
 def gold_execution_health():
-    """Read Gold service and sanitized runtime diagnostics; never authorizes execution."""
-    return _gold_diagnostic_export("gold_execution_health")
+    """Read the current Clean Gold EMA scan, release, session and demo broker state."""
+    return ema_runtime.report("gold_execution_health")
 
 
 def gold_reconciliation_evidence():
-    """Read a limited reconciliation summary, not authoritative closure evidence."""
-    return _gold_diagnostic_export("gold_reconciliation_evidence")
-
+    """Return EMA ledger and demo observations without asserting historical attribution."""
+    return ema_runtime.report("gold_reconciliation_evidence")
 
 
 # Admin V3: fixed-target, read-only operational discovery. No broker or control mutations.
 _GOLD_RELEASE_UNITS = (
+    'recover-gold-clean-ema.service',
     "recover-gold-v2-mark-demo.service",
     "recover-gold-v2-mark-hybrid.service",
     "recover-gold-six-shadow.service",
@@ -473,6 +441,26 @@ def active_release_inventory():
             row["status"] = "observed"
             row["release_directory"] = None
             row["manifest_sha256"] = None
+            if unit == "recover-gold-clean-ema.service":
+                row["engine"] = "Clean Gold EMA"
+                row["strategy"] = "unverified"
+                row["environment"] = "delta_india_demo"
+                if raw == "/opt/recover-gold/clean-current":
+                    resolved = Path(raw).resolve()
+                    if re.fullmatch(
+                        r"/opt/recover-gold/clean-releases/[0-9a-f]{40}-standalone",
+                        str(resolved)
+                    ):
+                        row["release_directory"] = str(resolved)
+                        row["release_label"] = resolved.name
+                        row["configured_commit"] = resolved.name.split("-")[0]
+                        profile = ema_runtime.profile_for_path(resolved)
+                        row["inventory_verified"] = bool(profile and ema_runtime.inventory_matches(profile))
+                        if row["inventory_verified"]:
+                            row["strategy"] = profile.strategy
+                            row["manifest_sha256"] = profile.manifest
+                            row["manifest_kind"] = profile.manifest_kind
+                            row["inventory_sha256"] = profile.tree
             # Only known release trees; do not follow user-supplied paths or expose arbitrary properties.
             if re.fullmatch(r"/opt/recover-gold/(?:components/(?:hybrid|shadow)/)?releases/[A-Za-z0-9_.-]{1,128}", raw):
                 root = Path(raw)
@@ -556,6 +544,10 @@ def _project_blocker_report(operation_manager=None, release_manager=None):
         evidence = gold_reconciliation_evidence()
         if health.get("runtime_fresh") is not True:
             add("gold_runtime_evidence", "unknown", "Gold runtime observations stale or unavailable.")
+        if health.get("reported_blocker") == "entry_release_mismatch":
+            add("entry_release_mismatch", "unverified", "Entry record differs from the EMA review binding.")
+        if health.get("position_without_visible_orders") is True:
+            add("position_protection", "unverified", "Nonzero demo position with no visible active orders.")
         if evidence.get("historical_ownership_verified") is not True or evidence.get("recovery_verified") is not True:
             add("gold_reconciliation", "unverified", "Diagnostic summary cannot establish historical ownership or recovery.")
     except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
@@ -574,6 +566,7 @@ def project_blocker_report():
 # The preflight and unsigned preview use only committed source in the standalone
 # checkout. They cannot sign, activate a release or change a trading service.
 _CONNECTOR_PACKAGE_FILES = (
+    'ema_runtime.py', 'ema_package.py',
     "vm_connector.py", "tb2_admin.py", "legacy_stdio.py", "admin_operation_spec.py",
     "shell_spec.py", "shell_tools.py", "service_inventory.py", "btc_v3_monitor.py",
     "host_operation_spec.py", "build_vm_connector.py", "build_release_package.py", "consolidated_package.py",
@@ -646,29 +639,8 @@ def release_candidate_build(commit_sha: str, sequence: int):
 
 
 def gold_control_status():
-    """Report observed Gold process and reconciliation state; no operational control is implied."""
-    try:
-        health = gold_execution_health()
-        evidence = gold_reconciliation_evidence()
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-        health, evidence = {}, {}
-    fresh = health.get("runtime_fresh") is True
-    evidence_fresh = evidence.get("runtime_fresh") is True
-    # The current publisher only supplies an unverified summary, never entry-control
-    # state, authoritative positions, protective order coverage or control receipts.
-    return {
-        "symbol": "XAUTUSD", "observed_at": int(time.time()),
-        "service_running": health.get("service_running") if type(health.get("service_running")) is bool else None,
-        "runtime_fresh": fresh, "reconciliation_summary_fresh": evidence_fresh,
-        "reported_controller_status": health.get("controller_status") if fresh else None,
-        "reported_blocker": evidence.get("reported_blocker") if evidence_fresh else None,
-        "execution_readiness": health.get("execution_readiness") if fresh else "unconfirmed",
-        "entry_pause_state": "unverified", "protective_management_state": "unverified",
-        "broker_position_state": "unverified", "reconciliation_state": "unverified",
-        "control_backend_verified": False, "control_requests_enabled": False,
-        "execution_effect": "none",
-        "limitation": "Observations only; service health does not prove execution or protective management readiness."
-    }
+    """Observe the EMA demo entry policy without granting control authority."""
+    return ema_runtime.report("gold_control_status")
 
 
 def _gold_control_preflight(action):
@@ -696,7 +668,7 @@ def _gold_control_preflight(action):
             {"check": "supported_recovery_postconditions", "state": "unverified"},
             {"check": "current_entry_policy_and_operating_window", "state": "unverified"},
         ])
-    return {"symbol": "XAUTUSD", "action": action, "status": "prerequisites_unverified",
+    return {"symbol": "XAUTUSD", "reporting": status, "action": action, "status": "prerequisites_unverified",
             "checks": checks, "reported_blocker": status["reported_blocker"],
             "operation_authorized": False, "execution_effect": "none",
             "limitation": "Preliminary read-only preflight; no request, state change or release is performed."}
@@ -780,11 +752,8 @@ def _gold_review_inventory():
 
 
 def gold_broker_evidence():
-    """Inventory broker evidence roles from the offline review packet, without raw account data."""
-    packet = _gold_review_inventory()
-    return {"symbol": "XAUTUSD", "observed_at": int(time.time()), **packet,
-            "authoritative_broker_evidence_verified": False, "execution_effect": "none",
-            "limitation": "Offline inventory only. Direct authenticated broker evidence collection and independent verification are not implemented here."}
+    """Read verified-account XAUTUSD demo observations and available fill details."""
+    return ema_runtime.report("gold_broker_evidence")
 
 
 def gold_journal_consistency():
@@ -796,7 +765,7 @@ def gold_journal_consistency():
     return {"symbol": "XAUTUSD", "packet_status": packet["status"],
             "missing_comparison_roles": missing, "duplicate_artifacts": packet["duplicate_artifacts"],
             "journal_consistency": "unverified", "broker_consistency": "unverified",
-            "comparison_performed": False, "execution_effect": "none",
+            "reporting": ema_runtime.report("gold_journal_consistency"), "comparison_performed": False, "execution_effect": "none",
             "limitation": "Artifact inventory is not a comparison of authenticated journal and broker records."}
 
 
@@ -805,7 +774,7 @@ def gold_recovery_preview():
     packet = _gold_review_inventory()
     summary = gold_reconciliation_evidence()
     return {"symbol": "XAUTUSD", "status": "review_prerequisites_unverified",
-            "packet_status": packet["status"], "missing_roles": packet["missing_roles"],
+            "reporting": summary, "packet_status": packet["status"], "missing_roles": packet["missing_roles"],
             "duplicate_artifacts": packet["duplicate_artifacts"],
             "reported_blocker": summary.get("reported_blocker") if summary.get("runtime_fresh") is True else None,
             "required_checks": ["authenticate_demo_account_and_complete_exchange_records",
@@ -823,7 +792,7 @@ def gold_recovery_status():
     fresh = summary.get("runtime_fresh") is True
     packet = _gold_review_inventory()
     return {"symbol": "XAUTUSD", "observed_at": int(time.time()),
-            "runtime_fresh": fresh, "packet_status": packet["status"],
+            "reporting": summary, "runtime_fresh": fresh, "packet_status": packet["status"],
             "reported_controller_status": summary.get("reported_controller_status") if fresh else None,
             "reported_blocker": summary.get("reported_blocker") if fresh else None,
             "historical_ownership_verified": False, "recovery_verified": False,
@@ -876,7 +845,7 @@ def gold_macro_status(candidate_commit: str = _GOLD_MACRO_REVIEW_COMMIT):
               "limitation": "On-disk Git blob comparison only; provider/runtime export and loaded-policy verification remain separate."}
     try:
         inventory = active_release_inventory()
-        row = next((r for r in inventory["services"] if r["unit"] == _GOLD_RELEASE_UNITS[0]), {})
+        row = next((r for r in inventory["services"] if r["unit"] == 'recover-gold-v2-mark-demo.service'), {})
         raw = row.get("release_directory")
         if not isinstance(raw, str) or not re.fullmatch(r"/opt/recover-gold/releases/[A-Za-z0-9_.-]{1,128}", raw):
             return report
@@ -959,159 +928,27 @@ TOOLS=(gold_release_register,gold_release_verify,gold_entry_pause,gold_checkpoin
 
 
 
-def _bind_gold_report(tool, manager):
-    from datetime import datetime, timezone
-    from decimal import Decimal
-    from hashlib import sha256
-    from math import isfinite
-    import stat
+def _ema_tool(tool):
+    from functools import wraps
+    name = tool.__name__
+    if name in {"btc_v3_health", "btc_v3_logs", "btc_v3_qa_report",
+                "gold_v2_qa_report", "gold_v2_entry_journal", "gold_macro_status"}:
+        @wraps(tool)
+        def retired(*args, **kwargs):
+            return dict(tool=name, status="unsupported_legacy", execution_effect="none")
+        retired.__doc__ = "Unsupported legacy tool on the XAUTUSD EMA deployment."
+        return retired
+    if name in {"gold_reconcile", "gold_postdeploy_verify"}:
+        @wraps(tool)
+        def exact(commit_sha, manifest_sha256, *args, **kwargs):
+            if (commit_sha, manifest_sha256) != (ema_runtime.REVIEW_PROFILE.commit, ema_runtime.REVIEW_PROFILE.manifest):
+                return dict(status="ema_binding_mismatch", operation_authorized=False,
+                            execution_effect="none")
+            evidence = tool(commit_sha, manifest_sha256, *args, **kwargs)
+            return dict(evidence, reporting=ema_runtime.report(name))
+        return exact
+    return tool
 
-    COMMIT = "725b57d53b8bbfd1e170baf202bf27464f01e855"
-    MANIFEST = "45a808f104425e2437b79537a3b8c231a7b644510ba2ce16fcc5ed32292877d3"
-
-    SCHEMA = "recover.gold.reporting.1"
-    START = 1796063400
-    FAMILIES = ("mark_trend_pullback", "mark_swing_continuation", "mark_structure_breakout",
-                "mark_volatility_expansion", "mark_vwap_mean_reversion", "mark_opening_range_breakout")
-    SCOPE = dict(symbol="XAUTUSD", environment="delta_india_demo", execution_effect="none")
-    PAGES = ("overview","terminal","strategies","intelligence","analytics","wallet","control")
-
-
-    def check(condition):
-        if not condition:
-            raise ValueError("unverified reporting input")
-
-
-    def number(x):
-        return type(x) in (float, int) and isfinite(x)
-
-
-    def iso(t):
-        return datetime.fromtimestamp(t,timezone.utc).isoformat().replace("+00:00","Z") if number(t) else None
-
-
-    def fresh(t, now, ttl=60):
-        return number(t) and 0 <= now-t <= ttl
-
-
-    def encode(value):
-        return json.dumps(value,allow_nan=False,sort_keys=True,separators=(",",":")).encode()
-
-
-    def total(rows, key):
-        if not rows or any(not number(t.get(key)) for t in rows):
-            return None
-        return float(sum(Decimal(str(t[key])) for t in rows))
-
-
-    def summarize(rows):
-        return dict(closed=len(rows), net_usd=total(rows,"net_usd"), gross_usd=total(rows,"gross_usd"),
-                    fees_usd=total(rows,"fees_usd"), funding_usd=total(rows,"funding_usd"),
-                    wins=sum(t["net_usd"]>0 for t in rows),
-                    latest_exit=iso(max((t["closed_at"] for t in rows),default=None)))
-
-    def validate(doc,now=None):
-        now = time.time() if now is None else now
-        check(doc["schema"]==SCHEMA and all(doc.get(k)==v for k,v in SCOPE.items()))
-        check(doc["release"]["commit"]==COMMIT and doc["release"]["manifest"]==MANIFEST)
-        check(fresh(doc["as_of"],now) and (not doc["runtime_fresh"] or fresh(doc["observed_at"],now)))
-        check(doc["snapshot_id"]==sha256(encode({k:v for k,v in doc.items() if k!="snapshot_id"})).hexdigest())
-        check(doc["performance"]==summarize(doc["trades"]) and set(doc["modes"])==set(FAMILIES))
-        return doc
-
-    TARGET = Path("/var/lib/recover-gold-reporting/current.json")
-    LIMIT = 4_000_000
-
-    def read(path=TARGET,now=None):
-        if path.resolve()!=path:
-            raise ValueError("invalid path")
-        with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
-            st=os.fstat(stream.fileno())
-            parent=path.parent.stat()
-            if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>LIMIT
-                    or st.st_uid!=parent.st_uid or st.st_mode&0o037 or parent.st_mode&0o022):
-                raise ValueError("invalid snapshot")
-            return validate(json.loads(stream.read(LIMIT+1)),now)
-
-
-    def safe(reader=read):
-        try:
-            return reader()
-        except (OSError,ValueError,KeyError,TypeError,OverflowError,AttributeError,RecursionError):
-            return None
-
-    def metrics(s):
-        return dict(snapshot_id=s["snapshot_id"], as_of_utc=s["as_of_utc"],account_scope=s["account_scope"],
-                    release=s["release"],controller=s["controller"],position_state=s["position_state"],
-                    scanner_fresh=s["scanner_fresh"], policy_revision=s["policy_revision"],
-                    modes=s["modes"],performance=s["performance"])
-
-    CHECKS = {"current_exposure_verified","demo_account","entry_control","exclusive_controller",
-              "no_inflight_submission","protective_management","runtime_release_verified","state_fresh"}
-
-
-    def health(legacy, manager, reader=read, clock=time.time):
-        # No generic report, cached or live, can serve as approval or a control.
-        out = dict(legacy, execution_effect="none",operation_authorized=False,
-                   execution_readiness="unconfirmed",reporting=None,
-                   limitation="Current Gold observation only. Historical attribution and control authority are separate.")
-        snap = safe(reader)
-        if snap is not None:
-            out["reporting"] = metrics(snap)
-        try:
-            evidence = manager.inspect("gold_control_observe",dict(action="gold_postdeploy_verify",
-                                       commit_sha=COMMIT,manifest_sha256=MANIFEST))
-        except (OSError,RuntimeError,PermissionError,ValueError,KeyError,TimeoutError):
-            evidence = None
-        now = clock()
-        bound = (isinstance(evidence,dict) and evidence.get("action")=="gold_postdeploy_verify"
-                 and evidence.get("symbol")=="XAUTUSD" and evidence.get("environment")=="demo"
-                 and evidence.get("commit_sha")==COMMIT and evidence.get("manifest_sha256")==MANIFEST
-                 and evidence.get("execution_effect")=="none" and evidence.get("operation_authorized") is False
-                 and fresh(evidence.get("observed_at"),now,30) and type(evidence.get("checks"))==dict
-                 and set(evidence["checks"])==CHECKS and all(type(x)==bool for x in evidence["checks"].values()))
-        out["exact_checks"] = evidence["checks"] if bound else None
-        out["exact_observed_at"] = evidence["observed_at"] if bound else None
-        current = bool(snap and snap["runtime_fresh"] and fresh(snap["observed_at"],now))
-        out.update(runtime_fresh=current, runtime_age_seconds=now-snap["observed_at"] if current else None,
-                   controller_status=snap["controller"] if current else "unknown")
-        if "reported_controller_status" in out:
-            out["reported_controller_status"]=out["controller_status"] if current else None
-        if current and bound and evidence.get("status")=="observed" and all(evidence["checks"].values()):
-            out["execution_readiness"]="postconditions_verified"
-            out["broker_position_state"]=snap["position_state"]
-            out["protective_management_state"]="verified_at_observation"
-        return out
-
-
-    def reconciliation(original, reader=read):
-        # Retain the original exact check status and digest unmodified. No inference
-        # about account-wide history from a smaller execution-journal cohort.
-        s=safe(reader)
-        if s and original.get("commit_sha")==COMMIT and original.get("manifest_sha256")==MANIFEST:
-            return dict(original,execution_journal=metrics(s),accounting_pending=s["pending"],
-                        undated=s["undated"],history_scope="Gold operational journal since 2026-12-01 IST",
-                        reconciliation_warning=original.get("status")!="observed")
-        return original
-
-
-    def wrap(tool,manager,reader=read,clock=time.time):
-        from functools import wraps
-        if manager is None:
-            return tool
-        if tool.__name__ in ("gold_execution_health","gold_control_status"):
-            @wraps(tool)
-            def report():
-                return health(tool(),manager,reader,clock)
-            return report
-        if tool.__name__=="gold_reconcile":
-            @wraps(tool)
-            def historical(*args,**kwargs):
-                return reconciliation(tool(*args,**kwargs),reader)
-            return historical
-        return tool
-
-    return wrap(tool,manager)
 
 def register(server, release_manager=None, operation_manager=None):
     from functools import wraps
@@ -1178,9 +1015,17 @@ def register(server, release_manager=None, operation_manager=None):
             history.__name__='audit_history';registered=history
         if operation_manager is not None and tool.__name__=='service_diagnostics':
             def diagnostics(name:str,minutes:int=60):
-                """Read bounded journal aggregates through the root-provisioned diagnostic handler."""
+                """Read bounded journal aggregates and distinguish standalone EMA heartbeat errors."""
                 read_service(name)
                 if type(minutes) is not int or not 1<=minutes<=1440:raise ValueError('invalid diagnostic window')
+                if name == ema_runtime.UNIT:
+                    # This standalone service has no privileged diagnostic handler.
+                    result = service_diagnostics(name, minutes)
+                    observation = ema_runtime.report("service_diagnostics")
+                    return dict(result, heartbeat_errors=observation.get("errors"),
+                                heartbeat_fresh=observation["runtime_fresh"],
+                                controller_status=observation.get("controller_status"),
+                                reported_blocker=observation.get("reported_blocker"))
                 return operation_manager.inspect('diagnostics',dict(service=name,minutes=minutes))
             diagnostics.__name__='service_diagnostics';registered=diagnostics
         if operation_manager is not None and tool.__name__=='gold_release_verify':
@@ -1211,9 +1056,8 @@ def register(server, release_manager=None, operation_manager=None):
             blocker_report.__name__ = 'project_blocker_report'
             blocker_report.__doc__ = project_blocker_report.__doc__
             registered = blocker_report
-        if tool.__name__ in ('gold_execution_health','gold_control_status','gold_reconcile'):
-            registered = _bind_gold_report(registered, operation_manager)
-        server.tool()(registered)
+        server.tool()(_ema_tool(registered))
+
     if operation_manager is not None:
         from shell_tools import register as register_shell
         register_shell(server,operation_manager)

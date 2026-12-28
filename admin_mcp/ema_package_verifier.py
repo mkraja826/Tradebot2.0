@@ -4,7 +4,11 @@ import json
 import re
 from pathlib import Path
 
-def verify_ema_package(directory, commit, digest):
+EMA_STRATEGIES = frozenset({"ema_multitimeframe", "ema_multiframe_volumatic_v42"})
+
+def verify_ema_package(directory, commit, digest, *, expected_strategy="ema_multitimeframe"):
+    if expected_strategy not in EMA_STRATEGIES:
+        raise ValueError("Invalid expected strategy")
     root = Path(directory)
 
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
@@ -12,6 +16,16 @@ def verify_ema_package(directory, commit, digest):
 
     if not re.fullmatch(r'[0-9a-f]{64}', digest):
         raise ValueError("Invalid manifest digest")
+
+    # The Admin review binding covers the standalone review archive.
+    # Only this exact release uses the standalone format here.
+    from ema_package import COMMIT, ARCHIVE_SHA, verify_standalone
+    if commit == COMMIT:
+        if expected_strategy != "ema_multitimeframe":
+            raise ValueError("Legacy review strategy mismatch")
+        if digest != ARCHIVE_SHA:
+            raise ValueError("Standalone digest mismatch")
+        return verify_standalone(root)
 
     raw = (root / 'ema-release-manifest.json').read_bytes()
 
@@ -24,7 +38,7 @@ def verify_ema_package(directory, commit, digest):
         'version': 1,
         'symbol': 'XAUTUSD',
         'environment': 'demo',
-        'strategy': 'ema_multitimeframe',
+        'strategy': expected_strategy,
         'commit': commit,
         'submission_enabled': False,
         'deployment_authorized': False
