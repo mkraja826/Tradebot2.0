@@ -9,6 +9,12 @@ class DemoExecution:
         self.reader=reader;self.ledger=ledger
     def submit(self,day,intent,*,leverage,lot_step,min_lots):
         snapshot=self.reader.snapshot(leverage=leverage,lot_step=lot_step,min_lots=min_lots)
+        if intent.get("strategy") in ("fib_1h","fib_1h_15m"):
+            from .dual_fib_scanner import consumed
+            if self.ledger.unresolved() or self.reader.complete_order_observation():
+                raise ValueError("Fibonacci shared slot unavailable")
+            if intent.get("impulse_key") in consumed(self.ledger):
+                raise ValueError("Fibonacci impulse already traded")
         payload=bracket_payload(intent,snapshot)
         cid=payload["client_order_id"]
         if not self.ledger.reserve(day,payload):
