@@ -3,10 +3,11 @@
 from .runtime_recovery import RuntimeRecovery
 
 class AutonomousRuntime:
-    def __init__(self, scheduler, execution, config=None, *, submission_enabled=False, entry_gate=None, emergency_exit=None):
+    def __init__(self, scheduler, execution, config=None, *, submission_enabled=False, entry_gate=None, emergency_exit=None, position_manager=None):
         self.submission_enabled = submission_enabled is True
         self.entry_gate = entry_gate
         self.emergency_exit = emergency_exit
+        self.position_manager = position_manager
         self.config = config
         self.scheduler = scheduler
         self.execution = execution
@@ -35,6 +36,11 @@ class AutonomousRuntime:
                 "recovery": recovery,
                 "execution_effect": "none"
             }
+
+        if self.position_manager is not None:
+            management = self.position_manager.tick(now,submission_enabled=self.submission_enabled,entry_gate=self.entry_gate)
+            if management is not None:
+                return management
 
         decision = self.scheduler.tick(now)
 

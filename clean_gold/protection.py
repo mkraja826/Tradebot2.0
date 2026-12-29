@@ -3,7 +3,7 @@
 from decimal import Decimal
 
 
-def verify_protection(side, fill, stop, target, tick):
+def verify_protection(side, fill, stop, target, tick, reward_ratio=3):
     if side not in ("buy", "sell"):
         raise ValueError("Invalid side")
 
@@ -25,7 +25,7 @@ def verify_protection(side, fill, stop, target, tick):
         and reward > 0
         and sl % t == 0
         and tp % t == 0
-        and abs(reward - 3 * risk) <= t
+        and abs(reward - Decimal(str(reward_ratio)) * risk) <= t
     )
 
     return {

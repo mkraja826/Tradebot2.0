@@ -51,7 +51,8 @@ class DemoExecution:
             ack.average_fill,
             stop,
             target,
-            tick
+            tick,
+            reward_ratio=10 if payload.get('strategy')=='gold_trend_breakout_v43' else 3
         )
 
         evidence = {
