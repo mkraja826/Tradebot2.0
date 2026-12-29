@@ -57,7 +57,8 @@ class DemoExecution:
             ack.average_fill,
             stop,
             target,
-            tick
+            tick,
+            strategy=payload.get("strategy")
         )
 
         evidence = {
