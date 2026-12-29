@@ -18,8 +18,29 @@ def bracket_payload(intent,snapshot):
         raise ValueError("Invalid bracket price")
     sign=1 if side=="buy" else -1
     distance=sign*(p-sl)
-    if distance<=0 or sign*(tp-p)!=3*distance:
-        raise ValueError("Fixed 3R bracket required")
+    strategy=intent.get("strategy")
+    dual=strategy in ("fib_1h","fib_1h_15m")
+    rr=10 if dual else 3
+    if distance<=0 or sign*(tp-p)!=rr*distance:
+        raise ValueError(f"Fixed {rr}R bracket required")
+    if dual:
+        import re
+        impulse=intent.get("impulse_key")
+        if not isinstance(impulse,str) or not re.fullmatch(r"-?1:[0-9]+",impulse):
+            raise ValueError("Invalid Fibonacci impulse")
+        if snapshot.leverage!=20:
+            raise ValueError("Dual Fibonacci requires 20x")
+        q=Decimal(size)*snapshot.contract_size
+        mark=snapshot.mark
+        slip=(mark+sl)*Decimal("0.0001")
+        if abs(mark-p)>p*Decimal("0.0001"):
+            raise ValueError("Quote moved beyond entry tolerance")
+        if q*p>snapshot.equity*10:
+            raise ValueError("Fibonacci 50% allocation exceeded")
+        risk=q*(sign*(mark-sl)+slip+Decimal("0.0005")*(mark+sl+slip))
+        margin=q*(mark/snapshot.leverage+Decimal("0.0005")*(mark+sl+slip))
+        if risk>snapshot.equity*Decimal("0.05") or margin>snapshot.available_margin:
+            raise ValueError("Fibonacci risk or margin changed")
     if not (sign*(snapshot.mark-sl)>0 and sign*(tp-snapshot.mark)>0):
         raise ValueError("Bracket does not surround current mark")
     payload = dict(product_id=snapshot.product_id,side=side,size=size,
@@ -27,6 +48,9 @@ def bracket_payload(intent,snapshot):
         bracket_stop_loss_price=format(sl,"f"),bracket_take_profit_price=format(tp,"f"),
         bracket_stop_trigger_method="mark_price")
 
-    if intent.get("strategy") == "ema_multiframe_volumatic_v42":
-        payload["strategy"] = intent["strategy"]
+    if strategy == "ema_multiframe_volumatic_v42" or dual:
+        payload["strategy"] = strategy
+    if dual:
+        # Local ledger metadata. DemoExecution explicitly constructs the exchange wire fields.
+        payload["impulse_key"] = impulse
     return payload

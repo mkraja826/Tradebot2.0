@@ -7,7 +7,7 @@ from .runtime_lock import exclusive_runtime
 import os,signal,logging
 from .runtime_config import RuntimeConfig
 from .runtime import Runtime
-from .v42 import V42Scanner
+from .dual_fib_scanner import DualFibScanner
 from .v42_exit import EmergencyExit
 from .scheduler import Scheduler
 from .execution_ledger import ExecutionLedger
@@ -28,7 +28,7 @@ def run_locked():
     market=GoldMarket(MarketClient(allow_orders=False))
     ledger=ExecutionLedger(os.environ["GOLD_LEDGER_PATH"])
     scheduler=Scheduler(
-        V42Scanner(config,market,reader,ledger),
+        DualFibScanner(config,market,reader,ledger),
         config.execution_frame
     )
     commit = os.environ.get("GOLD_RELEASE_COMMIT")
@@ -47,9 +47,11 @@ def run_locked():
         root="/var/lib/recover-gold-clean-control"
     ) if commit else None
 
+    execution = DemoExecution(reader, ledger)
     coordinator=AutonomousRuntime(
         scheduler,
-        DemoExecution(reader,ledger),
+        execution,
+        position_check=lambda: execution.check_fib_position(config),
         config,
         submission_enabled=enabled,
         entry_gate=gate,
