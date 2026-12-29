@@ -47,9 +47,11 @@ def run_locked():
         root="/var/lib/recover-gold-clean-control"
     ) if commit else None
 
+    execution = DemoExecution(reader, ledger)
     coordinator=AutonomousRuntime(
         scheduler,
-        DemoExecution(reader,ledger),
+        execution,
+        position_check=lambda: execution.check_fib_position(config),
         config,
         submission_enabled=enabled,
         entry_gate=gate,

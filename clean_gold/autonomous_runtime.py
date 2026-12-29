@@ -3,10 +3,11 @@
 from .runtime_recovery import RuntimeRecovery
 
 class AutonomousRuntime:
-    def __init__(self, scheduler, execution, config=None, *, submission_enabled=False, entry_gate=None, emergency_exit=None):
+    def __init__(self, scheduler, execution, config=None, *, submission_enabled=False, entry_gate=None, emergency_exit=None, position_check=None):
         self.submission_enabled = submission_enabled is True
         self.entry_gate = entry_gate
         self.emergency_exit = emergency_exit
+        self.position_check = position_check
         self.config = config
         self.scheduler = scheduler
         self.execution = execution
@@ -28,6 +29,10 @@ class AutonomousRuntime:
         if self.emergency_exit is not None and not self.emergency_exit.reconcile():
             return {"status":"emergency_recovery_pending","execution_effect":"none"}
         recovery = self.recovery.reconcile()
+        if self.position_check is not None:
+            occupied = self.position_check()
+            if occupied is not None:
+                return occupied
 
         if self.ledger.unresolved():
             return {
