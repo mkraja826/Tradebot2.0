@@ -148,6 +148,18 @@ class DeltaDemo:
             raise ValueError("Invalid emergency close")
         return self._request("POST", "/v2/orders", payload=dict(payload), auth=True)
 
+    def amend_v43_stop(self, *, product_id, order_id, stop_price):
+        # Only an identified existing demo stop order. The caller verifies ownership,
+        # reduce-only bracket identity, unchanged target and monotonic tightening.
+        from decimal import Decimal
+        if type(product_id) is not int or type(order_id) is not int or min(product_id,order_id)<=0:
+            raise ValueError("Invalid stop identity")
+        p=Decimal(str(stop_price))
+        if not p.is_finite() or p<=0:
+            raise ValueError("Invalid stop price")
+        return self._request("PUT", "/v2/orders",
+            payload={"id":order_id,"product_id":product_id,"stop_price":format(p,"f")},auth=True)
+
     def submit_bracket(self, intent, client_order_id):
         payload = {"product_id": intent.product_id, "side": intent.side,
                    "size": intent.size, "order_type": "market_order",

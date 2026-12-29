@@ -7,12 +7,12 @@ from .runtime_lock import exclusive_runtime
 import os,signal,logging
 from .runtime_config import RuntimeConfig
 from .runtime import Runtime
-from .v42 import V42Scanner
+from .v43 import V43Scanner, V43Scheduler
+from .v43_protection import BreakEvenManager
+from .production_market import ProductionGoldMarket
 from .v42_exit import EmergencyExit
-from .scheduler import Scheduler
 from .execution_ledger import ExecutionLedger
 from .demo_reader import DemoReader
-from .exchange import GoldMarket
 
 def main():
     with exclusive_runtime(os.environ["GOLD_LEDGER_PATH"] + ".lock"):
@@ -20,15 +20,15 @@ def main():
 
 def run_locked():
     from recover_trading.broker import DeltaDemo
-    from tradebot.delta import DeltaDemo as MarketClient
     config=RuntimeConfig(account_id=os.environ["GOLD_DEMO_ACCOUNT_ID"],
-        product_id=int(os.environ["GOLD_DEMO_PRODUCT_ID"]))
+        product_id=int(os.environ["GOLD_DEMO_PRODUCT_ID"]),execution_frame="5m",
+        risk_fraction="0.05",atr_multiplier="1")
     broker=DeltaDemo(os.environ["GOLD_DEMO_API_KEY"],os.environ["GOLD_DEMO_API_SECRET"])
     reader=DemoReader(broker,account_id=config.account_id,product_id=config.product_id)
-    market=GoldMarket(MarketClient(allow_orders=False))
+    market=ProductionGoldMarket()
     ledger=ExecutionLedger(os.environ["GOLD_LEDGER_PATH"])
-    scheduler=Scheduler(
-        V42Scanner(config,market,reader,ledger),
+    scheduler=V43Scheduler(
+        V43Scanner(config,market,reader,ledger),
         config.execution_frame
     )
     commit = os.environ.get("GOLD_RELEASE_COMMIT")
@@ -53,7 +53,8 @@ def run_locked():
         config,
         submission_enabled=enabled,
         entry_gate=gate,
-        emergency_exit=EmergencyExit(reader,ledger,config)
+        emergency_exit=EmergencyExit(reader,ledger,config),
+        position_manager=BreakEvenManager(reader,ledger,config,market)
     )
     coordinator.prepare_startup()
     runtime=Runtime(coordinator, heartbeat=Heartbeat(

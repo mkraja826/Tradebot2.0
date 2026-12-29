@@ -18,15 +18,23 @@ def bracket_payload(intent,snapshot):
         raise ValueError("Invalid bracket price")
     sign=1 if side=="buy" else -1
     distance=sign*(p-sl)
-    if distance<=0 or sign*(tp-p)!=3*distance:
-        raise ValueError("Fixed 3R bracket required")
+    from .v43 import STRATEGY, REWARD, risk_sizing
+    is_v43=intent.get("strategy")==STRATEGY
+    rr=REWARD if is_v43 else 3
+    if distance<=0 or sign*(tp-p)!=rr*distance:
+        raise ValueError("Fixed strategy bracket required")
     if not (sign*(snapshot.mark-sl)>0 and sign*(tp-snapshot.mark)>0):
         raise ValueError("Bracket does not surround current mark")
+    if is_v43:
+        max_lots=risk_sizing(snapshot,sl)["lots"]
+        size=min(size,int(max_lots))
+        if size<=0 or size<snapshot.min_lots or Decimal(size)%snapshot.lot_step:
+            raise ValueError("Fresh V4.3 risk budget insufficient")
     payload = dict(product_id=snapshot.product_id,side=side,size=size,
         order_type="market_order",reduce_only=False,client_order_id=cid,
         bracket_stop_loss_price=format(sl,"f"),bracket_take_profit_price=format(tp,"f"),
         bracket_stop_trigger_method="mark_price")
 
-    if intent.get("strategy") == "ema_multiframe_volumatic_v42":
+    if intent.get("strategy") in ("ema_multiframe_volumatic_v42",STRATEGY):
         payload["strategy"] = intent["strategy"]
     return payload
